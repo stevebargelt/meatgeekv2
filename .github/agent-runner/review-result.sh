@@ -5,12 +5,11 @@
 #   bash "$REVIEW_SCRIPTS/review-result.sh"    as the step "Check the result" (REVIEW_SCRIPTS: the
 #                                              folder read again after the reviews)
 #
-# Reads PR, REPO, BASE, RUN_URL, EXECUTION_FILE (the reviewer's transcript) and DEFAULT_BRANCH.
+# Reads PR, REPO, BASE, RUN_URL, EXECUTION_FILE, DEFAULT_BRANCH, FIRST_SKILL and SECOND_SKILL.
 #
 # agent-review.yml runs the base branch's copy, which review-rules.sh puts in RUNNER_TEMP, so a
 # pull request cannot change the script that reviews it. After a reviewer stops, it runs a copy
-# read again into a new folder, so the reviewer cannot rewrite it in RUNNER_TEMP. (The read uses
-# the checkout's git, which the reviewer could also change: issue #203.)
+# read again from GitHub's API into a new folder, so the reviewer cannot change it either.
 # Installed beside the other runner scripts by the Kit's
 # runners/github-actions/bin/install-agent-action; change the template there.
 # Tested by the Kit's runners/github-actions/bin/test-review.
@@ -18,8 +17,8 @@
 set -euo pipefail
 # The folder this copy was read into: its sibling scripts and holds.py are the ones read with it.
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-# A run whose reviews lack the code-review skill's sections is held for the owner, while the
-# pull request is open; the job summary records it either way.
+# A run whose transcripts show no call to the code-review skill (FIRST_SKILL, SECOND_SKILL) is
+# held for the owner, while the pull request is open; the job summary records it either way.
 bash "$here/review-skill.sh"
 draft=$(gh pr view "$PR" --repo "$REPO" --json isDraft --jq .isDraft)
 if [[ "$draft" == false ]]; then echo "#$PR is ready for review" | tee -a "$GITHUB_STEP_SUMMARY"; exit 0; fi

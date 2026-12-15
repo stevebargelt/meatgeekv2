@@ -1,24 +1,24 @@
 #!/usr/bin/env bash
 # review-no-merge.sh — merging is the workflow's, never the agent's (meatgeekv2 #961: the
 # reviewer merged a held pull request before "Enforce the holds" ran, and that step then did
-# nothing). A PreToolUse hook on Bash: it refuses a command whose text names a merge or
-# auto-merge (gh pr merge, with flags before merge or quotes inside it too, a gh alias for it, the
-# REST merge endpoints, the GraphQL mutations), a git push to the base branch (or main or master),
-# and anything it cannot read. It reads the command's text, so it is a guard against a slip, not
-# a sandbox: a merge inside a script file the agent writes and then runs gets past it, and
-# review-enforce.sh fails the run on a merge that got past it. The workflow's own step merges,
+# nothing).
+#
+#   bash review-no-merge.sh        as a PreToolUse hook on Bash, the tool call's JSON on stdin
+#
+# Each reviewer runs it as a hook: it refuses (exit 2) a command whose text names a merge or
+# auto-merge (gh pr merge, with flags before merge or quotes inside it too, a gh alias for it,
+# the REST merge endpoints, the GraphQL mutations), a git push to the base branch (BASE, or main
+# or master), and anything it cannot read. It reads the command's text, so it is a guard against
+# a slip, not a sandbox: a merge inside a script file the agent writes and then runs gets past it,
+# and review-enforce.sh fails the run on a merge that got past it. The workflow's own step merges,
 # after the holds (Merge when nothing holds).
 #
-#   bash "$RUNNER_TEMP/review-no-merge.sh"     each reviewer's PreToolUse hook on Bash, reading
-#                                              the hook's JSON on stdin; exit 2 refuses
-#
 # agent-review.yml runs the base branch's copy, which review-rules.sh puts in RUNNER_TEMP, so a
-# pull request cannot change the script that guards its review. The second reviewer's hook runs
-# the copy read again after the first reviewer stopped (the first could write to RUNNER_TEMP).
-# (The read uses the checkout's git, which a reviewer could also change: issue #203.)
-# Installed beside the other
-# runner scripts by the Kit's runners/github-actions/bin/install-agent-action; change the
-# template there. Tested by the Kit's runners/github-actions/bin/test-install-workflows.
+# pull request cannot change the script that guards its review. The second reviewer runs the copy
+# read again from GitHub's API after the first one stopped.
+# Installed beside the other runner scripts by the Kit's
+# runners/github-actions/bin/install-agent-action; change the template there.
+# Tested by the Kit's runners/github-actions/bin/test-install-workflows.
 
 cmd=$(jq -r '.tool_input.command // ""' 2>/dev/null) \
   || { echo "Refused: the merge guard could not read this command." >&2; exit 2; }

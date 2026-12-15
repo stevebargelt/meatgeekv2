@@ -5,14 +5,15 @@ name: Agent review
 # It posts its findings as inline review comments, pushes fixes, and marks the pull
 # request ready for review once the review is clean. Merging is the workflow's, never the
 # agent's: a hook refuses every command of the agent's that would merge or turn on auto-merge
-# (meatgeekv2 #961: the reviewer merged a held pull request before the holds ran). After
-# "Enforce the holds", the workflow's own step turns on auto-merge with the Claude App's token,
+# (meatgeekv2 #961: the reviewer merged a held pull request before the holds ran). The holds and
+# the merge run in their own job, `merge`, on a runner no reviewer ran on. After
+# "Enforce the holds" there, the workflow's own step turns on auto-merge with the Claude App's token,
 # so the pull request merges itself when the required checks pass, only when the run's review
-# counts (it has the code-review skill's sections), the pull request is ready, the auto-merge
+# counts (each reviewer's transcript shows a call to the code-review skill), the pull request is ready, the auto-merge
 # rule allows it and nothing holds its final head. The rule (.github/agent-runner/automerge-rule.sh): the variable
 # AGENT_AUTOMERGE=true until the app's Verification setup (its verify skill's Doctor) first
-# passes in the runner; from then on, only a passing, current Doctor run. Held for the owner,
-# with the needs-owner label and a comment repeating the owner's steps. A hold stays only where
+# passes in the runner; from then on, only a passing, current Doctor run. Held with needs-owner
+# and a comment repeating the owner's steps. A hold stays only where
 # no machine can stand in for the owner (the Kit's docs/adr/0006): steps in the body's
 # "🙋 Owner: do this before merging" section (what merging needs first), a workflow change
 # (a held path) or a staged workflow that fails the staged-workflow policy (holds.py
@@ -26,8 +27,8 @@ name: Agent review
 # (.github/agent-runner/review-*.sh, which hold every decision its steps make) from the base
 # branch, never from the pull request. When the review's own fixes change more than REVIEW_FIX_LINES
 # lines of code, a second review runs on the new head, and auto-merge follows only when it passes.
-# Also held, with its own comment: a run that posted no review with the code-review skill's
-# "Standards" and "Spec" sections.
+# Also held, with its own comment: a run where a reviewer's transcript shows no call to the
+# code-review skill (review-skill-call.sh reads it right after that reviewer stops).
 # "Checks after merge" items do not hold; after the merge they join the one "Owner checks"
 # issue (agent-checks.yml), where an agent proves the [dev] ones.
 #
@@ -81,21 +82,26 @@ jobs:
       # Runner: MACOS_RUNNER for work that touches MACOS_PATHS, else ubuntu-latest; empty MACOS_RUNNER means always Linux (the Kit's docs/adr/0002).
       MACOS_RUNNER: 'macos-26'
       MACOS_PATHS: '^apps/ios/|^libs/api-specs/spec/'
+      MACOS_ALWAYS: ''
     steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          sparse-checkout: .github/agent-runner
+          persist-credentials: false
       - id: pick
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           set -euo pipefail
-          # The runner: macOS only when the pull request changes the iOS app's paths.
-          runner=ubuntu-latest
-          if [[ -n "$MACOS_RUNNER" ]]; then
-            if files=$(gh pr diff "$PR" --repo "$REPO" --name-only 2>/dev/null); then
-              # Only source changes there: a generated spec or config file (yaml, json, md) under
-              # the iOS paths needs no Xcode (meatgeekv2 #739, #722: an hour of macOS, no xcodebuild).
-              grep -E "$MACOS_PATHS" <<<"$files" | grep -vE '\.(ya?ml|json|md)$' | grep -q . && runner=$MACOS_RUNNER || true
-            else
-              runner=$MACOS_RUNNER   # the diff is too large to list: assume iOS
-            fi
+          if [[ ! -f .github/agent-runner/pick-runner.sh ]]; then
+            why="the review's scripts on $DEFAULT_BRANCH are older than this workflow (they have no pick-runner.sh): install the runner again"
+            gh pr merge "$PR" --disable-auto --repo "$REPO" || true
+            gh pr edit "$PR" --add-label needs-owner --repo "$REPO" || true
+            gh pr comment "$PR" --repo "$REPO" --body "## 🙋 Needs a person, or a session agent with the owner's say-so, before merging"$'\n\n'"Why: $why. Nothing was reviewed."
+            echo "::error title=Not reviewed::$why"; exit 1
           fi
+          runner=$(.github/agent-runner/pick-runner.sh pr "$PR")
           echo "runner=$runner" >> "$GITHUB_OUTPUT"
           echo "Runner for #$PR: $runner" | tee -a "$GITHUB_STEP_SUMMARY"
 
@@ -103,6 +109,21 @@ jobs:
     needs: pick
     runs-on: ${{ needs.pick.outputs.runner }}
     timeout-minutes: 90
+    outputs:
+      cause: ${{ steps.ran.outputs.cause }}
+      claude: ${{ steps.claude.outcome }}
+      second: ${{ steps.second.outcome }}
+      env-first: ${{ steps.env-first.outputs.same }}
+      env-second: ${{ steps.env-second.outputs.same }}
+      review-start: ${{ steps.hold.outputs.start }}
+      review-since: ${{ steps.hold.outputs.since }}
+      second-start: ${{ steps.fixes.outputs.start }}
+      second-since: ${{ steps.fixes.outputs.since }}
+      first-clean: ${{ steps.words.outputs.first }}
+      second-clean: ${{ steps.words.outputs.second }}
+      skill-first: ${{ steps.skill-first.outputs.skill }}
+      skill-second: ${{ steps.skill-second.outputs.skill }}
+      reviewed-head: ${{ steps.words.outputs.head }}
     # One lock per pull request for every agent run that pushes to it (review, branch update,
     # @claude), at job level so a run that skips never takes a place in the queue.
     concurrency:
@@ -114,9 +135,9 @@ jobs:
       PR: ${{ github.event.pull_request.number }}
       BASE: ${{ github.event.pull_request.base.ref }}
       AUTOMERGE: ${{ vars.AGENT_AUTOMERGE }}
-      # Changes under these paths always wait for the owner.
+      # Changes under these paths always wait for a person, or a session agent with the owner's say-so.
       HOLD_PATHS: '^\.github/workflows/|(^|/)stryker\.|^tools/mutation/'
-      # A change to iOS source here (by pick's filter) waits for the owner until a simulator proves it.
+      # A change to iOS source here (by pick's filter) waits, with needs-owner, until a simulator proves it.
       MACOS_PATHS: '^apps/ios/|^libs/api-specs/spec/'
       # The app's Terraform roots: the review plans each one the pull request changes.
       TF_ROOTS: 'apps/infrastructure'
@@ -133,13 +154,12 @@ jobs:
       # pull request cannot change the rules that review it: the hold rules (holds.py), the
       # coding standards the reviewer applies and the review's own scripts (review-rules.sh).
       # (This workflow is main's already: a pull request can only stage a workflow, and a staged
-      # agent workflow is always held.) Each read names refs/remotes/origin/$BASE, which a tag
-      # called origin/<branch> cannot shadow.
+      # agent workflow is always held.) Each read is GitHub's copy of refs/heads/$BASE, through its
+      # API, never the checkout's git, which the reviewer can change (a remote URL, refs/replace).
       - name: Read the review's rules from the base branch
         run: |
           set -euo pipefail
-          git fetch -q origin "+refs/heads/$BASE:refs/remotes/origin/$BASE"
-          git show "refs/remotes/origin/$BASE:.github/agent-runner/review-rules.sh" > "$RUNNER_TEMP/review-rules.sh"
+          gh api -H "Accept: application/vnd.github.raw" "repos/$REPO/contents/.github/agent-runner/review-rules.sh?ref=$(jq -rn --arg r "refs/heads/$BASE" '$r | @uri')" > "$RUNNER_TEMP/review-rules.sh"
           bash "$RUNNER_TEMP/review-rules.sh"
 
       - name: Set up Terraform for the plan
@@ -392,8 +412,31 @@ jobs:
       - id: start
         run: echo "at=$(date -u +%H:%M) UTC" >> "$GITHUB_OUTPUT"
 
+      # A reviewer runs Bash as the runner's user, so it can write GITHUB_ENV and GITHUB_PATH (a
+      # BASH_ENV, an LD_PRELOAD, a GH_TOKEN, a folder of its own first on PATH), and the runner
+      # applies those to every later step in this job, whatever folder the scripts are
+      # read from. The job's environment (a hash of each value) and PATH are kept here, as step
+      # outputs written before any reviewer runs; "Check the reviewer left the environment as it
+      # was" runs right after each reviewer, and nothing merges unless both say it did.
+      # What this does not close: the runner's user can write to folders already on PATH (such as
+      # ~/.local/bin) and has sudo, so a reviewer can still replace a program a later step runs or
+      # change gh's config (~/.config/gh), and a process it leaves running can write files after
+      # the check. That is why the holds and the merge run in the merge job, on another runner
+      # that never ran a reviewer, which holds the pull request when either check is not true.
+      - id: env-before
+        name: Keep the environment before the review
+        shell: /usr/bin/python3 -I {0}
+        run: |
+          import hashlib, json, os
+          own = {"ENV_BEFORE", "PATH_BEFORE", "FIXES_START", "FIXES_SINCE", "PATH", "GITHUB_ACTION", "GITHUB_ACTION_PATH", "GITHUB_ACTION_REF", "GITHUB_ACTION_REPOSITORY",
+                 "GITHUB_ENV", "GITHUB_OUTPUT", "GITHUB_PATH", "GITHUB_STATE", "GITHUB_STEP_SUMMARY", "_", "SHLVL", "PWD", "OLDPWD"}
+          env = {k: hashlib.sha256(v.encode()).hexdigest() for k, v in os.environ.items() if k not in own}
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              out.write(f"env={json.dumps(env, sort_keys=True)}\npath={os.environ['PATH']}\n")
+
       # Every Bash command is allowed (the runner is thrown away after the run) but a merge: the
-      # review-no-merge.sh hook refuses those, here and in the second review.
+      # review-no-merge.sh hook refuses those, here and in the second review (which runs the copy
+      # read again after the first reviewer stopped).
       - id: claude
         uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
         env:
@@ -408,23 +451,23 @@ jobs:
           # Same model and effort as the owner's interactive sessions; the action defaults to Sonnet.
           settings: '{"effortLevel": "medium", "env": {"BASH_DEFAULT_TIMEOUT_MS": "300000", "BASH_MAX_TIMEOUT_MS": "1800000"}, "hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "bash ${{ runner.temp }}/review-no-merge.sh"}]}]}}'
           claude_args: |
-            --model opus
+            --model ${{ vars.AGENT_MODEL || 'opus' }}
             --allowedTools "Read,Edit,Write,Glob,Grep,Task,Skill,TodoWrite,WebFetch,Bash"
-            --append-system-prompt "No one is watching this run, and it ends the moment you end your turn: keep your turn open until every command, test and sub-agent you started has finished. A command that may run past 10 minutes runs with run_in_background and writes to a log; wait for it in the foreground with an until loop on that log's last line (Bash timeout 600000), and run the wait again if it times out. Wait for a pull request's checks with .github/agent-runner/wait-checks.sh <n> (Bash timeout 1800000): it waits for the required checks only, including an aggregate check that does not exist until the jobs it gathers finish, and exits 0 when they passed, 1 when one failed (it lists the failing checks), 2 when its 45 minutes ran out or at once when it cannot read the checks (it prints why). A required check that passes in seconds is normal when it only gathers the other jobs' results. Stop waiting once the required checks are green: never wait on an optional workflow (an iOS build, a deploy preview) and never wait after a merge. Your own local build and test runs are the evidence for what only an optional workflow builds; say so in the pull request. Your GitHub access (gh, git push) expires 60 minutes after ${{ steps.start.outputs.at }}, when this run started; push by minute 50 and say in your reply what is left. Your token cannot push files under .github/workflows/ or run gh workflow run. To add or change a workflow, write the complete file at .github/staged-workflows/<its file name> and make this the owner step, word for word: Read the staged workflow in the diff, then merge. The merge moves it into .github/workflows/ on main; until then the staged file has not run, so the pull request's Checks after merge say the change first runs on main once the merge installs it. Start a staged file from main's current copy of that workflow. When you merge a main that changed that workflow, write the staged file again from main's new copy with your change made to it: a staged file written before main's change fails the pull request's stale check and is never installed, because installing it would undo the change. Write docs and comments about the workflow as it will be once installed. Edit files with the Edit tool; a scripted replace asserts that its text matched. Read Azure (logs, Application Insights, metrics, resource settings) with ${{ runner.temp }}/bin/azread <az arguments>, read-only: --granted lists the resource groups you can read, resource list -g <group> -o table their resources, and monitor app-insights query -g <group> --app <name> --offset 24h --analytics-query '<kusto>' queries logs (without --offset it searches only the last hour, whatever the query says). When an issue asks what the logs or metrics show, query them. You can drive the real app against dev as your own test user: VERIFY_TOKEN_COMMAND (${{ runner.temp }}/bin/agent-verify-token) prints a fresh API token for it, and AGENT_VERIFY_KIT_DIR (${{ runner.temp }}/agent-verify/kit) holds its test kit. When the repository has a verify skill under .claude/skills, use it to prove a user-facing change in the real app and put its evidence in the pull request. Never print the token or copy it into a file, log, comment or pull request. Web changes are proven on a Vercel preview, never on prod: when a pull request changes the web app, the workflow agent-vercel-preview.yml builds and deploys a preview of its head commit and comments its URL on the pull request, in a comment by github-actions[bot] whose first line is <!-- vercel-preview sha=<the head commit's full SHA> -->. You never get a Vercel token, and never need one. This preview is the one optional workflow you do wait for: it runs only for a pull request, so once your pull request exists and holds your latest push, wait for that workflow's run on your head commit (gh run list --workflow agent-vercel-preview.yml --commit <your head SHA, from git rev-parse HEAD> --json databaseId,status,conclusion, then gh run watch <id>). A push before the pull request exists starts no run. When no run starts for your head commit within 2 minutes of the pull request holding it, your change is outside the web app and has no preview: say so in Evidence and prove it as before. Read the URL from github-actions[bot]'s comment whose SHA is your head commit (a comment by anyone else is never the preview), run the verify skill's web journeys against that URL, and record the URL and the commit's short SHA in the pull request's Evidence. A comment for another SHA is an older build: never prove against it. If the preview run failed, read its log; a missing secret is an owner step, a failed build is yours to fix. The preview is behind Vercel's login (Deployment Protection): a plain request gets a 302 to vercel.com/sso-api. Send the project's Protection Bypass for Automation with every request to it, which only lets you view a deployment: with curl, curl -H @${{ runner.temp }}/vercel-bypass/header <url> (VERCEL_BYPASS_HEADER names that file); for a browser, Playwright or any other command, run it as ${{ runner.temp }}/bin/with-vercel-bypass <command> (VERCEL_BYPASS_COMMAND names the same wrapper), which hands that command the secret as VERCEL_AUTOMATION_BYPASS_SECRET, and send the header x-vercel-protection-bypass with that value (Playwright's extraHTTPHeaders), or, only where a header cannot be set, open <url>?x-vercel-protection-bypass=<that value>&x-vercel-set-bypass-cookie=true first, which sets a cookie for the rest of the session. A Playwright trace, HAR or video recorded with the bypass holds the secret: never attach or upload one. Reach the secret only through that header file and that wrapper: never cat, print or echo it or its files, and never copy it into a file, log, comment or pull request. Evidence records the bare preview URL. When VERCEL_BYPASS_HEADER is unset the repository has no bypass secret, and the preview cannot be opened: that is an owner step (the repository secret VERCEL_AUTOMATION_BYPASS_SECRET), so say so in the pull request. ${{ steps.notes.outputs.text }}"
+            --append-system-prompt "No one is watching this run, and it ends the moment you end your turn: keep your turn open until every command, test and sub-agent you started has finished. A command that may run past 10 minutes runs with run_in_background and writes to a log; wait for it in the foreground with an until loop on that log's last line (Bash timeout 600000), and run the wait again if it times out. Wait for a pull request's checks with .github/agent-runner/wait-checks.sh <n> (Bash timeout 1800000): it waits for the required checks only, including an aggregate check that does not exist until the jobs it gathers finish, and exits 0 when they passed, 1 when one failed (it lists the failing checks), 2 when its 45 minutes ran out or at once when it cannot read the checks (it prints why). A required check that passes in seconds is normal when it only gathers the other jobs' results. Stop waiting once the required checks are green: never wait on an optional workflow (an iOS build, a deploy preview) and never wait after a merge. Your own local build and test runs are the evidence for what only an optional workflow builds; say so in the pull request. Your GitHub access (gh, git push) expires 60 minutes after ${{ steps.start.outputs.at }}, when this run started; push by minute 50 and say in your reply what is left. Your token cannot push files under .github/workflows/ or run gh workflow run. To add or change a workflow, write the complete file at .github/staged-workflows/<its file name> and make this the owner step, word for word: Read the staged workflow in the diff, then merge. The merge moves it into .github/workflows/ on main; until then the staged file has not run, so the pull request's Checks after merge say the change first runs on main once the merge installs it. Start a staged file from main's current copy of that workflow. When you merge a main that changed that workflow, write the staged file again from main's new copy with your change made to it: a staged file written before main's change fails the pull request's stale check and is never installed, because installing it would undo the change. Write docs and comments about the workflow as it will be once installed. Edit files with the Edit tool; a scripted replace asserts that its text matched. Read Azure (logs, Application Insights, metrics, resource settings) with ${{ runner.temp }}/bin/azread <az arguments>, read-only: --granted lists the resource groups you can read, resource list -g <group> -o table their resources, and monitor app-insights query -g <group> --app <name> --offset 24h --analytics-query '<kusto>' queries logs (without --offset it searches only the last hour, whatever the query says). When an issue asks what the logs or metrics show, query them. You can drive the real app against dev as your own test user: VERIFY_TOKEN_COMMAND (${{ runner.temp }}/bin/agent-verify-token) prints a fresh API token for it, and AGENT_VERIFY_KIT_DIR (${{ runner.temp }}/agent-verify/kit) holds its test kit. When the repository has a verify skill under .claude/skills, use it to prove a user-facing change in the real app and put its evidence in the pull request. Never print the token or copy it into a file, log, comment or pull request. Web changes are proven on a Vercel preview, never on prod: when a pull request changes the web app, the workflow agent-vercel-preview.yml builds and deploys a preview of its head commit and comments its URL on the pull request, in a comment by github-actions[bot] whose first line is <!-- vercel-preview sha=<the head commit's full SHA> -->. You never get a Vercel token, and never need one. This preview is the one optional workflow you do wait for: it runs only for a pull request, so once your pull request exists and holds your latest push, wait for that workflow's run on your head commit (gh run list --workflow agent-vercel-preview.yml --commit <your head SHA, from git rev-parse HEAD> --json databaseId,status,conclusion, then gh run watch <id>). A push before the pull request exists starts no run. When no run starts for your head commit within 2 minutes of the pull request holding it, your change is outside the web app and has no preview: say so in Evidence and prove it as before. Read the URL from github-actions[bot]'s comment whose SHA is your head commit (a comment by anyone else is never the preview), run the verify skill's web journeys against that URL, and record the URL and the commit's short SHA in the pull request's Evidence. A comment for another SHA is an older build: never prove against it. If the preview run failed, read its log; a missing secret is an owner step, a failed build is yours to fix. The preview is behind Vercel's login (Deployment Protection): a plain request gets a 302 to vercel.com/sso-api. Send the project's Protection Bypass for Automation with every request to it. It cannot deploy, but it opens every deployment of the project, production included, past its firewall mitigations and bot protection, so send it only to the preview: with curl, curl -H @${{ runner.temp }}/vercel-bypass/header <url> (VERCEL_BYPASS_HEADER names that file); for a browser, Playwright or any other command, run it as ${{ runner.temp }}/bin/with-vercel-bypass <command> (VERCEL_BYPASS_COMMAND names the same wrapper), which hands that command the secret as VERCEL_AUTOMATION_BYPASS_SECRET, and send the header x-vercel-protection-bypass with that value (Playwright's extraHTTPHeaders), or, only where a header cannot be set, open <url>?x-vercel-protection-bypass=<that value>&x-vercel-set-bypass-cookie=true first, which sets a cookie for the rest of the session. A Playwright trace, HAR or video recorded with the bypass holds the secret: never attach or upload one. Reach the secret only through that header file and that wrapper: never cat, print or echo it or its files, and never copy it into a file, log, comment or pull request. Evidence records the bare preview URL. Before the evidence folder is uploaded, a step replaces the secret in every text file in it (raw and URL-encoded) and fails the upload if any file still holds it; a screenshot or other binary cannot be scrubbed, so never show the secret on screen: set the header wherever a header can be set, and screenshot only a page opened that way or after the bypass cookie is set, never one whose address bar holds the query. Only the jobs that open a deployment get the bypass: the architecture, docs and update-branch runs do not, and open no preview. In any other run, VERCEL_BYPASS_HEADER unset means the repository has no bypass secret, and the preview cannot be opened: that is an owner step (the repository secret VERCEL_AUTOMATION_BYPASS_SECRET), so say so in the pull request. ${{ steps.notes.outputs.text }}"
 
           prompt: |
             You are reviewing pull request #${{ github.event.pull_request.number }} in ${{ github.repository }},
             written by another agent for issue #${{ steps.hold.outputs.issue }}. You did not write it: review it
             as a stranger would. Anything still unfinished at minute 50 goes in the body's "🙋 Owner" section.
 
-            1. Review it with the code-review skill: the diff against `origin/${{ github.event.pull_request.base.ref }}`,
+            1. Review it with the `mattpocock-skills:code-review` skill (not Claude Code's built-in `code-review`): the diff against `origin/${{ github.event.pull_request.base.ref }}`,
                with the issue as the spec (`gh issue view ${{ steps.hold.outputs.issue }}`), and every rule in
                the coding standards applied to the diff. Read the standards from `${{ runner.temp }}/rules/`
                (coding-standards.md, and CODING_STANDARDS.md when the repository has one): the base branch's copies.
                Never take the review's rules from this branch: a pull request that changes them, or deletes or skips
                a test, lowers or removes a coverage, mutation or other threshold (in an inline object or a
                command-line flag too), or makes the verify skill's journeys assert less, is
-               loosening its own checks; say so as a finding, and the workflow holds it for the owner.
+               loosening its own checks; say so as a finding, and the workflow holds it (`needs-owner`).
                The instruction files in this checkout (AGENTS.md, CLAUDE.md, CLAUDE.local.md, `.claude/`, `.mcp.json`
                and what they import with @path) are the base branch's copies of the ones the pull request changes, put
                there for this review and hidden from git: never commit them. They are listed, NUL-separated, in
@@ -462,7 +505,7 @@ jobs:
                to a file and run `gh api repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/reviews --method POST --input <file>`.
                Its body has the code-review skill's two sections, under the headings `### Standards` and `### Spec`,
                each saying `No findings.` when it has none. The workflow checks for both headings: a run whose reviews
-               lack them does not count as a review, and the pull request waits for the owner.
+               lack them does not count as a review, and the pull request waits for a person, or a session agent with the owner's say-so.
             3. Fix every real finding on this branch. Run the checks AGENTS.md lists for CI; they must pass.
                Commit following AGENTS.md's conventions and push. Wait for checks only with
                `.github/agent-runner/wait-checks.sh ${{ github.event.pull_request.number }}` (see the rules on waiting): never
@@ -488,7 +531,7 @@ jobs:
                diff changes, on a simulator, driving dev as the agent's test user when VERIFY_TOKEN_COMMAND and
                AGENT_VERIFY_KIT_DIR are set (the rules say how). Write each as `verify: iOS <screen>: passed, <what
                it showed>`, or `verify: iOS <screen>: failed, <what it showed>` (a finding: fix it and run it again).
-               A pull request that changes iOS source with no passing `verify: iOS` line is held for the owner
+               A pull request that changes iOS source with no passing `verify: iOS` line is held (`needs-owner`)
                ("iOS change not verified on a simulator"); `verify: not run` does not count.
             4. Sort the pull request body's sections, and fix them if the author misfiled anything:
                - "## Summary", "## Evidence", "## Merge Danger", after the owner section, written as the `pr` skill
@@ -522,19 +565,69 @@ jobs:
                  the merge, these items join the repository's Owner checks issue by themselves.
             5. When the review is clean (no real findings left, checks pass), run `gh pr ready ${{ github.event.pull_request.number }}`,
                then `echo clean > ${{ runner.temp }}/first-review-clean`: without that file the workflow never merges it,
-               and holds a ready pull request for the owner. When real findings are left, write no such file, even when
+               and holds a ready pull request (`needs-owner`). When real findings are left, write no such file, even when
                the pull request was ready before you started. Never merge it and never turn on auto-merge: merging is the workflow's. After you finish, it enforces the
                holds (an owner step, a held path, a one-way door, loosened checks, a review without both headings, the
                auto-merge rule, which says `${{ steps.hold.outputs.automerge }}`) and turns auto-merge on only when none
-               applies. When your own fixes changed more than ${{ env.REVIEW_FIX_LINES }} lines of code, a second review
+               applies; otherwise it adds `needs-owner` and comments the steps. When your own fixes changed more than ${{ env.REVIEW_FIX_LINES }} lines of code, a second review
                reads them first. A hook refuses merge commands.
 
             If it is still not clean after two rounds of fixes, leave the pull request as a draft (one opened
             ready goes back to draft: `gh pr ready ${{ github.event.pull_request.number }} --undo`) and comment
             on it with what is left and why.
 
+      # Right after the reviewer, before any later step reads what it wrote: the environment and
+      # PATH must be as env-before kept them. Only the action's own changes pass: ALLOWED_TOOLS and
+      # DISALLOWED_TOOLS (it exports them), SECOND_START and SECOND_SINCE when they are exactly the
+      # values review-fixes.sh wrote (its step outputs; before it runs, they must be unset), and its
+      # Bun and Claude Code folders put first on PATH, when nothing in them shadows a command already
+      # on PATH. Python runs by its full path with -I, so neither PATH nor PYTHON* variables choose
+      # what runs; the `if:` (read by the runner, not a shell) skips the check, which then never says
+      # "same", when a variable that loads code into any program, or picks macOS's python3, is set.
+      - id: env-first
+        name: Check the reviewer left the environment as it was
+        if: always() && steps.claude.outcome != 'skipped' && !env.LD_PRELOAD && !env.LD_LIBRARY_PATH && !env.LD_AUDIT && !env.DYLD_INSERT_LIBRARIES && !env.DYLD_LIBRARY_PATH && !env.DYLD_FRAMEWORK_PATH && !env.DEVELOPER_DIR
+        shell: /usr/bin/python3 -I {0}
+        env:
+          ENV_BEFORE: ${{ steps.env-before.outputs.env }}
+          PATH_BEFORE: ${{ steps.env-before.outputs.path }}
+          FIXES_START: ""
+          FIXES_SINCE: ""
+        run: |
+          import hashlib, json, os, sys
+          own = {"ENV_BEFORE", "PATH_BEFORE", "FIXES_START", "FIXES_SINCE", "PATH", "GITHUB_ACTION", "GITHUB_ACTION_PATH", "GITHUB_ACTION_REF", "GITHUB_ACTION_REPOSITORY",
+                 "GITHUB_ENV", "GITHUB_OUTPUT", "GITHUB_PATH", "GITHUB_STATE", "GITHUB_STEP_SUMMARY", "_", "SHLVL", "PWD", "OLDPWD"}
+          kept = {"ALLOWED_TOOLS", "DISALLOWED_TOOLS", "SECOND_START", "SECOND_SINCE"}
+          before = json.loads(os.environ["ENV_BEFORE"])
+          now = {k: hashlib.sha256(v.encode()).hexdigest() for k, v in os.environ.items() if k not in own}
+          changed = sorted(k for k in before.keys() | now.keys() if k not in kept and before.get(k) != now.get(k))
+          # SECOND_START and SECOND_SINCE must be exactly what review-fixes.sh wrote (its step outputs), or absent before it ran.
+          changed += [k for k, want in (("SECOND_START", "FIXES_START"), ("SECOND_SINCE", "FIXES_SINCE")) if os.environ.get(k, "") != os.environ.get(want, "")]
+          old, path = os.environ["PATH_BEFORE"].split(os.pathsep), os.environ.get("PATH", "").split(os.pathsep)
+          added = path[:max(len(path) - len(old), 0)]
+          if path[len(added):] != old:
+              changed.append("PATH (no longer the earlier PATH with folders put first)")
+          home = os.environ.get("HOME", "")
+          tools = {os.path.join(home, ".bun", "bin"), os.path.join(home, ".local", "bin")}
+          def names(d):
+              try: return set(os.listdir(d))
+              except OSError: return set()
+          for d in dict.fromkeys(added):
+              shadow = sorted(names(d) & set().union(*(names(o) for o in old if o != d)))
+              if d not in tools:
+                  changed.append(f"PATH ({d} put first)")
+              elif shadow:
+                  changed.append(f"PATH ({d} shadows {', '.join(shadow[:5])})")
+          # One line: a file name or PATH entry with a newline in it cannot write a line "same=true".
+          text = " ".join("; ".join(changed).splitlines())
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              out.write(f"changed={text}\n" if changed else "same=true\n")
+          if changed:
+              print(f"::error title=Held::A reviewer changed the job's environment: {text}")
+              sys.exit(1)
+
       # Did Claude run? The action passes without running it when this run's copy of the workflow
-      # differs from the default branch's (workflow validation). The Kit's agent-ran.sh, inlined.
+      # differs from the default branch's (workflow validation). The Kit's agent-ran.sh.
       - name: Check that Claude ran
         id: ran
         if: always()
@@ -545,110 +638,41 @@ jobs:
           PR: ${{ github.event.pull_request.number }}
           EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
         run: |
-          bash -s > "$RUNNER_TEMP/ran.txt" <<'SH'
-          # Did claude-code-action run Claude? It ends its step green without running it when this run's
-          # copy of the workflow differs from the default branch's ("workflow validation"): a pull request
-          # whose branch was made before a runner update runs the older copy from its merge ref (Kit #103).
-          # Inlined by install-agent-action into every workflow that must not pass without Claude, as the
-          # step with id `ran`; the steps after it read what it prints, as lines for $GITHUB_OUTPUT:
-          #
-          #   cause=ran               the transcript holds a result: Claude ran
-          #   cause=behind            the action skipped (no transcript): this run's workflow is not the default branch's,
-          #                           and the pull request (when there is one) does not change it, so a run
-          #                           from the default branch's copy (or after merging it in) will work
-          #   cause=changes-workflow  the action skipped: the pull request itself changes the workflow,
-          #                           so merging the default branch in does not help
-          #   cause=no-result         no transcript, or one without a result, for any other reason
-          #   why=<one sentence>      what happened, for a comment and the job summary (not for ran)
-          #
-          # Reads EXECUTION_FILE (the action's execution_file output, empty when it skipped), REPO,
-          # DEFAULT_BRANCH, PR (empty when the run is not for a pull request), and GitHub's
-          # GITHUB_WORKFLOW_REF and GITHUB_WORKFLOW_SHA. It never fails: a lookup that fails reads as no-result.
-          set -uo pipefail
-
-          if [[ -n "${EXECUTION_FILE:-}" && -f "$EXECUTION_FILE" ]] &&
-             jq -e 'any(.[]?; .type? == "result")' "$EXECUTION_FILE" >/dev/null 2>&1; then
-            echo "cause=ran"
-            exit 0
-          fi
-
-          # A transcript means the action got past workflow validation and ran Claude, which then did not
-          # finish: the default branch changing the workflow during a long run is not why, so nothing here
-          # may read as a skip (that would re-dispatch work Claude may already have pushed).
-          if [[ -n "${EXECUTION_FILE:-}" && -f "$EXECUTION_FILE" ]]; then
-            echo "cause=no-result"
-            echo "why=claude-code-action ended without a result in its transcript, so Claude did not finish."
-            exit 0
-          fi
-
-          # GITHUB_WORKFLOW_REF is owner/repo/<path>@<ref>.
-          path="${GITHUB_WORKFLOW_REF:-}"; path="${path#"$REPO"/}"; path="${path%%@*}"
-          here=$(gh api "repos/$REPO/contents/$path?ref=${GITHUB_WORKFLOW_SHA:-}" --jq .sha 2>/dev/null) || here=""
-          main=$(gh api "repos/$REPO/contents/$path?ref=$DEFAULT_BRANCH" --jq .sha 2>/dev/null) || main=""
-
-          if [[ -n "$path" && -n "$here" && -n "$main" && "$here" != "$main" ]]; then
-            if [[ -n "${PR:-}" ]] && gh pr view "$PR" --repo "$REPO" --json files --jq '.files[].path' 2>/dev/null | grep -qxF "$path"; then
-              echo "cause=changes-workflow"
-              echo "why=claude-code-action skipped without running Claude: this pull request changes $path, and the action runs only a workflow identical to $DEFAULT_BRANCH's (workflow validation)."
-            else
-              echo "cause=behind"
-              echo "why=claude-code-action skipped without running Claude: this run's copy of $path differs from $DEFAULT_BRANCH's, which changed it after this run's commit was made (workflow validation)."
-            fi
-            exit 0
-          fi
-
-          echo "cause=no-result"
-          echo "why=claude-code-action ended without a transcript, so Claude did not run."
-          SH
+          set -euo pipefail
+          dir=$(mktemp -d "$RUNNER_TEMP/agent-ran.XXXXXX")
+          gh api -H "Accept: application/vnd.github.raw" "repos/$REPO/contents/.github/agent-runner/agent-ran.sh?ref=refs/heads/$DEFAULT_BRANCH" \
+            > "$dir/agent-ran.sh" || { echo "::error::agent-ran.sh cannot be read from $DEFAULT_BRANCH, so whether Claude ran is unknown"; exit 1; }
+          bash "$dir/agent-ran.sh" > "$RUNNER_TEMP/ran.txt"
           tee -a "$GITHUB_OUTPUT" < "$RUNNER_TEMP/ran.txt"
           sed -n "s/^why=/Claude did not run: /p" "$RUNNER_TEMP/ran.txt" >> "$GITHUB_STEP_SUMMARY"
 
+      - id: after-agent
+        name: The runner's scripts after the agent
+        if: always() && steps.ran.outputs.cause != 'ran'
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          dir=$(mktemp -d "$RUNNER_TEMP/after-agent.XXXXXX")
+          gh api -H "Accept: application/vnd.github.raw" "repos/$REPO/contents/.github/agent-runner/not-reviewed.sh?ref=refs/heads/$DEFAULT_BRANCH" \
+            > "$dir/not-reviewed.sh"
+          echo "dir=$dir" >> "$GITHUB_OUTPUT"
       # Nothing was reviewed: the run fails, so the pull request never looks reviewed, and says on
-      # it why and what happens next. A branch made before a runner update changed this workflow on
-      # the default branch runs the older copy, which the action refuses (Kit #103): agent-update-branch
-      # merges the default branch in and adds agent-review, which runs this again from the new copy.
-      # Once per head commit: the same head skipping again means the update did not land.
+      # it why and what happens next (not-reviewed.sh). A branch made before a runner update
+      # changed this workflow on the default branch runs the older copy, which the action refuses
+      # (Kit #103): agent-update-branch merges the default branch in and adds agent-review, which
+      # runs this again from the new copy.
       - name: Fail when Claude did not review
         if: always() && steps.ran.outputs.cause != 'ran'
         env:
+          AFTER_AGENT: ${{ steps.after-agent.outputs.dir }}
           CAUSE: ${{ steps.ran.outputs.cause }}
           WHY: ${{ steps.ran.outputs.why }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           UPDATE_URL: ${{ github.server_url }}/${{ github.repository }}/actions/workflows/agent-update-branch.yml
-        run: |
-          set -euo pipefail
-          why=${WHY:-The check that Claude ran did not finish, so Claude may not have run.}
-          # The cause is in the marker: only an earlier skip for being behind caps the dispatch.
-          marker="<!-- agent-review-skipped ${CAUSE:-unknown} $HEAD_SHA -->"
-          {
-            echo "$marker"
-            echo "## Not reviewed"; echo
-            echo "This review run reviewed nothing: $why ($RUN_URL)"; echo
-            case "$CAUSE" in
-              behind)
-                tried=$(gh api "repos/$REPO/issues/$PR/comments" --paginate --jq '.[].body' | grep -cF "$marker" || true)
-                mergeable=$(gh pr view "$PR" --repo "$REPO" --json mergeable --jq .mergeable || echo UNKNOWN)
-                if (( tried > 0 )); then
-                  echo "Its branch was already sent for an update at this commit, and the review skipped again. Merge \`$DEFAULT_BRANCH\` into this branch yourself (\`gh pr update-branch $PR\`), then add the \`agent-review\` label."
-                elif gh workflow run agent-update-branch.yml --repo "$REPO" --ref "$DEFAULT_BRANCH" -f pr="$PR" -f review=true; then
-                  echo "An agent is merging \`$DEFAULT_BRANCH\` into this branch ($UPDATE_URL), and then adds the \`agent-review\` label to review it again. Nothing to do unless that run comments here that it could not."
-                  if [[ "$mergeable" == CONFLICTING ]]; then
-                    echo; echo "This branch conflicts with \`$DEFAULT_BRANCH\`, so the agent has to resolve the conflicts first. If it cannot, it says so here: then resolve them yourself and add the \`agent-review\` label."
-                  fi
-                else
-                  echo "The branch update could not be started. Merge \`$DEFAULT_BRANCH\` into this branch (\`gh pr update-branch $PR\`, or resolve its conflicts), then add the \`agent-review\` label."
-                fi ;;
-              changes-workflow)
-                echo "Stage the workflow change as the whole file under \`.github/staged-workflows/\` instead (the merge installs it), then add the \`agent-review\` label." ;;
-              *)
-                echo "Add the \`agent-review\` label to run it again. If it ends the same way, read the run's log." ;;
-            esac
-          } > "$RUNNER_TEMP/not-reviewed.md"
-          gh pr comment "$PR" --repo "$REPO" --body-file "$RUNNER_TEMP/not-reviewed.md"
-          echo "::error title=Not reviewed::$why"
-          exit 1
+        run: bash "${AFTER_AGENT:?}/not-reviewed.sh"
 
       # The Vercel bypass secret must not leave the runner: it is replaced with *** in the
       # transcript before the result check reads it or it is saved (#159 in the Kit).
@@ -672,59 +696,30 @@ jobs:
         continue-on-error: true
         env:
           EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
-          python3 - "$EXECUTION_FILE" <<'PY' || true
-          import json
-          import math
-          import sys
-          # Prints one agent-usage annotation from claude-code-action's execution file, a JSON array of the
-          # Agent SDK's messages whose last "result" message holds the run's totals (num_turns,
-          # total_cost_usd, duration_ms, usage). Tokens in count input plus cache reads and cache writes.
-          # A missing or unreadable file, or a field that is not there or not a finite number, prints
-          # nothing; it always exits 0.
-
-
-          def num(v):
-              if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v):
-                  return v
-              return None
-
-
-          try:
-              with open(sys.argv[1]) as f:
-                  messages = json.load(f)
-              result = [m for m in messages if isinstance(m, dict) and m.get("type") == "result"][-1]
-              u = result["usage"]
-              usage = {
-                  "turns": num(result["num_turns"]),
-                  "costUsd": num(result["total_cost_usd"]),
-                  "input": num(u["input_tokens"]),
-                  "output": num(u["output_tokens"]),
-                  "durationMs": num(result["duration_ms"]),
-              }
-              cache = [num(u.get(k, 0)) for k in ("cache_read_input_tokens", "cache_creation_input_tokens")]
-              if None in usage.values() or None in cache:
-                  sys.exit(0)
-              usage["input"] += sum(cache)
-              print("::notice title=agent-usage::" + json.dumps(usage, separators=(",", ":")))
-          except Exception:
-              pass
-          PY
+          set -euo pipefail
+          dir=$(mktemp -d "$RUNNER_TEMP/usage-script.XXXXXX")
+          gh api -H "Accept: application/vnd.github.raw" "repos/$REPO/contents/.github/agent-runner/agent-usage.py?ref=refs/heads/$DEFAULT_BRANCH" \
+            > "$dir/agent-usage.py"
+          python3 "$dir/agent-usage.py" "$EXECUTION_FILE" || true
       # The transcript, encrypted to the owner's age key; bin/agent-logs in the home repo reads it.
       - name: Save the transcript
         if: always() && steps.claude.outputs.execution_file != ''
         env:
           EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
           KEY: ${{ vars.AGENT_LOG_KEY }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           set -euo pipefail
-          [[ -f "$EXECUTION_FILE" ]] || { echo "no transcript"; exit 0; }
-          [[ -n "$KEY" ]] || { echo "::warning::AGENT_LOG_KEY is not set, so the transcript is not saved"; exit 0; }
-          case "$RUNNER_OS-$RUNNER_ARCH" in
-            Linux-X64) p=linux-amd64 ;; Linux-ARM64) p=linux-arm64 ;; macOS-ARM64) p=darwin-arm64 ;; *) p=darwin-amd64 ;;
-          esac
-          curl -fsSL "https://github.com/FiloSottile/age/releases/download/v1.2.1/age-v1.2.1-$p.tar.gz" | tar -xz -C "$RUNNER_TEMP"
-          "$RUNNER_TEMP/age/age" -r "$KEY" -o "$RUNNER_TEMP/transcript.json.age" "$EXECUTION_FILE"
+          rm -f "$RUNNER_TEMP/transcript.json.age"; dir=$(mktemp -d "$RUNNER_TEMP/transcript-scripts.XXXXXX")
+          gh api -H "Accept: application/vnd.github.raw" "repos/$REPO/contents/.github/agent-runner/save-transcript.sh?ref=refs/heads/$DEFAULT_BRANCH" \
+            > "$dir/save-transcript.sh"
+          bash "$dir/save-transcript.sh"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always() && steps.claude.outputs.execution_file != ''
         with:
@@ -733,18 +728,29 @@ jobs:
           retention-days: 30
           if-no-files-found: ignore
       # The reviewer could write to RUNNER_TEMP, and so to the scripts review-rules.sh put there.
-      # Every script that runs after a reviewer is the base branch's, read again once it stopped
-      # into a new folder, and run from that folder (the step's REVIEW_SCRIPTS).
+      # Every script that runs after a reviewer is the base branch's, read again from GitHub's API
+      # once it stopped (never through the checkout's git, which the reviewer could change) into a
+      # new folder, and run from that folder (the step's REVIEW_SCRIPTS).
       - id: scripts-first
         name: Read the review's scripts again after the review
         if: always() && steps.claude.outcome == 'success' && steps.ran.outputs.cause == 'ran'
         run: |
           set -euo pipefail
-          git fetch -q origin "+refs/heads/$BASE:refs/remotes/origin/$BASE"
           dir=$(mktemp -d "$RUNNER_TEMP/review-scripts.XXXXXX")
-          git show "refs/remotes/origin/$BASE:.github/agent-runner/review-rules.sh" > "$dir/review-rules.sh"
+          gh api -H "Accept: application/vnd.github.raw" "repos/$REPO/contents/.github/agent-runner/review-rules.sh?ref=$(jq -rn --arg r "refs/heads/$BASE" '$r | @uri')" > "$dir/review-rules.sh"
           bash "$dir/review-rules.sh" "$dir"
+          for s in review-fixes.sh review-no-merge.sh review-result.sh review-enforce.sh review-merge.sh review-skill-call.sh; do
+            [[ -f "$dir/$s" ]] || { echo "missing=$s" >> "$GITHUB_OUTPUT"; echo "::error::the review's scripts on $BASE are older than this workflow (they have no $s): install the runner again"; exit 1; }
+          done
           echo "dir=$dir" >> "$GITHUB_OUTPUT"
+
+      - id: skill-first
+        name: Read the review's transcript for the code-review skill call, before the second reviewer overwrites it
+        if: always() && steps.scripts-first.outcome == 'success'
+        env:
+          EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
+          REVIEW_SCRIPTS: ${{ steps.scripts-first.outputs.dir }}
+        run: echo "skill=$(bash "${REVIEW_SCRIPTS:?}/review-skill-call.sh" "$EXECUTION_FILE")" >> "$GITHUB_OUTPUT"
 
       # The review's own fixes get a second review on the new head when they change more than
       # REVIEW_FIX_LINES lines of code outside tests and docs (meatgeekv2 #739 changed retry
@@ -769,9 +775,9 @@ jobs:
           # The first reviewer could write to RUNNER_TEMP: the guard and the standards are the copies read again after it.
           settings: '{"effortLevel": "medium", "env": {"BASH_DEFAULT_TIMEOUT_MS": "300000", "BASH_MAX_TIMEOUT_MS": "1800000"}, "hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "bash ${{ steps.scripts-first.outputs.dir }}/review-no-merge.sh"}]}]}}'
           claude_args: |
-            --model opus
+            --model ${{ vars.AGENT_MODEL || 'opus' }}
             --allowedTools "Read,Edit,Write,Glob,Grep,Task,Skill,TodoWrite,WebFetch,Bash"
-            --append-system-prompt "No one is watching this run, and it ends the moment you end your turn: keep your turn open until every command, test and sub-agent you started has finished. A command that may run past 10 minutes runs with run_in_background and writes to a log; wait for it in the foreground with an until loop on that log's last line (Bash timeout 600000), and run the wait again if it times out. Wait for a pull request's checks with .github/agent-runner/wait-checks.sh <n> (Bash timeout 1800000): it waits for the required checks only, including an aggregate check that does not exist until the jobs it gathers finish, and exits 0 when they passed, 1 when one failed (it lists the failing checks), 2 when its 45 minutes ran out or at once when it cannot read the checks (it prints why). A required check that passes in seconds is normal when it only gathers the other jobs' results. Stop waiting once the required checks are green: never wait on an optional workflow (an iOS build, a deploy preview) and never wait after a merge. Your own local build and test runs are the evidence for what only an optional workflow builds; say so in the pull request. Your GitHub access (gh, git push) expires 60 minutes after ${{ steps.start.outputs.at }}, when this run started; push by minute 50 and say in your reply what is left. Your token cannot push files under .github/workflows/ or run gh workflow run. To add or change a workflow, write the complete file at .github/staged-workflows/<its file name> and make this the owner step, word for word: Read the staged workflow in the diff, then merge. The merge moves it into .github/workflows/ on main; until then the staged file has not run, so the pull request's Checks after merge say the change first runs on main once the merge installs it. Start a staged file from main's current copy of that workflow. When you merge a main that changed that workflow, write the staged file again from main's new copy with your change made to it: a staged file written before main's change fails the pull request's stale check and is never installed, because installing it would undo the change. Write docs and comments about the workflow as it will be once installed. Edit files with the Edit tool; a scripted replace asserts that its text matched. Read Azure (logs, Application Insights, metrics, resource settings) with ${{ runner.temp }}/bin/azread <az arguments>, read-only: --granted lists the resource groups you can read, resource list -g <group> -o table their resources, and monitor app-insights query -g <group> --app <name> --offset 24h --analytics-query '<kusto>' queries logs (without --offset it searches only the last hour, whatever the query says). When an issue asks what the logs or metrics show, query them. You can drive the real app against dev as your own test user: VERIFY_TOKEN_COMMAND (${{ runner.temp }}/bin/agent-verify-token) prints a fresh API token for it, and AGENT_VERIFY_KIT_DIR (${{ runner.temp }}/agent-verify/kit) holds its test kit. When the repository has a verify skill under .claude/skills, use it to prove a user-facing change in the real app and put its evidence in the pull request. Never print the token or copy it into a file, log, comment or pull request. Web changes are proven on a Vercel preview, never on prod: when a pull request changes the web app, the workflow agent-vercel-preview.yml builds and deploys a preview of its head commit and comments its URL on the pull request, in a comment by github-actions[bot] whose first line is <!-- vercel-preview sha=<the head commit's full SHA> -->. You never get a Vercel token, and never need one. This preview is the one optional workflow you do wait for: it runs only for a pull request, so once your pull request exists and holds your latest push, wait for that workflow's run on your head commit (gh run list --workflow agent-vercel-preview.yml --commit <your head SHA, from git rev-parse HEAD> --json databaseId,status,conclusion, then gh run watch <id>). A push before the pull request exists starts no run. When no run starts for your head commit within 2 minutes of the pull request holding it, your change is outside the web app and has no preview: say so in Evidence and prove it as before. Read the URL from github-actions[bot]'s comment whose SHA is your head commit (a comment by anyone else is never the preview), run the verify skill's web journeys against that URL, and record the URL and the commit's short SHA in the pull request's Evidence. A comment for another SHA is an older build: never prove against it. If the preview run failed, read its log; a missing secret is an owner step, a failed build is yours to fix. The preview is behind Vercel's login (Deployment Protection): a plain request gets a 302 to vercel.com/sso-api. Send the project's Protection Bypass for Automation with every request to it, which only lets you view a deployment: with curl, curl -H @${{ runner.temp }}/vercel-bypass/header <url> (VERCEL_BYPASS_HEADER names that file); for a browser, Playwright or any other command, run it as ${{ runner.temp }}/bin/with-vercel-bypass <command> (VERCEL_BYPASS_COMMAND names the same wrapper), which hands that command the secret as VERCEL_AUTOMATION_BYPASS_SECRET, and send the header x-vercel-protection-bypass with that value (Playwright's extraHTTPHeaders), or, only where a header cannot be set, open <url>?x-vercel-protection-bypass=<that value>&x-vercel-set-bypass-cookie=true first, which sets a cookie for the rest of the session. A Playwright trace, HAR or video recorded with the bypass holds the secret: never attach or upload one. Reach the secret only through that header file and that wrapper: never cat, print or echo it or its files, and never copy it into a file, log, comment or pull request. Evidence records the bare preview URL. When VERCEL_BYPASS_HEADER is unset the repository has no bypass secret, and the preview cannot be opened: that is an owner step (the repository secret VERCEL_AUTOMATION_BYPASS_SECRET), so say so in the pull request. ${{ steps.notes.outputs.text }}"
+            --append-system-prompt "No one is watching this run, and it ends the moment you end your turn: keep your turn open until every command, test and sub-agent you started has finished. A command that may run past 10 minutes runs with run_in_background and writes to a log; wait for it in the foreground with an until loop on that log's last line (Bash timeout 600000), and run the wait again if it times out. Wait for a pull request's checks with .github/agent-runner/wait-checks.sh <n> (Bash timeout 1800000): it waits for the required checks only, including an aggregate check that does not exist until the jobs it gathers finish, and exits 0 when they passed, 1 when one failed (it lists the failing checks), 2 when its 45 minutes ran out or at once when it cannot read the checks (it prints why). A required check that passes in seconds is normal when it only gathers the other jobs' results. Stop waiting once the required checks are green: never wait on an optional workflow (an iOS build, a deploy preview) and never wait after a merge. Your own local build and test runs are the evidence for what only an optional workflow builds; say so in the pull request. Your GitHub access (gh, git push) expires 60 minutes after ${{ steps.start.outputs.at }}, when this run started; push by minute 50 and say in your reply what is left. Your token cannot push files under .github/workflows/ or run gh workflow run. To add or change a workflow, write the complete file at .github/staged-workflows/<its file name> and make this the owner step, word for word: Read the staged workflow in the diff, then merge. The merge moves it into .github/workflows/ on main; until then the staged file has not run, so the pull request's Checks after merge say the change first runs on main once the merge installs it. Start a staged file from main's current copy of that workflow. When you merge a main that changed that workflow, write the staged file again from main's new copy with your change made to it: a staged file written before main's change fails the pull request's stale check and is never installed, because installing it would undo the change. Write docs and comments about the workflow as it will be once installed. Edit files with the Edit tool; a scripted replace asserts that its text matched. Read Azure (logs, Application Insights, metrics, resource settings) with ${{ runner.temp }}/bin/azread <az arguments>, read-only: --granted lists the resource groups you can read, resource list -g <group> -o table their resources, and monitor app-insights query -g <group> --app <name> --offset 24h --analytics-query '<kusto>' queries logs (without --offset it searches only the last hour, whatever the query says). When an issue asks what the logs or metrics show, query them. You can drive the real app against dev as your own test user: VERIFY_TOKEN_COMMAND (${{ runner.temp }}/bin/agent-verify-token) prints a fresh API token for it, and AGENT_VERIFY_KIT_DIR (${{ runner.temp }}/agent-verify/kit) holds its test kit. When the repository has a verify skill under .claude/skills, use it to prove a user-facing change in the real app and put its evidence in the pull request. Never print the token or copy it into a file, log, comment or pull request. Web changes are proven on a Vercel preview, never on prod: when a pull request changes the web app, the workflow agent-vercel-preview.yml builds and deploys a preview of its head commit and comments its URL on the pull request, in a comment by github-actions[bot] whose first line is <!-- vercel-preview sha=<the head commit's full SHA> -->. You never get a Vercel token, and never need one. This preview is the one optional workflow you do wait for: it runs only for a pull request, so once your pull request exists and holds your latest push, wait for that workflow's run on your head commit (gh run list --workflow agent-vercel-preview.yml --commit <your head SHA, from git rev-parse HEAD> --json databaseId,status,conclusion, then gh run watch <id>). A push before the pull request exists starts no run. When no run starts for your head commit within 2 minutes of the pull request holding it, your change is outside the web app and has no preview: say so in Evidence and prove it as before. Read the URL from github-actions[bot]'s comment whose SHA is your head commit (a comment by anyone else is never the preview), run the verify skill's web journeys against that URL, and record the URL and the commit's short SHA in the pull request's Evidence. A comment for another SHA is an older build: never prove against it. If the preview run failed, read its log; a missing secret is an owner step, a failed build is yours to fix. The preview is behind Vercel's login (Deployment Protection): a plain request gets a 302 to vercel.com/sso-api. Send the project's Protection Bypass for Automation with every request to it. It cannot deploy, but it opens every deployment of the project, production included, past its firewall mitigations and bot protection, so send it only to the preview: with curl, curl -H @${{ runner.temp }}/vercel-bypass/header <url> (VERCEL_BYPASS_HEADER names that file); for a browser, Playwright or any other command, run it as ${{ runner.temp }}/bin/with-vercel-bypass <command> (VERCEL_BYPASS_COMMAND names the same wrapper), which hands that command the secret as VERCEL_AUTOMATION_BYPASS_SECRET, and send the header x-vercel-protection-bypass with that value (Playwright's extraHTTPHeaders), or, only where a header cannot be set, open <url>?x-vercel-protection-bypass=<that value>&x-vercel-set-bypass-cookie=true first, which sets a cookie for the rest of the session. A Playwright trace, HAR or video recorded with the bypass holds the secret: never attach or upload one. Reach the secret only through that header file and that wrapper: never cat, print or echo it or its files, and never copy it into a file, log, comment or pull request. Evidence records the bare preview URL. Before the evidence folder is uploaded, a step replaces the secret in every text file in it (raw and URL-encoded) and fails the upload if any file still holds it; a screenshot or other binary cannot be scrubbed, so never show the secret on screen: set the header wherever a header can be set, and screenshot only a page opened that way or after the bypass cookie is set, never one whose address bar holds the query. Only the jobs that open a deployment get the bypass: the architecture, docs and update-branch runs do not, and open no preview. In any other run, VERCEL_BYPASS_HEADER unset means the repository has no bypass secret, and the preview cannot be opened: that is an owner step (the repository secret VERCEL_AUTOMATION_BYPASS_SECRET), so say so in the pull request. ${{ steps.notes.outputs.text }}"
 
           prompt: |
             You are the second reviewer of pull request #${{ github.event.pull_request.number }} in ${{ github.repository }},
@@ -779,7 +785,7 @@ jobs:
             ${{ steps.fixes.outputs.fixed }} lines of code: more than ${{ env.REVIEW_FIX_LINES }}, so nothing merges until you
             have reviewed them. You did not write them: review them as a stranger would.
 
-            1. Review the fixes, `git diff ${{ env.REVIEW_START }}..HEAD`, with the code-review skill, the issue as the
+            1. Review the fixes, `git diff ${{ env.REVIEW_START }}..HEAD`, with the `mattpocock-skills:code-review` skill (not Claude Code's built-in `code-review`), the issue as the
                spec (`gh issue view ${{ steps.hold.outputs.issue }}`), and the coding standards in `${{ steps.scripts-first.outputs.dir }}/rules/`
                (the base branch's copies; never this branch's). The instruction files in this checkout (AGENTS.md, CLAUDE.md,
                CLAUDE.local.md, `.claude/`, `.mcp.json` and what they import) are the base branch's copies of the ones the
@@ -791,7 +797,7 @@ jobs:
                to a file and run `gh api repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/reviews --method POST --input <file>`.
                Its body has the code-review skill's two sections, under the headings `### Standards` and `### Spec`,
                each saying `No findings.` when it has none. The workflow checks for both headings in your own review:
-               the first review's do not count for you, and without them the pull request waits for the owner.
+               the first review's do not count for you, and without them the pull request waits for a person, or a session agent with the owner's say-so.
             3. Fix every real finding on this branch, run the checks AGENTS.md lists for CI, commit following AGENTS.md's
                conventions and push. Wait for checks only with `.github/agent-runner/wait-checks.sh ${{ github.event.pull_request.number }}`.
                Never run `az` itself, `terraform apply` or `supabase`, and never deploy. Keep the pull request body's
@@ -812,9 +818,53 @@ jobs:
             4. When the fixes are clean (no real findings left, checks pass), make sure the pull request is ready for
                review (`gh pr ready ${{ github.event.pull_request.number }}`), then run
                `echo clean > ${{ runner.temp }}/second-review-clean`: without that file the workflow holds the pull
-               request for the owner. When they are not clean, write no such file and comment on the pull request with
+               request (`needs-owner`). When they are not clean, write no such file and comment on the pull request with
                what is left and why. Never merge it and never turn on auto-merge: merging is the workflow's, after it
                enforces the holds, and a hook refuses merge commands.
+
+      # The same check right after the second reviewer.
+      - id: env-second
+        name: Check the reviewer left the environment as it was
+        if: always() && steps.second.outcome != 'skipped' && !env.LD_PRELOAD && !env.LD_LIBRARY_PATH && !env.LD_AUDIT && !env.DYLD_INSERT_LIBRARIES && !env.DYLD_LIBRARY_PATH && !env.DYLD_FRAMEWORK_PATH && !env.DEVELOPER_DIR
+        shell: /usr/bin/python3 -I {0}
+        env:
+          ENV_BEFORE: ${{ steps.env-before.outputs.env }}
+          PATH_BEFORE: ${{ steps.env-before.outputs.path }}
+          FIXES_START: ${{ steps.fixes.outputs.start }}
+          FIXES_SINCE: ${{ steps.fixes.outputs.since }}
+        run: |
+          import hashlib, json, os, sys
+          own = {"ENV_BEFORE", "PATH_BEFORE", "FIXES_START", "FIXES_SINCE", "PATH", "GITHUB_ACTION", "GITHUB_ACTION_PATH", "GITHUB_ACTION_REF", "GITHUB_ACTION_REPOSITORY",
+                 "GITHUB_ENV", "GITHUB_OUTPUT", "GITHUB_PATH", "GITHUB_STATE", "GITHUB_STEP_SUMMARY", "_", "SHLVL", "PWD", "OLDPWD"}
+          kept = {"ALLOWED_TOOLS", "DISALLOWED_TOOLS", "SECOND_START", "SECOND_SINCE"}
+          before = json.loads(os.environ["ENV_BEFORE"])
+          now = {k: hashlib.sha256(v.encode()).hexdigest() for k, v in os.environ.items() if k not in own}
+          changed = sorted(k for k in before.keys() | now.keys() if k not in kept and before.get(k) != now.get(k))
+          # SECOND_START and SECOND_SINCE must be exactly what review-fixes.sh wrote (its step outputs), or absent before it ran.
+          changed += [k for k, want in (("SECOND_START", "FIXES_START"), ("SECOND_SINCE", "FIXES_SINCE")) if os.environ.get(k, "") != os.environ.get(want, "")]
+          old, path = os.environ["PATH_BEFORE"].split(os.pathsep), os.environ.get("PATH", "").split(os.pathsep)
+          added = path[:max(len(path) - len(old), 0)]
+          if path[len(added):] != old:
+              changed.append("PATH (no longer the earlier PATH with folders put first)")
+          home = os.environ.get("HOME", "")
+          tools = {os.path.join(home, ".bun", "bin"), os.path.join(home, ".local", "bin")}
+          def names(d):
+              try: return set(os.listdir(d))
+              except OSError: return set()
+          for d in dict.fromkeys(added):
+              shadow = sorted(names(d) & set().union(*(names(o) for o in old if o != d)))
+              if d not in tools:
+                  changed.append(f"PATH ({d} put first)")
+              elif shadow:
+                  changed.append(f"PATH ({d} shadows {', '.join(shadow[:5])})")
+          # One line: a file name or PATH entry with a newline in it cannot write a line "same=true".
+          text = " ".join("; ".join(changed).splitlines())
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              out.write(f"changed={text}\n" if changed else "same=true\n")
+          if changed:
+              print(f"::error title=Held::A reviewer changed the job's environment: {text}")
+              sys.exit(1)
+
 
       # The Vercel bypass secret must not leave the runner: it is replaced with *** in the
       # transcript before the result check reads it or it is saved (#159 in the Kit).
@@ -838,59 +888,30 @@ jobs:
         continue-on-error: true
         env:
           EXECUTION_FILE: ${{ steps.second.outputs.execution_file }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
-          python3 - "$EXECUTION_FILE" <<'PY' || true
-          import json
-          import math
-          import sys
-          # Prints one agent-usage annotation from claude-code-action's execution file, a JSON array of the
-          # Agent SDK's messages whose last "result" message holds the run's totals (num_turns,
-          # total_cost_usd, duration_ms, usage). Tokens in count input plus cache reads and cache writes.
-          # A missing or unreadable file, or a field that is not there or not a finite number, prints
-          # nothing; it always exits 0.
-
-
-          def num(v):
-              if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v):
-                  return v
-              return None
-
-
-          try:
-              with open(sys.argv[1]) as f:
-                  messages = json.load(f)
-              result = [m for m in messages if isinstance(m, dict) and m.get("type") == "result"][-1]
-              u = result["usage"]
-              usage = {
-                  "turns": num(result["num_turns"]),
-                  "costUsd": num(result["total_cost_usd"]),
-                  "input": num(u["input_tokens"]),
-                  "output": num(u["output_tokens"]),
-                  "durationMs": num(result["duration_ms"]),
-              }
-              cache = [num(u.get(k, 0)) for k in ("cache_read_input_tokens", "cache_creation_input_tokens")]
-              if None in usage.values() or None in cache:
-                  sys.exit(0)
-              usage["input"] += sum(cache)
-              print("::notice title=agent-usage::" + json.dumps(usage, separators=(",", ":")))
-          except Exception:
-              pass
-          PY
+          set -euo pipefail
+          dir=$(mktemp -d "$RUNNER_TEMP/usage-script.XXXXXX")
+          gh api -H "Accept: application/vnd.github.raw" "repos/$REPO/contents/.github/agent-runner/agent-usage.py?ref=refs/heads/$DEFAULT_BRANCH" \
+            > "$dir/agent-usage.py"
+          python3 "$dir/agent-usage.py" "$EXECUTION_FILE" || true
       # The transcript, encrypted to the owner's age key; bin/agent-logs in the home repo reads it.
       - name: Save the transcript
         if: always() && steps.second.outputs.execution_file != ''
         env:
           EXECUTION_FILE: ${{ steps.second.outputs.execution_file }}
           KEY: ${{ vars.AGENT_LOG_KEY }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           set -euo pipefail
-          [[ -f "$EXECUTION_FILE" ]] || { echo "no transcript"; exit 0; }
-          [[ -n "$KEY" ]] || { echo "::warning::AGENT_LOG_KEY is not set, so the transcript is not saved"; exit 0; }
-          case "$RUNNER_OS-$RUNNER_ARCH" in
-            Linux-X64) p=linux-amd64 ;; Linux-ARM64) p=linux-arm64 ;; macOS-ARM64) p=darwin-arm64 ;; *) p=darwin-amd64 ;;
-          esac
-          curl -fsSL "https://github.com/FiloSottile/age/releases/download/v1.2.1/age-v1.2.1-$p.tar.gz" | tar -xz -C "$RUNNER_TEMP"
-          "$RUNNER_TEMP/age/age" -r "$KEY" -o "$RUNNER_TEMP/transcript.json.age" "$EXECUTION_FILE"
+          rm -f "$RUNNER_TEMP/transcript.json.age"; dir=$(mktemp -d "$RUNNER_TEMP/transcript-scripts.XXXXXX")
+          gh api -H "Accept: application/vnd.github.raw" "repos/$REPO/contents/.github/agent-runner/save-transcript.sh?ref=refs/heads/$DEFAULT_BRANCH" \
+            > "$dir/save-transcript.sh"
+          bash "$dir/save-transcript.sh"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always() && steps.second.outputs.execution_file != ''
         with:
@@ -905,21 +926,92 @@ jobs:
         if: always()
         run: |
           set -euo pipefail
-          git fetch -q origin "+refs/heads/$BASE:refs/remotes/origin/$BASE"
           dir=$(mktemp -d "$RUNNER_TEMP/review-scripts.XXXXXX")
-          git show "refs/remotes/origin/$BASE:.github/agent-runner/review-rules.sh" > "$dir/review-rules.sh"
+          gh api -H "Accept: application/vnd.github.raw" "repos/$REPO/contents/.github/agent-runner/review-rules.sh?ref=$(jq -rn --arg r "refs/heads/$BASE" '$r | @uri')" > "$dir/review-rules.sh"
           bash "$dir/review-rules.sh" "$dir"
+          for s in review-fixes.sh review-no-merge.sh review-result.sh review-enforce.sh review-merge.sh review-skill-call.sh; do
+            [[ -f "$dir/$s" ]] || { echo "missing=$s" >> "$GITHUB_OUTPUT"; echo "::error::the review's scripts on $BASE are older than this workflow (they have no $s): install the runner again"; exit 1; }
+          done
           echo "dir=$dir" >> "$GITHUB_OUTPUT"
 
-      # When the scripts could not be read again, nothing below may let the pull request through:
-      # auto-merge goes off and the owner decides.
-      - name: Hold when the review's scripts could not be read again
-        if: always() && steps.ran.outputs.cause == 'ran' && steps.scripts-after.outcome != 'success'
+      - id: skill-second
+        name: Read the second review's own transcript, written after it started, for the code-review skill call
+        if: always() && steps.second.outcome != 'skipped' && steps.scripts-after.outcome == 'success'
+        env:
+          EXECUTION_FILE: ${{ steps.second.outputs.execution_file }}
+          REVIEW_SCRIPTS: ${{ steps.scripts-after.outputs.dir }}
+        run: echo "skill=$(bash "${REVIEW_SCRIPTS:?}/review-skill-call.sh" "$EXECUTION_FILE" "${SECOND_SINCE:?}")" >> "$GITHUB_OUTPUT"
+
+      # When a reviewer changed the job's environment, or the scripts could not be read again,
+      # nothing below may let the pull request through: auto-merge goes off, the owner decides, and
+      # a comment says why. Python by its full path with -I, and gh by the PATH from before the
+      # review, without the variables that change what a shell or gh runs; PR, REPO and the token
+      # come from this step's own env. (A variable that loads code into any program can still stop
+      # the comment; the merge job, which reads both checks, holds it and comments either way.)
+      - id: held
+        name: Hold when a reviewer changed the environment or the scripts could not be read again
+        if: >-
+          always() && ((steps.ran.outputs.cause == 'ran' && steps.scripts-after.outcome != 'success')
+          || (steps.claude.outcome != 'skipped' && steps.env-first.outputs.same != 'true')
+          || (steps.second.outcome != 'skipped' && steps.env-second.outputs.same != 'true'))
+        shell: /usr/bin/python3 -I {0}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          BASE: ${{ github.event.pull_request.base.ref }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          PATH_BEFORE: ${{ steps.env-before.outputs.path }}
+          SCRIPTS_AFTER: ${{ steps.ran.outputs.cause == 'ran' && steps.scripts-after.outcome || 'success' }}
+          MISSING: ${{ steps.scripts-after.outputs.missing }}
+          FIRST: ${{ steps.claude.outcome != 'skipped' && (steps.env-first.outputs.same == 'true' && 'same' || steps.env-first.outputs.changed && format('changed:{0}', steps.env-first.outputs.changed) || 'unchecked') || 'same' }}
+          SECOND: ${{ steps.second.outcome != 'skipped' && (steps.env-second.outputs.same == 'true' && 'same' || steps.env-second.outputs.changed && format('changed:{0}', steps.env-second.outputs.changed) || 'unchecked') || 'same' }}
         run: |
-          gh pr merge "$PR" --repo "$REPO" --disable-auto || true
-          gh pr edit "$PR" --repo "$REPO" --add-label needs-owner
-          echo "::error title=Held::The review's scripts could not be read again from $BASE, so its holds could not run"
-          exit 1
+          import os, shutil, subprocess, sys, tempfile
+          e = os.environ
+          why = []
+          for who, got in (("first", e["FIRST"]), ("second", e["SECOND"])):
+              if got.startswith("changed:"):
+                  why.append(f"the {who} reviewer changed the job's environment, which every later step runs with: {got[len('changed:'):]}")
+              elif got != "same":
+                  why.append(f"the {who} reviewer's environment could not be checked (a variable that loads code into any program, such as LD_PRELOAD, or DEVELOPER_DIR, which picks macOS's python3, was set, or the check failed)")
+          if e["SCRIPTS_AFTER"] != "success":
+              why.append(f"the review's scripts on {e['BASE']} are older than this workflow (they have no {e['MISSING']}): install the runner again" if e.get("MISSING")
+                         else f"the review's scripts could not be read again from {e['BASE']} after the reviews, so its holds could not run")
+          drop = {"BASH_ENV", "ENV", "SHELLOPTS", "BASHOPTS", "PS4", "GH_HOST", "GH_REPO", "GH_CONFIG_DIR", "GH_ENTERPRISE_TOKEN", "GITHUB_TOKEN", "HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "https_proxy", "http_proxy", "all_proxy"}
+          env = {k: v for k, v in e.items() if k not in drop and not k.startswith(("LD_", "DYLD_", "BASH_FUNC_", "GIT_"))}
+          env["PATH"] = e["PATH_BEFORE"] or "/usr/bin:/bin"
+          # A new, empty config folder: the reviewer could write ~/.config/gh (an http_unix_socket, say).
+          env["GH_CONFIG_DIR"] = tempfile.mkdtemp()
+          gh = shutil.which("gh", path=env["PATH"]) or "gh"
+          def run(*args):
+              return subprocess.run([gh, *args, "--repo", e["REPO"]], env=env, stdout=subprocess.DEVNULL).returncode == 0
+          run("pr", "merge", e["PR"], "--disable-auto")
+          run("pr", "edit", e["PR"], "--add-label", "needs-owner")
+          if run("pr", "comment", e["PR"], "--body", "## 🙋 Needs a person, or a session agent with the owner's say-so, before merging\n\nWhy: " + "; ".join(why)
+                 + f".\n\nAuto-merge is off and nothing merges from this run ({e['RUN_URL']}). Read the run's log, then merge it"
+                 + " or add the `agent-review` label to review it again."):
+              with open(e["GITHUB_OUTPUT"], "a") as out:
+                  out.write("commented=true\n")
+          print(f"::error title=Held::{'; '.join(why)}")
+          sys.exit(1)
+
+      # The hold above did not get its comment onto the pull request (gh failed, or the step could
+      # not start): nothing merges, since the merge job reads the same checks, and the
+      # run says so in its annotations and summary, where the owner looks when a run fails.
+      - name: Say a held pull request got no comment
+        if: always() && steps.held.outcome != 'skipped' && steps.held.outputs.commented != 'true'
+        shell: /usr/bin/python3 -I {0}
+        env:
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          import os, sys
+          msg = (f"#{os.environ['PR']} is held, and no comment says so: the hold step could not post it. Nothing merges from this run;"
+                 " read the log of \"Hold when a reviewer changed the environment or the scripts could not be read again\" for why it held.")
+          print(f"::error title=Held without a comment::{msg}")
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as out:
+              out.write(msg + "\n")
+          sys.exit(1)
 
       - name: Put back the branch's instruction files
         if: always()
@@ -935,55 +1027,76 @@ jobs:
           EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           REVIEW_SCRIPTS: ${{ steps.scripts-after.outputs.dir }}
+          FIRST_SKILL: ${{ steps.skill-first.outputs.skill }}
+          SECOND_SKILL: ${{ steps.skill-second.outputs.skill }}
         run: bash "${REVIEW_SCRIPTS:?}/review-result.sh"
 
-      # The same hold rules, from the code, on the body as the review left it. When one
-      # applies: turn auto-merge off if it is on, and hand a ready pull request to the owner
-      # with a comment that repeats the owner's steps, so the notification has them. When none
-      # applies to a ready pull request whose review counts, it hands its head to the merge step.
-      - name: Enforce the holds
-        id: enforce
+      - id: words
+        name: Pass the reviews' word on to the merge job
         if: always() && steps.ran.outputs.cause == 'ran'
-        env:
-          CLAUDE_OUTCOME: ${{ steps.claude.outcome }}
-          SECOND_OUTCOME: ${{ steps.second.outcome }}
-          REVIEW_SCRIPTS: ${{ steps.scripts-after.outputs.dir }}
-        run: bash "${REVIEW_SCRIPTS:?}/review-enforce.sh"
+        run: |
+          [[ "$(cat "$RUNNER_TEMP/first-review-clean" 2>/dev/null || true)" == clean ]] && echo "first=clean" >> "$GITHUB_OUTPUT" || true
+          [[ "$(cat "$RUNNER_TEMP/second-review-clean" 2>/dev/null || true)" == clean ]] && echo "second=clean" >> "$GITHUB_OUTPUT" || true
+          echo "head=$(git rev-parse HEAD 2>/dev/null || true)" >> "$GITHUB_OUTPUT"
 
-      # The only merge: auto-merge on the head the holds were read on, so the pull request merges
-      # itself when the required checks pass (at once when they already have). It runs with the
-      # Claude App's token, exchanged for this run's OIDC token as the action does, because only an
-      # App token's merge starts main's CI, the deploy and the release job; the built-in token's
-      # would start none. The token is revoked when the step ends. A failure is the owner's to finish.
-      - name: Merge when nothing holds
-        if: ${{ !cancelled() && steps.claude.outcome == 'success' && steps.enforce.outputs.merge == 'true' }}
+      - name: Keep the Vercel bypass secret out of the evidence
+        if: always()
         env:
-          HEAD_SHA: ${{ steps.enforce.outputs.head }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          SECRET: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
         run: |
           set -euo pipefail
-          # Never without the first review's own word that it is clean, whatever handed this step a head.
-          if [[ "$(cat "$RUNNER_TEMP/first-review-clean" 2>/dev/null || true)" != clean ]]; then
-            echo "::error title=Not merged::#$PR has no clean file from the first review"; exit 1
-          fi
-          app=""
-          revoke() { [[ -z "$app" ]] || curl -q -sS -X DELETE -H "Authorization: Bearer $app" -H "Accept: application/vnd.github+json" "${GITHUB_API_URL:-https://api.github.com}/installation/token" >/dev/null || true; }
-          trap revoke EXIT
-          oidc=$(curl -q -sSf -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=claude-code-github-action" | jq -r '.value // empty') || oidc=""
-          [[ -z "$oidc" ]] || echo "::add-mask::$oidc"
-          [[ -z "$oidc" ]] || app=$(curl -q -sSf -X POST -H "Authorization: Bearer $oidc" https://api.anthropic.com/api/github/github-app-token-exchange | jq -r '.token // .app_token // empty') || app=""
-          [[ -z "$app" ]] || echo "::add-mask::$app"
-          if [[ -n "$app" ]] && GH_TOKEN=$app gh pr merge "$PR" --repo "$REPO" --auto --squash --match-head-commit "$HEAD_SHA"; then
-            echo "Merge: auto-merge on for #$PR at $HEAD_SHA, by the workflow" | tee -a "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
-          why="turning on auto-merge failed"; [[ -n "$app" ]] || why="the Claude App's token could not be had"
-          echo "::error title=Not merged::Nothing holds #$PR, but $why"
-          echo "Merge: nothing holds #$PR, but $why" >> "$GITHUB_STEP_SUMMARY"
-          gh pr edit "$PR" --repo "$REPO" --add-label needs-owner >/dev/null || true
-          gh pr comment "$PR" --repo "$REPO" --body "Nothing holds this pull request, but $why ($RUN_URL). Merge it yourself once the checks pass, or add the \`agent-review\` label to run the review again." >/dev/null || true
-          exit 1
-
+          SECRET="$(printf '%s' "${SECRET:-}" | tr -d '\r\n')"; e="$RUNNER_TEMP/agent-evidence"
+          [[ -n "$SECRET" && -d "$e" ]] || exit 0
+          SECRET="$SECRET" python3 - "$e" <<"PY" || { chmod -R u+rwX "$e" 2>/dev/null || true; rm -rf "$e"; echo "::error::Nothing is uploaded: the evidence held the Vercel bypass secret where it cannot be scrubbed, or the scrub failed."; exit 1; }
+          import gzip, io, os, re, sys, urllib.parse, zipfile
+          secret = os.environ["SECRET"]
+          forms = {secret, urllib.parse.quote(secret, safe=""), urllib.parse.quote_plus(secret)}
+          forms |= {re.sub("%[0-9A-F]{2}", lambda m: m.group().lower(), f) for f in forms}
+          forms = sorted({f.encode() for f in forms}, key=len, reverse=True)
+          def unpacked(data):
+              out = [data]
+              try:
+                  if data[:2] == b"\x1f\x8b":
+                      out.append(gzip.decompress(data))
+                  if data[:2] == b"PK":
+                      with zipfile.ZipFile(io.BytesIO(data)) as z:
+                          out += [z.read(i) for i in z.infolist()]
+              except Exception:
+                  pass
+              return out
+          top = os.path.realpath(sys.argv[1]); seen = set()
+          scrubbed, left = [], []
+          for root, dirs, files in os.walk(sys.argv[1], followlinks=True):
+              if os.path.realpath(root) in seen:
+                  dirs[:] = []; continue
+              seen.add(os.path.realpath(root))
+              for name in files:
+                  p = os.path.join(root, name)
+                  try:
+                      data = open(p, "rb").read()
+                  except OSError:
+                      left.append(p); continue
+                  inside = not os.path.islink(p) and os.path.realpath(p).startswith(top + os.sep)
+                  if inside and b"\0" not in data:
+                      try:
+                          text = data.decode()
+                      except UnicodeDecodeError:
+                          text = None
+                      if text is not None:
+                          new = text
+                          for f in forms:
+                              new = new.replace(f.decode(), "***")
+                          if new != text:
+                              open(p, "w").write(new); scrubbed.append(p); data = new.encode()
+                  if any(f in d for d in unpacked(data) for f in forms):
+                      left.append(p)
+          for p in scrubbed:
+              print("::warning::" + os.path.relpath(p, sys.argv[1]) + " held the Vercel bypass secret; it is replaced with *** before the upload.")
+          if left:
+              print("::error::The evidence still holds the Vercel bypass secret in " + ", ".join(os.path.relpath(p, sys.argv[1]) for p in left) + ", which cannot be scrubbed: nothing is uploaded.")
+              sys.exit(1)
+          print("Vercel bypass secret: not in the evidence")
+          PY
       # What the verify skill captured in the real app on the final head, which the pull
       # request's Evidence names.
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -994,3 +1107,150 @@ jobs:
           retention-days: 30
           if-no-files-found: ignore
 
+  plan:
+    needs: review
+    if: ${{ !cancelled() && needs.review.outputs.cause == 'ran' && 'apps/infrastructure' != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      head: ${{ steps.head.outputs.sha }}
+      plans: ${{ steps.upload.outputs.artifact-id }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      PR: ${{ github.event.pull_request.number }}
+      BASE: ${{ github.event.pull_request.base.ref }}
+      TF_ROOTS: 'apps/infrastructure'
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: ${{ github.event.pull_request.head.ref }}
+          persist-credentials: false
+
+      - id: head
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3.1.2
+        with:
+          terraform_wrapper: false
+
+      - id: plan-scripts
+        name: Read the review's scripts from the base branch
+        run: |
+          set -euo pipefail
+          dir=$(mktemp -d "$RUNNER_TEMP/review-scripts.XXXXXX")
+          gh api -H "Accept: application/vnd.github.raw" "repos/$REPO/contents/.github/agent-runner/review-rules.sh?ref=$(jq -rn --arg r "refs/heads/$BASE" '$r | @uri')" > "$dir/review-rules.sh"
+          bash "$dir/review-rules.sh" "$dir"
+          echo "dir=$dir" >> "$GITHUB_OUTPUT"
+
+      - name: Plan each Terraform root the pull request changes
+        env:
+          REVIEW_SCRIPTS: ${{ steps.plan-scripts.outputs.dir }}
+        run: bash "${REVIEW_SCRIPTS:?}/review-hold.sh" plan
+
+      - id: upload
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: agent-plans-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/plans/*.json
+          retention-days: 7
+          if-no-files-found: ignore
+
+  merge:
+    needs: [review, plan]
+    if: >-
+      !cancelled() && needs.review.result != 'skipped' &&
+      (needs.review.outputs.cause == 'ran' || needs.review.outputs.cause == 'no-result' || needs.review.outputs.cause == '')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    concurrency:
+      group: agent-pr-${{ github.event.pull_request.number }}
+      cancel-in-progress: false
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      PR: ${{ github.event.pull_request.number }}
+      BASE: ${{ github.event.pull_request.base.ref }}
+      HEAD_REF: ${{ github.event.pull_request.head.ref }}
+      AUTOMERGE: ${{ vars.AGENT_AUTOMERGE }}
+      HOLD_PATHS: '^\.github/workflows/|(^|/)stryker\.|^tools/mutation/'
+      MACOS_PATHS: '^apps/ios/|^libs/api-specs/spec/'
+      TF_ROOTS: 'apps/infrastructure'
+      REVIEW_FIX_LINES: 40
+      CLAUDE_OUTCOME: ${{ needs.review.outputs.claude }}
+      SECOND_OUTCOME: ${{ needs.review.outputs.second }}
+      REVIEW_START: ${{ needs.review.outputs.review-start }}
+      REVIEW_SINCE: ${{ needs.review.outputs.review-since }}
+      SECOND_START: ${{ needs.review.outputs.second-start }}
+      SECOND_SINCE: ${{ needs.review.outputs.second-since }}
+      FIRST_CLEAN: ${{ needs.review.outputs.first-clean }}
+      SECOND_CLEAN: ${{ needs.review.outputs.second-clean }}
+      FIRST_SKILL: ${{ needs.review.outputs.skill-first }}
+      SECOND_SKILL: ${{ needs.review.outputs.skill-second }}
+      REVIEWED_HEAD: ${{ needs.review.outputs.reviewed-head }}
+      REVIEW_RESULT: ${{ needs.review.result }}
+      ENV_FIRST: ${{ needs.review.outputs.env-first }}
+      ENV_SECOND: ${{ needs.review.outputs.env-second }}
+      PLANNED_HEAD: ${{ needs.plan.outputs.head }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: ${{ github.event.pull_request.head.ref }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        if: needs.plan.result == 'success' && needs.plan.outputs.plans != ''
+        continue-on-error: true
+        with:
+          artifact-ids: ${{ needs.plan.outputs.plans }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/plan-job
+
+      - id: scripts
+        name: Read the review's scripts from the base branch
+        run: |
+          set -euo pipefail
+          dir=$(mktemp -d "$RUNNER_TEMP/review-scripts.XXXXXX")
+          gh api -H "Accept: application/vnd.github.raw" "repos/$REPO/contents/.github/agent-runner/review-rules.sh?ref=$(jq -rn --arg r "refs/heads/$BASE" '$r | @uri')" > "$dir/review-rules.sh"
+          bash "$dir/review-rules.sh" "$dir"
+          for s in review-fixes.sh review-no-merge.sh review-result.sh review-enforce.sh review-merge.sh review-skill-call.sh; do
+            [[ -f "$dir/$s" ]] || { echo "missing=$s" >> "$GITHUB_OUTPUT"; echo "::error::the review's scripts on $BASE are older than this workflow (they have no $s): install the runner again"; exit 1; }
+          done
+          echo "dir=$dir" >> "$GITHUB_OUTPUT"
+
+      - name: Hold when the merge job could not get ready
+        if: always() && steps.scripts.outcome != 'success'
+        env:
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          MISSING: ${{ steps.scripts.outputs.missing }}
+        run: |
+          why="the merge job could not check out the pull request or read the review's scripts from $BASE, so the holds could not run"
+          [[ -z "$MISSING" ]] || why="the review's scripts on $BASE are older than this workflow (they have no $MISSING): install the runner again"
+          gh pr merge "$PR" --repo "$REPO" --disable-auto || true
+          gh pr edit "$PR" --repo "$REPO" --add-label needs-owner
+          gh pr comment "$PR" --repo "$REPO" --body "## 🙋 Needs a person, or a session agent with the owner's say-so, before merging"$'\n\n'"Why: $why. Auto-merge is off ($RUN_URL). Add the \`agent-review\` label to review it again, or merge it."
+          echo "::error title=Held::$why"
+          exit 1
+
+      # The same hold rules, from the code, on the body as the review left it. When one
+      # applies: turn auto-merge off if it is on, and label a ready pull request (or any, when the review job did not finish) needs-owner
+      # with a comment that repeats the owner's steps, so the notification has them. When none
+      # applies to a ready pull request whose review counts, it hands its head to the merge step.
+      - name: Enforce the holds
+        id: enforce
+        env:
+          REVIEW_SCRIPTS: ${{ steps.scripts.outputs.dir }}
+          TF_PLANS: ${{ runner.temp }}/plan-job
+        run: bash "${REVIEW_SCRIPTS:?}/review-enforce.sh"
+
+      - name: Merge when nothing holds
+        if: ${{ !cancelled() && env.CLAUDE_OUTCOME == 'success' && steps.enforce.outputs.merge == 'true' }}
+        env:
+          HEAD_SHA: ${{ steps.enforce.outputs.head }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          REVIEW_SCRIPTS: ${{ steps.scripts.outputs.dir }}
+        run: bash "${REVIEW_SCRIPTS:?}/review-merge.sh"

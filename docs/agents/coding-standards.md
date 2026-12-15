@@ -46,7 +46,7 @@ A one-way door is a change a revert does not undo: a migration, deleted or rewri
 
 - A one-way door is a blocking review finding, whatever else the review says. A review (`/code-review` in a session, the reviewer on a pull request) reports it as a hard violation of this rule, naming the file and what it destroys.
 - In a session, nothing is committed while a one-way-door finding stands. The agent stops before the commit, says which change is the one-way door and why, and leaves the work uncommitted. Only the owner, in that session, says go ahead.
-- From an agent runner, the pull request says `**Door:** one-way` in its Merge Danger, which holds its merge for the owner.
+- From an agent runner, the pull request says `**Door:** one-way` in its Merge Danger, which holds its merge for a person, or a session agent with the owner's say-so.
 
 ## Review
 

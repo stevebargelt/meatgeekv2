@@ -9,16 +9,60 @@
 #
 #   bash "$RUNNER_TEMP/agent-runner/mention-not-run.sh"
 #
-# Environment: REPO, NUMBER (the issue or pull request asked on), PR (empty for an issue_comment),
-# CAUSE, WHY, DEFAULT_BRANCH, RUN_URL, UPDATE_URL, RUNNER_TEMP. Always exits 1.
+# Environment: REPO, NUMBER (the issue or pull request asked on), PR (empty for an issue_comment), CAUSE, WHY,
+# DEFAULT_BRANCH, RUN_URL, UPDATE_URL, RUNNER_TEMP, REQUEST_URL, TRIGGER_AT, STARTED_AT, REQUEST_API, ATTEMPT.
 # Installed by the Kit's runners/github-actions/bin/install-agent-action; change it there.
 
 set -euo pipefail
 
 why=${WHY:-The check that Claude ran did not finish, so Claude may not have run.}
+stamp='^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$'
+cause=${CAUSE:-}
+branch_pushes() {
+  local head ref
+  head=$(gh pr view "$NUMBER" --repo "$REPO" --json headRefName,isCrossRepository \
+    --jq 'select(.isCrossRepository | not) | .headRefName' 2>/dev/null) && [[ -n "$head" ]] || return 1
+  ref=$(jq -rn --arg r "refs/heads/$head" '$r | @uri')
+  gh api "repos/$REPO/activity?ref=$ref&per_page=100" \
+    --jq '.[] | select(.activity_type == "push" or .activity_type == "force_push") | .timestamp' 2>/dev/null
+}
+moved_at="" pushed_since=""
+if [[ "$cause" == no-result && "${TRIGGER_AT:-}" =~ $stamp && "${STARTED_AT:-}" =~ $stamp ]] && pushes=$(branch_pushes); then
+  while read -r t; do
+    [[ "$t" =~ $stamp ]] || continue
+    if [[ "$t" < "$STARTED_AT" ]]; then
+      [[ -n "$moved_at" || "$t" < "$TRIGGER_AT" ]] || moved_at=$t
+    elif [[ -z "$pushed_since" ]]; then
+      pushed_since=$t
+    fi
+  done <<< "$pushes"
+fi
+if [[ -n "$moved_at" ]]; then
+  cause=moved
+  why="this pull request's branch was pushed to at $moved_at, after this request at $TRIGGER_AT and before this run started at $STARTED_AT, and claude-code-action runs only on the version a request saw."
+elif [[ -n "$pushed_since" ]]; then
+  cause=pushed-during-run
+fi
+attempt=${ATTEMPT:-1}
+[[ "$attempt" =~ ^[1-9]$ ]] || attempt=3
+if [[ "$cause" == moved && "$attempt" -lt 3 && -n "${REQUEST_API:-}" ]] &&
+   gh workflow run agent-mention.yml --repo "$REPO" --ref "$DEFAULT_BRANCH" -f number="$NUMBER" \
+     -f request="$REQUEST_API" -f attempt="$((attempt + 1))" -f since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"; then
+  echo "Not run: $why Started again on the new head, attempt $((attempt + 1)) of 3." >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+  echo "::notice title=Claude runs this request again::$why"
+  exit 0
+fi
 {
-  echo "Claude did not answer this: $why ($RUN_URL)"; echo
-  case "${CAUSE:-}" in
+  echo "Claude did not answer this request (${REQUEST_URL:-not known}): $why ($RUN_URL)"; echo
+  case "$cause" in
+    moved)
+      if [[ "$attempt" -ge 3 ]]; then
+        echo "It was tried $attempt times, and each time the branch moved first, so it was not run. Ask again once the branch is quiet."
+      else
+        echo "Ask again: the next run sees the new head."
+      fi ;;
+    pushed-during-run)
+      echo "This branch was pushed to at $pushed_since, after this run started, perhaps by Claude before it ended. Read what was pushed before asking again, so the work is not done twice." ;;
     behind)
       if [[ -z "${PR:-}" ]]; then
         echo "Ask again: the next run uses \`$DEFAULT_BRANCH\`'s copy."
