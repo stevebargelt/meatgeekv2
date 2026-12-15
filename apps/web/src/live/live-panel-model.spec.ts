@@ -27,7 +27,7 @@ function input(overrides: Partial<LivePanelInput> = {}): LivePanelInput {
 }
 
 // #956: the shared table of Device state cases (libs/api-specs/device-state),
-// the same rows the API and iOS are held to. A row's `connected` is what IoT
+// the same rows the API is held to (iOS joins with #957). A row's `connected` is what IoT
 // Hub says, so it is what GET /devices/{id} reported; the panel's own
 // SignalR connection is up.
 describe('the live panel model over the shared table of Device state cases (#956)', () => {
@@ -109,7 +109,7 @@ describe('the live panel model (#956)', () => {
 // #297: while Live the panel never reads the Device again; once it stops being
 // Live it reads at once, then every 30 s while it is not Live.
 describe("the live panel model's re-read pacing (#956)", () => {
-  /** The Device read after the model sees `now` with a Reading `ageS` old, from `deviceRead`. */
+  /** The Device read after the model sees T0 + `nowS` s, with a Reading at T0 + `readingAtS` s (none when undefined), from `deviceRead`. */
   const next = (deviceRead: DeviceRead, nowS: number, readingAtS: number | undefined) =>
     livePanel(
       input({

@@ -103,8 +103,12 @@ function badge(input: LivePanelInput, live: boolean): { state: PanelState; badge
     case 'signed-out':
       return { state: 'signed-out', badge: 'Sign in again' };
     case 'connected':
-      break;
+      return deviceBadge(input, live);
   }
+}
+
+/** Connected: Live from the Reading on screen, else what GET /devices/{id} last said. */
+function deviceBadge(input: LivePanelInput, live: boolean): { state: PanelState; badge: string } {
   const reported = input.reportedState;
   const state = live
     ? 'live'
