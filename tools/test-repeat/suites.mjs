@@ -123,6 +123,8 @@ export const suites = [
     id: 'api',
     ...JEST_LOAD,
     command: jest('apps/api/jest.config.ts'),
+    // #955: imports LIVE_WINDOW_INTERVALS, typed by the generated OpenAPI types.
+    prepare: [['npx', 'nx', 'run', 'api-specs:generate-types']],
     // api imports api-interfaces and the api-specs spec, and one test reads
     // the cosmos-db Terraform module.
     paths: ['apps/api/**', 'libs/**', 'apps/infrastructure/modules/cosmos-db/**', ...JS_ROOT],
@@ -136,6 +138,8 @@ export const suites = [
   {
     id: 'api-emulator',
     command: jest('apps/api/jest.emulator.config.ts', '--runInBand'),
+    // #955: imports LIVE_WINDOW_INTERVALS, typed by the generated OpenAPI types.
+    prepare: [['npx', 'nx', 'run', 'api-specs:generate-types']],
     paths: ['apps/api/**', 'libs/**', ...JS_ROOT],
     needs: ['npm', 'cosmos-emulator'],
     env: { COSMOS_EMULATOR_ENDPOINT: 'https://localhost:8081' },
@@ -160,7 +164,7 @@ export const suites = [
     id: 'web-e2e',
     ...JEST_LOAD,
     command: jest('apps/web-e2e/jest.config.ts'),
-    paths: ['apps/web-e2e/**', 'libs/api-specs/**', ...JS_ROOT],
+    paths: ['apps/web-e2e/**', 'libs/api-specs/**', 'libs/live-proofs/**', ...JS_ROOT],
     needs: ['npm'],
     timeoutSec: 600,
   },
@@ -188,9 +192,20 @@ export const suites = [
     timeoutSec: 1200,
   },
   {
+    id: 'live-proofs',
+    ...JEST_LOAD,
+    command: jest('libs/live-proofs/jest.config.ts'),
+    // #949: the bounded poll every TypeScript live proof waits through.
+    paths: ['libs/live-proofs/**', ...JS_ROOT],
+    needs: ['npm'],
+    timeoutSec: 600,
+  },
+  {
     id: 'api-specs',
     ...JEST_LOAD,
     command: jest('libs/api-specs/jest.config.ts'),
+    // #955: imports LIVE_WINDOW_INTERVALS, typed by the generated OpenAPI types.
+    prepare: [['npx', 'nx', 'run', 'api-specs:generate-types']],
     paths: ['libs/api-specs/**', ...JS_ROOT],
     needs: ['npm'],
     timeoutSec: 600,

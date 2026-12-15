@@ -1,0 +1,51 @@
+{
+  "name": "live-proofs",
+  "sourceRoot": "libs/live-proofs/src",
+  "projectType": "library",
+  "targets": {
+    "build": {
+      "executor": "@nx/js:tsc",
+      "outputs": ["{options.outputPath}"],
+      "options": {
+        "outputPath": "dist/libs/live-proofs",
+        "main": "libs/live-proofs/src/index.ts",
+        "tsConfig": "libs/live-proofs/tsconfig.lib.json",
+        "assets": ["libs/live-proofs/*.md"]
+      }
+    },
+    "lint": {
+      "executor": "nx:run-commands",
+      "inputs": [
+        "default",
+        "^production",
+        "{workspaceRoot}/.eslintrc.json",
+        "{workspaceRoot}/.eslintrc.type-aware.json",
+        "{workspaceRoot}/eslint.config.js",
+        "{workspaceRoot}/tools/lint-baseline/**/*",
+        "{workspaceRoot}/knip.json",
+        {
+          "projects": ["api", "web", "web-e2e", "api-interfaces", "api-specs", "live-proofs"],
+          "input": "default"
+        }
+      ],
+      "options": {
+        "command": "node tools/lint-baseline/check.mjs libs/live-proofs && npx knip --no-config-hints"
+      }
+    },
+    "test": {
+      "executor": "@nx/jest:jest",
+      "outputs": ["{workspaceRoot}/coverage/{projectRoot}"],
+      "options": {
+        "jestConfig": "libs/live-proofs/jest.config.ts",
+        "passWithNoTests": true
+      },
+      "configurations": {
+        "ci": {
+          "ci": true,
+          "coverage": true
+        }
+      }
+    }
+  },
+  "tags": ["type:lib", "scope:live-proofs"]
+}

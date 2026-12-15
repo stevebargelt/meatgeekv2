@@ -313,6 +313,13 @@ While the Device is not Live the panel reads `GET /devices/{id}` again at once
 and then every 30 s, keeping the Device it has if a read fails. Connected with
 no Reading yet, it also says the first can take up to about 20 s.
 
+The 3 is the contract's `LiveWindowIntervals` (`LIVE_WINDOW_INTERVALS` from
+`@meatgeekv2/api-specs`). The state, the badge and when to read the Device again
+are judged by a pure model, `src/live/live-panel-model.ts` (#956); the
+component renders its answer and does the read. The model's spec runs every row
+of the shared table of Device state cases (`libs/api-specs/device-state/cases.json`),
+the table the API is also held to (iOS reads it from #957), plus the re-read pacing.
+
 Each `temperature` message the hook accepts (the cook's device only) becomes
 the panel's Reading and is also kept for the chart, so the page has exactly one
 hub connection.

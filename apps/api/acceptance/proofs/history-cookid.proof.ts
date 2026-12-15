@@ -6,9 +6,10 @@ import type {
   TemperatureHistoryResponse,
   TemperatureReading,
 } from '@meatgeekv2/api-interfaces';
+import { pollFor } from '@meatgeekv2/live-proofs';
 
 import { expectErrorCode } from '../lib/checks';
-import { clock } from '../lib/clock';
+import { clock, pollClock } from '../lib/clock';
 import { activeCooks, stopCook } from '../lib/notification-steps';
 import type { AcceptanceApi, AcceptanceResponse, SimDeviceRun } from '../lib/proof';
 import { defineProofs, ProofFailure } from '../lib/proof';
@@ -165,22 +166,24 @@ export default defineProofs('history cookId', () => {
     capMs: number,
     ended: () => boolean = () => false
   ): Promise<{ held: boolean; last: AcceptanceResponse<TemperatureReading> }> => {
-    const deadline = clock().now() + capMs;
-    for (;;) {
-      const last = await currentReading(api);
-      if (last.status === 404) {
-        expectErrorCode(api, last, 'NO_READINGS');
-      } else {
-        api.expectStatus(last, 200);
-        if (shows(last.body)) {
-          return { held: true, last };
+    const outcome = await pollFor({
+      awaiting: 'the current Reading did not show what was awaited',
+      capMs,
+      paceMs: WINDOW.pollIntervalMs,
+      clock: pollClock(),
+      look: async () => {
+        const last = await currentReading(api);
+        if (last.status === 404) {
+          expectErrorCode(api, last, 'NO_READINGS');
+          return { held: false, last };
         }
-      }
-      if (ended() || clock().now() + WINDOW.pollIntervalMs > deadline) {
-        return { held: false, last };
-      }
-      await clock().sleep(WINDOW.pollIntervalMs);
-    }
+        api.expectStatus(last, 200);
+        return { held: shows(last.body), last };
+      },
+      // A run that has exited sends nothing more: stop looking.
+      done: seen => seen.held || ended(),
+    });
+    return outcome.done ? outcome.value : { held: false, last: outcome.last.last };
   };
 
   /** Start simdevice and keep a flag of whether it has exited. */

@@ -167,7 +167,7 @@ describe('notification rules (#883, against the stub and a fake simdevice)', () 
     expectFailedAt(
       result,
       2,
-      `293.7 Smoker Ready sends one Notification: the made-up token was still registered after ${TOKEN_GONE_POLL.capMs / 1000} s, so no Notification reached Apple`
+      `293.7 Smoker Ready sends one Notification: the made-up token was still registered, so no Notification reached Apple: not done within the ${TOKEN_GONE_POLL.capMs / 1000} s cap`
     );
   });
 
@@ -177,7 +177,7 @@ describe('notification rules (#883, against the stub and a fake simdevice)', () 
     expectFailedAt(
       result,
       5,
-      `293.8 a raised Smoker Target sends a second Smoker Ready: the made-up token was still registered after ${TOKEN_GONE_POLL.capMs / 1000} s`
+      `293.8 a raised Smoker Target sends a second Smoker Ready: the made-up token was still registered, so no Notification reached Apple: not done within the ${TOKEN_GONE_POLL.capMs / 1000} s cap`
     );
   });
 
@@ -187,7 +187,7 @@ describe('notification rules (#883, against the stub and a fake simdevice)', () 
     expectFailedAt(
       result,
       6,
-      `293.9 the Smoker out of Range Alarm sends a Notification: the made-up token was still registered after ${ALARM_FIRST_POLL.capMs / 1000} s`
+      `293.9 the Smoker out of Range Alarm sends a Notification: the made-up token was still registered, so no Notification reached Apple: not done within the ${ALARM_FIRST_POLL.capMs / 1000} s cap`
     );
   });
 
@@ -217,7 +217,7 @@ describe('notification rules (#883, against the stub and a fake simdevice)', () 
     expectFailedAt(
       result,
       7,
-      `293.9 the Alarm Notification repeats every 2 minutes until acknowledged: the made-up token was still registered after ${ALARM_REPEAT_POLL.capMs / 1000} s`
+      `293.9 the Alarm Notification repeats every 2 minutes until acknowledged: the made-up token was still registered, so no Notification reached Apple: not done within the ${ALARM_REPEAT_POLL.capMs / 1000} s cap`
     );
   });
 

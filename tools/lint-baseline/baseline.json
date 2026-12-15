@@ -432,9 +432,6 @@
     "@typescript-eslint/consistent-type-assertions": 7,
     "@typescript-eslint/no-non-null-assertion": 1
   },
-  "apps/web-e2e/live/live-panel.ts": {
-    "@typescript-eslint/consistent-type-assertions": 1
-  },
   "apps/web-e2e/live/microsoft-sign-in.ts": {
     "@typescript-eslint/consistent-type-assertions": 1
   },
@@ -554,9 +551,6 @@
   },
   "apps/web/src/live/live-connection.spec.ts": {
     "@typescript-eslint/consistent-type-assertions": 3
-  },
-  "apps/web/src/live/live-panel.tsx": {
-    "@typescript-eslint/switch-exhaustiveness-check": 1
   },
   "apps/web/src/main.tsx": {
     "@typescript-eslint/consistent-type-assertions": 1,
