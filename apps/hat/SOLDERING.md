@@ -156,7 +156,8 @@ no acknowledge, so `ADC read failed` alone cannot show that U1 answers. What you
 - [ ] `journalctl -u meatgeek-controller -n 20 --no-pager | grep "probe window"` prints a few lines,
       one every 5 seconds. Pass: `"temp":null` for each of Smoker and Food1 to Food4 on every line.
       `resAverageQueue` does not have to be 0: it may be 0, or jump from line to line between
-      multiples of about 10,323 (10323, 20646, ... 72262). An open Port reads full scale, 1023, with
+      multiples of about 10,323 (10323, 20646, and so on; the first HAT showed up to 72262, and a
+      higher multiple passes too). An open Port reads full scale, 1023, with
       an occasional 1022; one 1022 is about 1.02 MΩ through the divider, and averaged over the
       window's 99 samples it adds about 10,323. A line from a healthy board:
       `"Smoker":{"resAverageQueue":41292.92929292929,"temp":null},"Food1":{"resAverageQueue":30969.696969696968,"temp":null}`.

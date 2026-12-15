@@ -4,6 +4,8 @@ package rtd_test
 // (#998), read the way main.go reads a Port: each count converted on the
 // HAT's divider and pushed into a 100-sample queue; the log's resAverageQueue
 // is the queue's Average and its temp is rtd.Reading of the queue's values.
+// goqueue's Average leaves out the oldest sample, so it divides by 99: that is
+// the guide's "window's 99 samples", and why no case below flickers sample 0.
 
 import (
 	"math"
