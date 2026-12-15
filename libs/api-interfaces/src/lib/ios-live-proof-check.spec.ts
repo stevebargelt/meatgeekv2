@@ -93,7 +93,7 @@ describe('#907: the `live-proof` job', () => {
   it('watches the same paths ios-live-proof.yml’s push runs on', () => {
     const re = new RegExp(diffStep?.env?.['LIVE_PROOF_PATHS'] ?? '^$');
     const paths = proof.on.push?.paths ?? [];
-    expect(paths.length).toBe(3);
+    expect(paths.length).toBe(4);
     for (const p of paths) {
       expect([p, re.test(p.replace(/\*\*$/, 'X.swift'))]).toEqual([p, true]);
     }
@@ -177,6 +177,8 @@ describe('#907: the `changes` step decides live_proof', () => {
   it.each([
     'apps/ios/MeatGeekLiveUITests/LiveProofUITests.swift',
     'apps/ios/scripts/run-live-proof.sh',
+    // #932: the warm-up run-live-proof.sh runs before the app launches.
+    'apps/ios/scripts/api-warm.mjs',
     '.github/workflows/ios-live-proof.yml',
   ])('says true when a pull request from this repository changes %s', f => {
     mergeCommitTouching(f, 'apps/web/src/x.ts');
