@@ -31,7 +31,14 @@
           "extractLicenses": true,
           "inspect": false
         }
-      }
+      },
+      "dependsOn": [
+        "^build",
+        {
+          "projects": ["api-specs"],
+          "target": "generate-types"
+        }
+      ]
     },
     "serve": {
       "executor": "@nx/js:node",
@@ -54,14 +61,26 @@
       "executor": "nx:run-commands",
       "options": {
         "command": "node tools/lint-baseline/check.mjs apps/api && npx knip --no-config-hints --workspace apps/api"
-      }
+      },
+      "dependsOn": [
+        {
+          "projects": ["api-specs"],
+          "target": "generate-types"
+        }
+      ]
     },
     "mutate": {
       "executor": "nx:run-commands",
       "cache": false,
       "options": {
         "command": "npx stryker run apps/api/stryker.config.json"
-      }
+      },
+      "dependsOn": [
+        {
+          "projects": ["api-specs"],
+          "target": "generate-types"
+        }
+      ]
     },
     "acceptance": {
       "executor": "@nx/jest:jest",
@@ -69,7 +88,13 @@
       "options": {
         "jestConfig": "apps/api/acceptance/jest.config.ts",
         "runInBand": true
-      }
+      },
+      "dependsOn": [
+        {
+          "projects": ["api-specs"],
+          "target": "generate-types"
+        }
+      ]
     },
     "test": {
       "executor": "@nx/jest:jest",
@@ -90,7 +115,13 @@
           "ci": true,
           "coverage": true
         }
-      }
+      },
+      "dependsOn": [
+        {
+          "projects": ["api-specs"],
+          "target": "generate-types"
+        }
+      ]
     },
     "test-emulator": {
       "executor": "@nx/jest:jest",
@@ -98,7 +129,13 @@
       "options": {
         "jestConfig": "apps/api/jest.emulator.config.ts",
         "runInBand": true
-      }
+      },
+      "dependsOn": [
+        {
+          "projects": ["api-specs"],
+          "target": "generate-types"
+        }
+      ]
     },
     "deploy": {
       "executor": "nx:run-commands",

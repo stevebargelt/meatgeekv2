@@ -12,7 +12,7 @@ contract is kept true by a drift check that runs on every pull request
 
 | Consumer   | How it reads the spec                                                                                                                                                                                      | What fails when they part                                                    |
 | ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
-| `apps/api` | Not generated; the drift check compares it with the spec                                                                                                                                                   | `nx test api` (below)                                                        |
+| `apps/api` | Not generated; the drift check compares it with the spec. Reads the contract's constants (`LIVE_WINDOW_INTERVALS`) from `src/index.ts`                                                                     | `nx test api` (below); `api:build` when a constant parts from the spec       |
 | `apps/web` | `openapi-typescript` types, built on demand (`nx generate-types api-specs`)                                                                                                                                | `web:typecheck` / `web:build`                                                |
 | `apps/ios` | One-file bundle committed at `apps/ios/MeatGeekKit/Sources/MeatGeekAPI/openapi.yaml`, written by `nx run api-specs:bundle-ios`; `swift-openapi-generator` generates the Swift client from it on each build | `nx test api-specs` while the bundle is stale; the iOS build once re-bundled |
 
@@ -28,7 +28,7 @@ libs/api-specs/
 │   ├── paths/                    One file per route group
 │   └── components/               Schemas, responses, headers, parameters
 ├── src/
-│   ├── index.ts                  Exports nothing; types come from `@meatgeekv2/api-specs/types`
+│   ├── index.ts                  The contract's constants (`LIVE_WINDOW_INTERVALS`); types come from `@meatgeekv2/api-specs/types`
 │   └── generated/                Build-on-demand TS types (NOT checked in)
 └── contract-tests/               Spec-only checks run by `nx test api-specs`
 ```
@@ -130,6 +130,13 @@ The web app imports them as `@meatgeekv2/api-specs/types` (a path in
 `web:build`, `web:test`, `web:lint` and `web:typecheck` all depend on
 `api-specs:generate-types`, so the web app is always compiled against the spec
 as it is now. A path or method the spec does not declare fails `tsc`.
+
+The API imports the contract's constants from `@meatgeekv2/api-specs`
+(`src/index.ts`): `LIVE_WINDOW_INTERVALS`, the spec's one-value
+`LiveWindowIntervals` schema (#955), typed by the generated schema so a change
+to the spec's value fails to compile until the constant follows it. So `api`'s
+build, lint, test, mutate, acceptance and test-emulator targets, and
+`api-specs`' build, lint and test, depend on `api-specs:generate-types` too.
 
 ### Decision: temperature query semantics (cookId is a time window, #588)
 

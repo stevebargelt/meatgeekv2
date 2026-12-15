@@ -1,10 +1,30 @@
-import {
-  DEFAULT_READING_INTERVAL_S,
-  LIVE_AFTER_INTERVALS,
-  deviceState,
-  liveWindowMs,
-} from './device-state';
+import * as fs from 'fs';
+import * as path from 'path';
+
+import { load } from 'js-yaml';
+
+import { DEFAULT_READING_INTERVAL_S, deviceState, liveWindowMs } from './device-state';
 import { DEFAULT_DEVICE_CONFIGURATION } from '../../shared/cosmos/devices-repository';
+
+/** #955: the Live window as the contract writes it, read from the spec's own file. */
+function contractLiveWindowIntervals(): number {
+  const file = path.resolve(
+    __dirname,
+    '../../../../../libs/api-specs/spec/components/schemas/device.yaml'
+  );
+  const schemas: unknown = load(fs.readFileSync(file, 'utf8'));
+  const schema: unknown =
+    typeof schemas === 'object' && schemas !== null
+      ? Reflect.get(schemas, 'LiveWindowIntervals')
+      : undefined;
+  const values: unknown =
+    typeof schema === 'object' && schema !== null ? Reflect.get(schema, 'enum') : undefined;
+  const [value]: unknown[] = Array.isArray(values) ? values : [];
+  if (typeof value !== 'number') {
+    throw new Error(`${file} publishes no LiveWindowIntervals value`);
+  }
+  return value;
+}
 
 const T0 = Date.parse('2026-12-02T12:00:00.000Z');
 const at = (seconds: number): string => new Date(T0 + seconds * 1000).toISOString();
@@ -14,9 +34,14 @@ describe('Device state Live / Online / Offline (#297)', () => {
   it("is Live within 3 reading intervals, 90 s at the API's default 30 s", () => {
     expect(DEFAULT_READING_INTERVAL_S).toBe(DEFAULT_DEVICE_CONFIGURATION.pollingInterval);
     expect(DEFAULT_READING_INTERVAL_S).toBe(30);
-    expect(LIVE_AFTER_INTERVALS).toBe(3);
     expect(liveWindowMs()).toBe(90_000);
     expect(liveWindowMs(5)).toBe(15_000);
+  });
+
+  it("reads the Live window from the contract's LiveWindowIntervals (#955)", () => {
+    const intervals = contractLiveWindowIntervals();
+    expect(liveWindowMs(5)).toBe(intervals * 5_000);
+    expect(liveWindowMs()).toBe(intervals * DEFAULT_READING_INTERVAL_S * 1000);
   });
 
   it('falls back to the default interval for one that is not a positive number', () => {
