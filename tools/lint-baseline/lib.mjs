@@ -27,6 +27,7 @@ export const PROJECT_ROOTS = [
   'apps/web-e2e',
   'libs/api-interfaces',
   'libs/api-specs',
+  'libs/live-proofs',
 ];
 
 const toPosix = p => p.split(path.sep).join('/');

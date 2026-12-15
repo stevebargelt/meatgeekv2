@@ -1,6 +1,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { Locator, Page } from '@playwright/test';
+import { poll, type PollClock } from '@meatgeekv2/live-proofs';
 import { msLeftInTotpWindow, normalizeTotpSecret, redact, totpCode } from './helpers';
 
 /**
@@ -91,17 +92,18 @@ function where(page: Page | undefined): string {
 }
 
 /**
- * Wait up to STEP_TIMEOUT_MS for the first of `outcomes` to hold, polling.
- * Returns its key. Each outcome is a locator to be visible, or a predicate.
+ * Wait up to STEP_TIMEOUT_MS for the first of `outcomes` to hold, looking
+ * every 250 ms through the live proofs' bounded poll (#949). Returns its key.
+ * Each outcome is a locator to be visible, or a predicate.
  */
 async function firstOf<K extends string>(
   page: Page,
   step: string,
-  outcomes: Record<K, Locator | (() => boolean)>
+  outcomes: Record<K, Locator | (() => boolean)>,
+  clock?: PollClock
 ): Promise<K> {
-  const deadline = Date.now() + STEP_TIMEOUT_MS;
   const keys = Object.keys(outcomes) as K[];
-  for (;;) {
+  const look = async (): Promise<K | undefined> => {
     for (const key of keys) {
       const outcome = outcomes[key];
       const holds =
@@ -113,15 +115,20 @@ async function firstOf<K extends string>(
               .catch(() => false);
       if (holds) return key;
     }
-    if (Date.now() > deadline) {
-      throw new SignInPageChanged(
-        step,
-        `none of ${keys.join(', ')} appeared within ${STEP_TIMEOUT_S} s`,
-        page
-      );
-    }
-    await new Promise(resolve => setTimeout(resolve, 250));
-  }
+    return undefined;
+  };
+  const found = await poll<K | undefined>({
+    awaiting: `none of ${keys.join(', ')} appeared`,
+    look,
+    done: key => key !== undefined,
+    capMs: STEP_TIMEOUT_MS,
+    paceMs: 250,
+    render: () => 'none of them',
+    clock,
+    fail: message => new SignInPageChanged(step, message, page),
+  });
+  if (found === undefined) throw new Error('unreachable: poll returned a look that is not done');
+  return found;
 }
 
 /** Fill `selector` once it is visible. The value is never part of an error. */

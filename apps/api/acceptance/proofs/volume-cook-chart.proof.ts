@@ -6,8 +6,9 @@ import type {
   CookListResponse,
   StartCookRequest,
 } from '@meatgeekv2/api-interfaces';
+import { poll } from '@meatgeekv2/live-proofs';
 
-import { clock } from '../lib/clock';
+import { clock, pollClock } from '../lib/clock';
 import { claimStandingDevice } from '../lib/enrolment';
 import type { AcceptanceApi, AcceptanceResponse } from '../lib/proof';
 import { defineProofs, ProofFailure } from '../lib/proof';
@@ -363,23 +364,17 @@ export default defineProofs('cook chart', () => {
         if (!toppedUp) {
           throw new Error('the chart was not topped up by an earlier proof');
         }
-        const deadline = clock().now() + CHART.pollCapMs;
-        let last: { response: AcceptanceResponse<CookChart>; coverage: Coverage };
-        for (;;) {
-          last = await loadChart(api);
-          if (last.coverage.covered) {
-            covered = true;
-            return;
-          }
-          if (clock().now() + CHART.pollIntervalMs > deadline) {
-            break;
-          }
-          await clock().sleep(CHART.pollIntervalMs);
-        }
-        throw new ProofFailure(
-          `the chart is not covered after the ${CHART.pollCapMs / 1000} s cap: ${last.coverage.reason}`,
-          last.response
-        );
+        await poll({
+          awaiting: 'the chart is not covered',
+          capMs: CHART.pollCapMs,
+          paceMs: CHART.pollIntervalMs,
+          clock: pollClock(),
+          look: () => loadChart(api),
+          done: seen => seen.coverage.covered,
+          render: seen => seen.coverage.reason ?? 'covered',
+          fail: (message, seen) => new ProofFailure(message, seen.response),
+        });
+        covered = true;
       },
     },
     {

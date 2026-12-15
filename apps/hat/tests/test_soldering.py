@@ -1,0 +1,150 @@
+"""SOLDERING.md, the bench guide, matches the board (#990).
+
+It reads kicad/meatgeek-hat.kicad_pcb and SOLDERING.md, so it fails when the board gains, loses or renames
+a hand-soldered part the guide does not follow, or when the guide names a part or a GND pin the board
+does not have. Four conventions in the guide carry the checks:
+
+- each hand-soldered part has a heading `### Step <n>: <reference>, ...`, one part per step;
+- a step for a part on the underside has UNDERSIDE in its heading and `**<ref> GOES ON THE UNDERSIDE.**`;
+  every other step says `Side: top.` or `on the top`;
+- the solid GND pins are written `J1's GND pins: 6, 9, ... and 39` and `J9's GND pin: 2`;
+- the no-solder short check names J1's pins as `pin 1 (3V3)`, `pin 2 (5V)` and `pin 6 (GND)`.
+"""
+
+from __future__ import annotations
+
+import re
+import sys
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(HERE / "tests"))
+
+from hat.sexpr import child, children, value  # noqa: E402
+from test_board import BOARD, Board  # noqa: E402
+
+GUIDE = HERE / "SOLDERING.md"
+README = HERE / "README.md"
+
+# Reference prefixes the guide could name a part by besides the board's own (TP1, L1, Y1, ...), so a
+# made-up part with a prefix the board does not use is caught too.
+OTHER_PREFIXES = {"BT", "F", "FB", "K", "L", "LED", "LS", "TP", "Y"}
+STEP = re.compile(r"^### Step (\d+): ([A-Z]+\d+)\b(.*)$", re.MULTILINE)
+GND_PINS = re.compile(r"\b(J1|J9)'s GND pins?: ([0-9, and]+)")
+
+
+def _attrs(fp) -> list[str]:
+    return list(child(fp, "attr") or [])[1:]
+
+
+def hand_soldered(parts) -> set[str]:
+    """The through-hole parts: JLCPCB places only surface-mount parts, so the builder solders these.
+    The mounting holes (board_only) have nothing to solder; a not-populated part is not fitted."""
+    return {ref for ref, fp in parts.items()
+            if "through_hole" in _attrs(fp) and "board_only" not in _attrs(fp) and "dnp" not in _attrs(fp)}
+
+
+def ref_pattern(parts) -> re.Pattern:
+    """A reference designator with any prefix the board uses, or one of OTHER_PREFIXES."""
+    prefixes = {re.match(r"[A-Z]+", ref).group() for ref in parts} | OTHER_PREFIXES
+    alternatives = "|".join(sorted(prefixes, key=len, reverse=True))
+    return re.compile(rf"\b(?:{alternatives})\d+\b")
+
+
+def step_sections(guide: str) -> dict[str, str]:
+    """reference -> the text of its step, from its heading to the next heading of level 3 or above."""
+    out = {}
+    for m in STEP.finditer(guide):
+        end = re.search(r"^#{1,3} ", guide[m.end():], re.MULTILINE)
+        body = guide[m.start(): m.end() + end.start()] if end else guide[m.start():]
+        out[m.group(2)] = " ".join(body.split())
+    return out
+
+
+def _numbers(text: str) -> set[str]:
+    return set(re.findall(r"\d+", text))
+
+
+class SolderingGuideTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.board = Board(BOARD)
+        cls.parts = cls.board.footprints
+        cls.ref = ref_pattern(cls.parts)
+        cls.guide = GUIDE.read_text()
+
+    def nets(self, ref) -> dict[str, str | None]:
+        return {n: net for n, (_x, _y, net) in self.board.pads(self.parts[ref]).items()}
+
+    def test_every_hand_soldered_part_has_its_own_step(self):
+        steps = [m.group(2) for m in STEP.finditer(self.guide)]
+        want = hand_soldered(self.parts)
+        self.assertEqual(want, {"J1", "J2", "J3", "J4", "J5", "J6", "J7", "J8", "J9", "JP1", "SW1"},
+                         "the board's hand-soldered parts changed: give each new one a step in SOLDERING.md")
+        self.assertEqual(set(steps), want, "the parts SOLDERING.md has a step for")
+        self.assertEqual(len(steps), len(set(steps)), f"a part with two steps: {steps}")
+
+    def test_each_step_heading_names_one_part(self):
+        for m in STEP.finditer(self.guide):
+            with self.subTest(step=m.group(1)):
+                self.assertEqual(self.ref.findall(m.group(3)), [], f"step {m.group(1)} names a second part")
+
+    def test_steps_are_numbered_in_order(self):
+        numbers = [int(m.group(1)) for m in STEP.finditer(self.guide)]
+        self.assertEqual(numbers, list(range(1, len(numbers) + 1)))
+
+    def test_the_guide_names_no_part_the_board_lacks(self):
+        named = set(self.ref.findall(self.guide))
+        self.assertTrue(named, "the guide names no part")
+        self.assertEqual(named - set(self.parts), set(), "parts SOLDERING.md names that are not on the board")
+
+    def test_the_solid_gnd_pins_match_the_board(self):
+        # #457: J1's and J9's GND pins join the pour solid, so they need a hotter iron. The guide
+        # names them; the board says which they are.
+        found = {}
+        for m in GND_PINS.finditer(self.guide):
+            found.setdefault(m.group(1), []).append(_numbers(m.group(2)))
+        for ref in ("J1", "J9"):
+            with self.subTest(ref=ref):
+                fp = self.parts[ref]
+                gnd = {n for n, net in self.nets(ref).items() if net == "GND"}
+                solid = {pad[1] for pad in children(fp, "pad") if value(pad, "zone_connect") == "2"}
+                self.assertEqual(solid, gnd, f"{ref}: every GND pin joins solid")
+                self.assertIn(ref, found, f"SOLDERING.md has no \"{ref}'s GND pin(s): ...\" line")
+                for listed in found[ref]:
+                    self.assertEqual(listed, gnd, f"{ref}'s GND pins in SOLDERING.md")
+
+    def test_the_short_check_names_j1s_supply_pins(self):
+        nets = self.nets("J1")
+        for pin, net, label in (("1", "+3V3", "3V3"), ("2", "+5V", "5V"), ("6", "GND", "GND")):
+            with self.subTest(pin=pin):
+                self.assertEqual(nets[pin], net)
+                self.assertIn(f"pin {pin} ({label})", self.guide)
+
+    def test_each_step_puts_its_part_on_the_boards_side(self):
+        # The board's underside part gets UNDERSIDE in its heading and a bold warning; every other
+        # step says the part goes on the top, and never says UNDERSIDE.
+        headings = {m.group(2): m.group(3) for m in STEP.finditer(self.guide)}
+        for ref, text in step_sections(self.guide).items():
+            with self.subTest(ref=ref):
+                if value(self.parts[ref], "layer") == "B.Cu":
+                    self.assertIn("UNDERSIDE", headings[ref])
+                    self.assertIn(f"**{ref} GOES ON THE UNDERSIDE.**", text)
+                else:
+                    self.assertRegex(text, r"Side: top\.|on the top[,.]")
+                    self.assertNotIn("UNDERSIDE", text)
+
+    def test_no_list_is_run_into_a_paragraph(self):
+        # Prettier joins a list indented under a checkbox item into that item's paragraph, which prints
+        # its commands as one run-on line ("...: - `pinctrl ...` → ... - `pinctrl ...`").
+        run_on = [line for line in self.guide.splitlines() if re.search(r"\S - `", line)]
+        self.assertEqual(run_on, [], "a list Prettier ran into a paragraph: give it its own lines")
+
+    def test_the_readme_links_the_guide(self):
+        self.assertIn("(SOLDERING.md)", README.read_text())
+
+
+if __name__ == "__main__":
+    unittest.main()

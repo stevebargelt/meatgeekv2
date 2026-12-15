@@ -135,13 +135,13 @@ describe('telemetry volume (HAR-45, HAR-75, against the stub and a fake simdevic
     expect(failures).toHaveLength(1);
     expect(failures[0]).toContain(`${GROUP} ${STEPS[2]}`);
     expect(failures[0]).toContain('GET /temperatures/current/{deviceId} → 200');
+    expect(failures[0]).toContain(`the current reading is before the top-up's end`);
     expect(failures[0]).toContain(
-      `the current reading is "${SIM_TIMESTAMP}", before the top-up's end`
+      `not done within the 900 s cap; last saw current reading "${SIM_TIMESTAMP}"`
     );
-    expect(failures[0]).toContain('after the 900 s cap');
     // HAR-120: the live pacing on the fake clock: a read at 0 s, then one every
-    // 10 s up to the 15 min cap.
-    expect(currentStub().drainTotals).toHaveLength(1 + 900 / 10);
+    // 10 s before the 15 min cap (#949: none starts at the cap itself).
+    expect(currentStub().drainTotals).toHaveLength(900 / 10);
     expect(result.output).toContain(`SKIP ${GROUP} ${STEPS[3]}`);
     // (#688's history-ru-cookid and #718's history-readings-cookid and
     // history-ru-cookid-baseline are the history cookId group's.)

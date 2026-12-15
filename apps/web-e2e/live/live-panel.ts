@@ -1,5 +1,16 @@
-import type { Locator } from '@playwright/test';
+import { pollFor, type PollClock } from '@meatgeekv2/live-proofs';
 import { livePanelConnection, livePanelGaveUp } from './helpers';
+
+/**
+ * What the check reads of the panel: a Playwright `Locator` live, a fake in
+ * live-panel.test.ts.
+ */
+export interface LivePanel {
+  getAttribute(name: string, options?: { timeout?: number }): Promise<string | null>;
+  getByTestId(testId: string): {
+    textContent(options?: { timeout?: number }): Promise<string | null>;
+  };
+}
 
 /** How often the check reads the panel again. */
 const POLL_MS = 250;
@@ -15,28 +26,39 @@ const POLL_MS = 250;
  * `timeoutMs` bounds the wait (the live proof passes 30 s). Without it the
  * check has no deadline of its own: it ends when the panel connects or gives
  * up, or at the test's timeout (HAR-121: the mocked test's verdict never
- * depends on how fast the machine is).
+ * depends on how fast the machine is). The wait goes through the live proofs'
+ * bounded poll (#949) on `clock`, the real one unless a test passes another.
  */
-export async function expectLivePanelConnected(panel: Locator, timeoutMs?: number): Promise<void> {
-  const deadline = timeoutMs === undefined ? Infinity : Date.now() + timeoutMs;
-  for (;;) {
-    // Short per-read bounds only keep the loop polling while the panel is not
-    // on the page yet; a read that misses is read again.
-    const state = await panel.getAttribute('data-state', { timeout: 1_000 }).catch(() => null);
-    const badge = await panel
-      .getByTestId('live-badge')
-      .textContent({ timeout: 1_000 })
-      .catch(() => null);
-    const verdict = livePanelConnection(state, badge);
-    if (verdict === 'connected') return;
-    if (livePanelGaveUp(state, badge)) {
-      throw new Error(`the live panel is not connected, and has stopped trying: ${verdict}`);
-    }
-    if (Date.now() >= deadline) {
-      throw new Error(
-        `the live panel is not connected within ${(timeoutMs as number) / 1000} s: ${verdict}`
-      );
-    }
-    await new Promise(resolve => setTimeout(resolve, POLL_MS));
+export async function expectLivePanelConnected(
+  panel: LivePanel,
+  timeoutMs?: number,
+  clock?: PollClock
+): Promise<void> {
+  const outcome = await pollFor({
+    awaiting: 'the live panel is not connected',
+    look: () => readLivePanel(panel),
+    done: read => read.verdict === 'connected' || read.gaveUp,
+    capMs: timeoutMs ?? Infinity,
+    paceMs: POLL_MS,
+    render: read => read.verdict,
+    clock,
+  });
+  if (!outcome.done) throw new Error(outcome.message);
+  if (outcome.value.gaveUp) {
+    throw new Error(
+      `the live panel is not connected, and has stopped trying: ${outcome.value.verdict}`
+    );
   }
+}
+
+/** One read of the panel: the check's verdict on it, and whether the app has given up. */
+async function readLivePanel(panel: LivePanel): Promise<{ verdict: string; gaveUp: boolean }> {
+  // Short per-read bounds only keep the poll looking while the panel is not
+  // on the page yet; a read that misses is read again.
+  const state = await panel.getAttribute('data-state', { timeout: 1_000 }).catch(() => null);
+  const badge = await panel
+    .getByTestId('live-badge')
+    .textContent({ timeout: 1_000 })
+    .catch(() => null);
+  return { verdict: livePanelConnection(state, badge), gaveUp: livePanelGaveUp(state, badge) };
 }
