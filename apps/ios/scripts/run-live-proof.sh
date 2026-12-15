@@ -17,8 +17,8 @@
 #      waits for its first one;
 #   5b. waits up to 3 min for the API the built app calls to answer
 #      (api-warm.mjs, #932): `PASS 0. api warm after <s> s`, or
-#      `FAIL 0. the API did not answer within 3 min` and exit 1 (exit 2
-#      when api-warm refuses the built app's URL);
+#      `FAIL 0. the API did not answer within 3 min` and exit 3 (exit 2
+#      when api-warm refuses the built app's URL or fails itself);
 #   6. runs the test plan (`xcodebuild test-without-building -testPlan Live`)
 #      with the test's inputs as TEST_RUNNER_MEATGEEK_LIVE_* variables, and
 #      meanwhile answers the proof's background step (#879): once the test
@@ -41,8 +41,8 @@
 #   8. on exit, whatever happened: stops simdevice, says how many readings it
 #      sent, deletes the simulator and its own temporary files.
 #
-# Exits with xcodebuild's status, 1 when the API never answered (5b), or 2
-# for a usage or setup problem.
+# Exits with xcodebuild's status, 3 when the API never answered (5b), or 2
+# for a usage or setup problem. Not 1 for the API: xcodebuild exits 1 too.
 #
 # Inputs, all from the environment (the same names as the web proof's):
 #   ACCEPTANCE_USER_UPN, ACCEPTANCE_USER_PASSWORD, ACCEPTANCE_USER_TOTP_SECRET
@@ -327,9 +327,10 @@ warm_rc=0
 node "$REPO_ROOT/apps/ios/scripts/api-warm.mjs" "$api_base_url" || warm_rc=$?
 if [ "$warm_rc" -eq 1 ]; then
   note "the API at $api_base_url did not answer (api-warm exited 1); the test did not start"
-  exit 1
+  exit 3
 fi
-# Anything else (2: the plist's URL is not an http(s) URL) is a setup problem.
+# Anything else (2: the plist's URL is not an http(s) URL; 3: api-warm failed
+# itself) is a setup problem.
 [ "$warm_rc" -eq 0 ] || fail "api-warm could not run against \"$api_base_url\" (exited $warm_rc); the test did not start"
 
 # 6. The proof. Exported in a subshell, so only xcodebuild's environment holds

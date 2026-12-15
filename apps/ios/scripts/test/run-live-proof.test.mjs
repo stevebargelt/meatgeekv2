@@ -467,9 +467,9 @@ describe('run-live-proof.sh: the API answers before the app launches (#932)', ()
     assert.equal(testStarted, true);
   });
 
-  it('the API never answered: prints FAIL 0, never starts the test, exits 1', () => {
+  it('the API never answered: prints FAIL 0, never starts the test, exits 3 (xcodebuild exits 1 too)', () => {
     const { status, stdout, testStarted } = runWarm({ warmExit: 1 });
-    assert.equal(status, 1, stdout);
+    assert.equal(status, 3, stdout);
     assert.ok(stdout.split('\n').includes(WARM_FAIL), stdout);
     assert.match(
       stdout,

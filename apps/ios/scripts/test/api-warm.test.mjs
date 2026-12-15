@@ -2,6 +2,8 @@
 // iOS proof launches the app. No live API: a fake fetch answers, and the
 // waits run on a fake clock that each attempt and pause advances.
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { describe, it } from 'node:test';
 import { ATTEMPT_S, LIMIT_S, parseArgs, POLL_S, UsageError, warm } from '../api-warm.mjs';
 
@@ -113,5 +115,32 @@ describe('api-warm.mjs: its argument', () => {
   it('refuses no URL or one that is not http(s)', () => {
     assert.throws(() => parseArgs([]), UsageError);
     assert.throws(() => parseArgs(['claimed']), UsageError);
+  });
+});
+
+describe('api-warm.mjs: its exit codes', () => {
+  const script = fileURLToPath(new URL('../api-warm.mjs', import.meta.url));
+
+  it('a failure of its own exits 3, never 1 ("the API did not answer")', () => {
+    // The clock throws before any request is made, so no API is asked.
+    const breakClock = 'data:text/javascript,Date.now=()=>{throw new Error("clock broke")}';
+    const { status, stdout, stderr } = spawnSync(
+      process.execPath,
+      ['--import', breakClock, script, BASE],
+      {
+        encoding: 'utf8',
+      }
+    );
+    assert.equal(status, 3, stderr);
+    assert.match(stderr, /^api-warm: failed: Error: clock broke/m);
+    assert.doesNotMatch(stdout, /FAIL 0\./);
+  });
+
+  it('a URL it refuses exits 2', () => {
+    const { status, stderr } = spawnSync(process.execPath, [script, 'claimed'], {
+      encoding: 'utf8',
+    });
+    assert.equal(status, 2, stderr);
+    assert.match(stderr, /^api-warm: the API base URL must be an http\(s\) URL/m);
   });
 });

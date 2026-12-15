@@ -19,8 +19,9 @@
 // Prints one line, which the workflow's filter and run summary keep:
 //   PASS 0. api warm after <s> s (GET /health/cosmos answered <status>)
 //   FAIL 0. the API did not answer within 3 min (GET /health/cosmos: <last>)
-// and exits 0, or 1 when it never answered, or 2 on a usage error. Node
-// built-ins only.
+// and exits 0, or 1 when it never answered, 2 on a usage error, or 3 when it
+// failed itself (an exit code means one thing: a crash is never "the API did
+// not answer"). Node built-ins only.
 import { pathToFileURL } from 'node:url';
 
 /// The longest the proof waits for the API. The cold start in #932 held
@@ -95,4 +96,12 @@ async function main() {
   process.exit(ok ? 0 : 1);
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) await main();
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+  try {
+    await main();
+  } catch (error) {
+    // Not Node's default exit 1, which means the API never answered.
+    console.error(`api-warm: failed: ${error?.stack ?? error}`);
+    process.exit(3);
+  }
+}

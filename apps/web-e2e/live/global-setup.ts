@@ -46,7 +46,8 @@ export function warmApi(
     );
   }
   if (status !== 0) {
-    // 2: api-warm refused the URL; null: it was killed. Neither printed FAIL 0.
+    // 2: api-warm refused the URL; 3: it failed itself; null: it was killed.
+    // None of them printed FAIL 0.
     throw new Error(
       `api-warm could not check the API at ${base} (exited ${status ?? 'by a signal'}). No browser was started.`
     );
