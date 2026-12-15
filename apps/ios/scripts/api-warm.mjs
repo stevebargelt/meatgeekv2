@@ -6,8 +6,8 @@
 //
 //   node apps/ios/scripts/api-warm.mjs https://<function app>.azurewebsites.net/api
 //
-// Asks GET <base>/health/cosmos with no token, once every POLL_S, each attempt
-// waiting at most ATTEMPT_S, for at most LIMIT_S in all. Every route sits
+// Asks GET <base>/health/cosmos with no token, each attempt waiting at most
+// ATTEMPT_S and followed by a POLL_S pause, for at most LIMIT_S in all. Every route sits
 // behind Easy Auth, so without a token the answer is its 401; Easy Auth runs
 // on the Function App's instance, so any answer below 500 means the front end
 // has an instance serving the app. It does not mean a function ran: the 401
