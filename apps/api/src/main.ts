@@ -78,7 +78,7 @@ import {
   STORAGE_HEARTBEAT_SCHEDULE,
   storageHeartbeatHandler,
 } from './functions/health/storage-heartbeat';
-import { DEVICE_SILENCE_SCHEDULE, deviceSilenceHandler } from './functions/devices/device-silence';
+import { DEVICE_QUIET_SCHEDULE, deviceQuietHandler } from './functions/devices/device-quiet';
 import { otlpMetricsHandler, otlpTracesHandler } from './functions/otlp/otlp-ingest';
 
 app.http('getCooks', {
@@ -444,12 +444,12 @@ app.timer('storageHeartbeat', {
   handler: withTriggerMetrics('storageHeartbeat', storageHeartbeatHandler),
 });
 
-// Device silence (#231, #427): every 5 minutes, counts the devices with an active
-// cook whose newest Reading is 10 minutes old or more. The device-silent-during-cook
+// Device Quiet (#231, #427, #958; GLOSSARY.md): every 5 minutes, counts the devices with an active
+// cook whose newest Reading is 10 minutes old or more. The Device quiet during a Cook
 // log search alert reads its line from FunctionAppLogs.
-app.timer('deviceSilence', {
-  schedule: DEVICE_SILENCE_SCHEDULE,
-  handler: withTriggerMetrics('deviceSilence', deviceSilenceHandler),
+app.timer('deviceQuiet', {
+  schedule: DEVICE_QUIET_SCHEDULE,
+  handler: withTriggerMetrics('deviceQuiet', deviceQuietHandler),
 });
 
 // #252: restarts each long cook's lock-screen activity before iOS's 8 hours,

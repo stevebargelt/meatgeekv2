@@ -406,6 +406,64 @@ final class LiveOfflineTests: XCTestCase {
         XCTAssertTrue(delivered)
     }
 
+    /// #960: step 6d's chart shows the burst on the third pull to refresh:
+    /// the wait pulls about every 10 s, looks between pulls, and ends there.
+    func testStep6dFindsTheBurstOnTheThirdRefresh() {
+        let clock = FakeClock()
+        var refreshedAt: [TimeInterval] = []
+        let outcome = LiveRefresh.find(
+            by: Date(timeIntervalSince1970: 150), now: { clock.now }, sleep: clock.advance,
+            refresh: { refreshedAt.append(clock.seconds) }
+        ) { () -> Double? in
+            // As step 6d's look: the lowest Smoker only once it is the burst's.
+            let lowest = refreshedAt.count >= 3 ? 150 : 221.7
+            return lowest <= BackgroundHandshake.burstSmoker ? lowest : nil
+        }
+        XCTAssertEqual(outcome.found, 150)
+        XCTAssertEqual(outcome.refreshes, 3)
+        XCTAssertEqual(refreshedAt, [0, 10, 20])
+        XCTAssertEqual(outcome.waited, 20.25, "one look after the third pull")
+    }
+
+    /// #960: a chart that never shows the burst fails at the cap, with the
+    /// time waited and the pulls to refresh in its message.
+    func testStep6dFailsWithTheTimeWaitedWhenTheChartNeverShowsTheBurst() {
+        let clock = FakeClock()
+        clock.advance(65)
+        let outcome: LiveRefresh.Outcome<Double> = LiveRefresh.find(
+            by: Date(timeIntervalSince1970: LiveBound.rollupCap), now: { clock.now }, sleep: clock.advance,
+            refresh: {}
+        ) { nil }
+        XCTAssertNil(outcome.found)
+        XCTAssertEqual(outcome.refreshes, 9, "every 10 s from 65 s to 150 s")
+        XCTAssertEqual(outcome.waited, 85)
+        XCTAssertEqual(
+            Proof.rollupMissed(shown: "221.7 °F", waited: outcome.waited, refreshes: outcome.refreshes),
+            "6d. back from the background, the chart's lowest Smoker stayed 221.7 °F for 30 s, not the burst's "
+                + "150 °F: a pull to refresh did not show it either, so the stored chart did not hold the burst "
+                + "150 s after it was sent (the rollup's lag, not the app); waited 85 s more, 9 pull(s) to refresh"
+        )
+    }
+
+    /// #960: the rollup lag goes to the run's summary as a METRIC line.
+    func testStep6PrintsTheRollupLag() {
+        XCTAssertEqual(
+            Proof.rollupLine(seconds: 36.4, refreshes: 0),
+            "METRIC rollup: burst on the chart after 36 s (the catch-up read, no pull to refresh)"
+        )
+        XCTAssertEqual(
+            Proof.rollupLine(seconds: 97.6, refreshes: 4),
+            "METRIC rollup: burst on the chart after 98 s (4 pull(s) to refresh)"
+        )
+    }
+
+    /// #960: step 6d's cap leaves step 7 its wait from the same `sent`, and
+    /// is longer than the background wait it follows.
+    func testStep6dsCapFitsBeforeStep7sBound() {
+        XCTAssertGreaterThan(LiveBound.rollupCap, LiveBound.rollup + LiveBound.app)
+        XCTAssertLessThanOrEqual(LiveBound.rollupCap, LiveBound.leftLive)
+    }
+
     func testAppStatesAreNamedInStep6bsLog() {
         XCTAssertEqual(Proof.name(.runningForeground), "runningForeground")
         XCTAssertEqual(Proof.name(.runningBackground), "runningBackground")

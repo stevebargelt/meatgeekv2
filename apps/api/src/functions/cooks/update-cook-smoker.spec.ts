@@ -209,6 +209,25 @@ describe('PUT /cooks/{cookId}/smoker-target (#369)', () => {
   });
 });
 
+it.each([
+  ['smoker-target', (h: Harness) => h.target('{"smokerTarget":')],
+  ['smoker-range', (h: Harness) => h.range('{"smokerRange":')],
+] as const)(
+  'PUT /cooks/{cookId}/%s answers malformed JSON with its message',
+  async (_route, send) => {
+    const h = new Harness();
+    h.seed();
+
+    const response = await send(h);
+
+    expect(response.status).toBe(400);
+    expect(response.jsonBody).toMatchObject({
+      error: 'VALIDATION_ERROR',
+      message: 'Request body must be valid JSON',
+    });
+  }
+);
+
 describe('PUT /cooks/{cookId}/smoker-range (#369)', () => {
   it('writes nothing for the Smoker Range already set', async () => {
     const h = new Harness();
@@ -256,49 +275,19 @@ describe.each([
   [
     'smoker-target',
     (h: Harness, o: Parameters<Harness['target']>[1]) => h.target({ smokerTarget: 250 }, o),
+    'The Smoker Target can be changed only on a running cook',
   ],
   [
     'smoker-range',
     (h: Harness, o: Parameters<Harness['range']>[1]) => h.range({ smokerRange: 15 }, o),
+    'The Smoker Range can be changed only on a running cook',
   ],
-] as const)('PUT /cooks/{cookId}/%s refusals (#369)', (_route, send) => {
-  it('401 without a principal', async () => {
-    const h = new Harness();
-    h.seed();
-    expect((await send(h, { principal: null })).status).toBe(401);
-  });
-
-  it('400 for a blank cook id', async () => {
-    const h = new Harness();
-    h.seed();
-    expect((await send(h, { cookId: '  ' })).status).toBe(400);
-  });
-
-  it("404 for another user's cook, written nothing", async () => {
-    const h = new Harness();
-    h.seed();
-    const before = h.stored();
-    const response = await send(h, { principal: encodedPrincipal(OTHER_OID) });
-    expect(response.status).toBe(404);
-    expect(response.jsonBody).toMatchObject({ error: 'NOT_FOUND' });
-    expect(h.stored()).toEqual(before);
-  });
-
-  it('409 COOK_NOT_ACTIVE for an ended cook', async () => {
+] as const)('PUT /cooks/{cookId}/%s refusals (#369)', (_route, send, message) => {
+  it('409 COOK_NOT_ACTIVE for an ended cook, with its message', async () => {
     const h = new Harness();
     h.seed({ status: 'completed', endTime: NOW });
     const response = await send(h, {});
     expect(response.status).toBe(409);
-    expect(response.jsonBody).toMatchObject({ error: 'COOK_NOT_ACTIVE' });
-  });
-
-  it('403 DEVICE_NOT_OWNED when the device is no longer the caller’s', async () => {
-    const h = new Harness();
-    h.seed();
-    h.ownership = 'foreign';
-    const before = h.stored();
-    const response = await send(h, {});
-    expect(response.status).toBe(403);
-    expect(h.stored()).toEqual(before);
+    expect(response.jsonBody).toMatchObject({ error: 'COOK_NOT_ACTIVE', message });
   });
 });

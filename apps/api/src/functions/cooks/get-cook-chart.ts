@@ -33,7 +33,7 @@ import {
   jsonResponse,
   serverError,
   validationError,
-} from '../devices/devices-http';
+} from './cooks-http';
 import { COOK_ID_MAX_LENGTH } from './get-cook';
 
 /**

@@ -111,10 +111,10 @@ locals {
     },
     {
       kind  = "query", name = "objective-device-silent", when = true, source = "logs", visualization = "timechart", prom_type = ""
-      title = "Device Silent: Devices with an Active Cook and no Reading for 10 min (objective: 0)"
+      title = "Device Quiet: Devices with an Active Cook and no Reading for 10 min (objective: 0)"
       query = <<-KQL
         FunctionAppLogs
-        | where Message startswith "deviceSilence "
+        | where Message startswith "deviceQuiet " or Message startswith "deviceSilence "
         | extend Silent = toint(extract(@"silent=(\d+)", 1, Message)), ActiveCooks = toint(extract(@"activeCooks=(\d+)", 1, Message))
         | summarize Silent = max(Silent), ActiveCooks = max(ActiveCooks) by bin(TimeGenerated, 5m)
       KQL
