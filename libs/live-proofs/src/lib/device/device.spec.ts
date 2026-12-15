@@ -202,6 +202,40 @@ describe('readClaimCode', () => {
     expect(Object.keys(fake.runs[0].env).sort()).toEqual(['HOME', 'PATH']);
   });
 
+  it.each([
+    ['claimed', { deviceId: DEVICE, state: 'claimed' }],
+    ['expired', { deviceId: DEVICE, state: 'expired' }],
+  ])('answers a %s line, which carries no Claim Code', async (_state, line) => {
+    restore = fakeSimDevice(() => ({ stdout: `${JSON.stringify(line)}\n`, exit: 0 })).restore;
+    await expect(readClaimCode('/opt/simdevice', STATE, fakeClock())).resolves.toEqual(line);
+  });
+
+  it('fails on a line whose state simdevice never prints', async () => {
+    const line = { deviceId: DEVICE, state: 'pending', claimCode: CODE };
+    restore = fakeSimDevice(() => ({ stdout: `${JSON.stringify(line)}\n`, exit: 0 })).restore;
+    const error = await failureOf(readClaimCode('/opt/simdevice', STATE, fakeClock()));
+    expect(error).toBeInstanceOf(ClaimCodeError);
+    expect(error.message).not.toContain(CODE);
+  });
+
+  it('fails, naming the errno, when simdevice cannot be started', async () => {
+    const clock = fakeClock();
+    restore = setSpawn(() => {
+      const child = new FakeChild();
+      setImmediate(() =>
+        child.emit('error', Object.assign(new Error('spawn /opt/simdevice'), { code: 'ENOENT' }))
+      );
+      if (!isChildProcess(child)) throw new Error('the fake child is not an EventEmitter');
+      return child;
+    });
+    const error = await failureOf(readClaimCode('/opt/simdevice', STATE, clock));
+    expect(error).toBeInstanceOf(ClaimCodeError);
+    expect(error).toMatchObject({ exitCode: null, stderr: '' });
+    expect(error.message).toBe('simdevice claim-code could not be started (ENOENT)');
+    // The 30 s kill is cancelled: nothing is left armed on the clock.
+    expect(clock.armed()).toBe(0);
+  });
+
   it('answers "not yet" on exit 3', async () => {
     restore = fakeSimDevice(() => ({ stderr: 'no claim file\n', exit: 3 })).restore;
     await expect(readClaimCode('/opt/simdevice', STATE, fakeClock())).resolves.toEqual({
@@ -226,11 +260,16 @@ describe('readClaimCode', () => {
   });
 
   it('fails, without stdout, when exit 0 prints no claim-code line', async () => {
-    restore = fakeSimDevice(() => ({ stdout: `claim code ${CODE}\n`, exit: 0 })).restore;
+    restore = fakeSimDevice(() => ({
+      stdout: `claim code ${CODE} STDOUT-MARKER\n`,
+      exit: 0,
+    })).restore;
     const error = await failureOf(readClaimCode('/opt/simdevice', STATE, fakeClock()));
     expect(error).toBeInstanceOf(ClaimCodeError);
+    expect(error).toMatchObject({ exitCode: 0 });
     expect(error.message).toContain('did not print one claim-code JSON line');
     expect(error.message).not.toContain(CODE);
+    expect(error.message).not.toContain('STDOUT-MARKER');
   });
 
   it('kills a run still going when the clock reaches 30 s, and fails naming the limit', async () => {
@@ -329,6 +368,22 @@ describe('enrolDevice and syncTwin', () => {
     clock.advance(390_000);
     const error = await syncing;
     expect(error.message).toContain('did not exit within its 390000 ms limit and was killed');
+  });
+
+  it('fails, naming the errno, when simdevice cannot be started', async () => {
+    const clock = fakeClock();
+    restore = setSpawn(() => {
+      const child = new FakeChild();
+      setImmediate(() =>
+        child.emit('error', Object.assign(new Error('spawn'), { code: 'EACCES' }))
+      );
+      if (!isChildProcess(child)) throw new Error('the fake child is not an EventEmitter');
+      return child;
+    });
+    await expect(syncTwin({ deviceId: DEVICE, run: runAs(clock), clock })).rejects.toThrow(
+      'simdevice could not be started (EACCES)'
+    );
+    expect(clock.armed()).toBe(0);
   });
 
   it('stops at a failed identity init, before the certificate', async () => {
