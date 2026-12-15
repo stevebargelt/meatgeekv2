@@ -19,7 +19,7 @@
           }
         ]
       },
-      "dependsOn": ["generate-types"]
+      "dependsOn": ["^build", "generate-types"]
     },
     "lint": {
       "executor": "nx:run-commands",

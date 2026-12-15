@@ -33,6 +33,7 @@
         }
       },
       "dependsOn": [
+        "^build",
         {
           "projects": ["api-specs"],
           "target": "generate-types"

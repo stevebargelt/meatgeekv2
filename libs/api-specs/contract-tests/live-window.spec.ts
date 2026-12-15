@@ -30,7 +30,7 @@ describe('the Live window in the contract (#955)', () => {
     if (schema === undefined) {
       throw new Error(
         'libs/api-specs/spec/openapi.yaml has no components.schemas.LiveWindowIntervals. ' +
-          'It is the Live window every part of MeatGeek reads (#951); publish it again.'
+          'It is the Live window the API reads (#955); publish it again.'
       );
     }
   });
