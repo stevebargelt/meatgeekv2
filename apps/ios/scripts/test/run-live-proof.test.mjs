@@ -414,6 +414,10 @@ const MICROSOFT_NO_SECOND_FACTOR_PAGE =
 // The same wait at a later step is not step 1: not retried.
 const STEP_2_NONE_OF =
   "FAIL 2. the Devices tab lists the acceptance user's devices (30.2 s): password: none of the password page, an error on the UPN page within 30 s";
+// Only the password and second-factor waits are widened: a later wait in
+// step 1 ending with none of its outcomes is not retried.
+const STAY_SIGNED_IN_NONE_OF =
+  'FAIL 1. sign in on the real Microsoft pages (140.2 s): stay signed in: none of the app, stay signed in, code error within 30 s';
 const APP_SIGN_IN_ERROR =
   'FAIL 1. sign in on the real Microsoft pages (12.0 s): the app could not open Microsoft\'s sign-in: it says "Could not sign in."';
 const PASSWORD_REFUSED =
@@ -525,6 +529,7 @@ describe("run-live-proof.sh: one retry when step 1 fails on Microsoft's side (#9
     ['a step 3 failure', STEP_3_FAILED],
     ["a step 2 failure shaped like step 1's password wait (#987)", STEP_2_NONE_OF],
     ['the UPN step with no Microsoft error and no Next', UPN_NO_ERROR],
+    ["step 1's stay-signed-in wait ending with none of its pages", STAY_SIGNED_IN_NONE_OF],
   ]) {
     it(`${name}: no retry; the run fails with the first attempt's status`, () => {
       const { status, output, runs } = runRetry(line);
