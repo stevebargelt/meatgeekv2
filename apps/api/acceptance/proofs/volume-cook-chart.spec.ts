@@ -435,11 +435,12 @@ describe('cook chart (HAR-87, against the stub and a fake simdevice)', () => {
       `FAIL ${GROUP} ${STEPS[5]} — GET /cooks/{cookId}/chart → 200`
     );
     expect(result.failures[0]).toContain(
-      'the chart is not covered after the 900 s cap: the chart has no points'
+      'the chart is not covered: not done within the 900 s cap; last saw the chart has no points'
     );
     // HAR-120: the coverage load, then the live pacing on the fake clock: a
-    // load at 0 s and one every 10 s up to the 15 min cap.
-    expect(chartRequests('GET', /\/chart$/)).toHaveLength(1 + 1 + 900 / 10);
+    // load at 0 s and one every 10 s before the 15 min cap; #949: none starts
+    // at the cap itself, the last sleep ends there.
+    expect(chartRequests('GET', /\/chart$/)).toHaveLength(1 + 900 / 10);
     expect(fakeClock.slept).toEqual(Array.from({ length: 900 / 10 }, () => CHART.pollIntervalMs));
     expect(result.lines).toContain(
       `SKIP ${GROUP} ${STEPS[6]} (an earlier proof in this group failed)`

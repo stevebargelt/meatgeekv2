@@ -1,7 +1,8 @@
 import type { TemperatureHistoryResponse, TemperatureReading } from '@meatgeekv2/api-interfaces';
+import { poll } from '@meatgeekv2/live-proofs';
 
 import { expectErrorCode } from '../lib/checks';
-import { clock } from '../lib/clock';
+import { clock, pollClock } from '../lib/clock';
 import type { AcceptanceApi, AcceptanceResponse } from '../lib/proof';
 import { defineProofs, ProofFailure } from '../lib/proof';
 
@@ -277,38 +278,33 @@ export default defineProofs('telemetry volume', () => {
           ready = true;
           return;
         }
-        const deadline = clock().now() + VOLUME.pollCapMs;
-        let last: AcceptanceResponse<TemperatureReading>;
-        for (;;) {
-          last = await api.request<TemperatureReading>({
-            method: 'GET',
-            path: `/temperatures/current/${encodeURIComponent(api.simulatedDeviceId)}`,
-            route: '/temperatures/current/{deviceId}',
-          });
-          // Nothing routed yet (404 NO_READINGS) or an older reading: keep
-          // polling. Anything else is a failure now.
-          if (last.status === 404) {
-            expectErrorCode(api, last, 'NO_READINGS');
-          } else {
-            api.expectStatus(last, 200);
-          }
-          const shown = last.status === 200 ? Date.parse(String(last.body?.timestamp)) : NaN;
-          if (shown >= drainedAt) {
-            ready = true;
-            return;
-          }
-          if (clock().now() + VOLUME.pollIntervalMs > deadline) {
-            break;
-          }
-          await clock().sleep(VOLUME.pollIntervalMs);
-        }
-        throw new ProofFailure(
-          `the current reading is ${last.status === 200 ? JSON.stringify(last.body?.timestamp) : 'none'}, ` +
-            `before the top-up's ` +
-            `end (${new Date(drainedAt).toISOString()}), after the ` +
-            `${VOLUME.pollCapMs / 1000} s cap`,
-          last
-        );
+        const end = drainedAt;
+        await poll({
+          awaiting: `the current reading is before the top-up's end (${new Date(end).toISOString()})`,
+          capMs: VOLUME.pollCapMs,
+          paceMs: VOLUME.pollIntervalMs,
+          clock: pollClock(),
+          look: async () => {
+            const last = await api.request<TemperatureReading>({
+              method: 'GET',
+              path: `/temperatures/current/${encodeURIComponent(api.simulatedDeviceId)}`,
+              route: '/temperatures/current/{deviceId}',
+            });
+            // Nothing routed yet (404 NO_READINGS) or an older reading: keep
+            // polling. Anything else is a failure now.
+            if (last.status === 404) {
+              expectErrorCode(api, last, 'NO_READINGS');
+            } else {
+              api.expectStatus(last, 200);
+            }
+            return last;
+          },
+          done: last => last.status === 200 && Date.parse(String(last.body?.timestamp)) >= end,
+          render: last =>
+            `current reading ${last.status === 200 ? JSON.stringify(last.body?.timestamp) : 'none'}`,
+          fail: (message, last) => new ProofFailure(message, last),
+        });
+        ready = true;
       },
     },
     {

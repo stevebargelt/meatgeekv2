@@ -1,5 +1,7 @@
 import { randomUUID } from 'crypto';
 
+import { poll } from '@meatgeekv2/live-proofs';
+
 import type {
   Cook,
   CookListResponse,
@@ -8,7 +10,7 @@ import type {
 } from '@meatgeekv2/api-interfaces';
 
 import { expectErrorCode } from '../lib/checks';
-import { clock } from '../lib/clock';
+import { clock, pollClock } from '../lib/clock';
 import type { AcceptanceApi, AcceptanceResponse } from '../lib/proof';
 import { defineProofs, ProofFailure } from '../lib/proof';
 import type { SentReading } from '../lib/telemetry';
@@ -16,6 +18,7 @@ import {
   expectSimDeviceExit0,
   parseSentReading,
   registerSimulatedDevice,
+  lastReadingSeen,
   sameInstant,
 } from '../lib/telemetry';
 
@@ -279,42 +282,38 @@ export default defineProofs('device twin', () => {
         }
         const { timestamp } = sent;
         const deviceId = api.simulatedDeviceId;
-        const deadline = clock().now() + TWIN_POLL.capMs;
-        let last: AcceptanceResponse<Partial<TemperatureReading>> | undefined;
+        const matches = (response: AcceptanceResponse<Partial<TemperatureReading>>) =>
+          response.status === 200 && sameInstant(response.body?.timestamp, timestamp);
 
-        for (;;) {
-          const response = await api.request<Partial<TemperatureReading>>({
-            method: 'GET',
-            path: `/temperatures/current/${encodeURIComponent(deviceId)}`,
-            route: '/temperatures/current/{deviceId}',
-          });
-          last = response;
-          if (response.status === 200 && sameInstant(response.body?.timestamp, timestamp)) {
-            api.check(
-              response,
-              response.body.cookId === id,
-              `reading.cookId is ${show(response.body.cookId)}, not the applied cook ${id}`
-            );
-            return;
-          }
-          // Not routed yet (404 NO_READINGS) or an older reading: keep polling.
-          if (response.status === 404) {
-            expectErrorCode(api, response, 'NO_READINGS');
-          } else {
-            api.expectStatus(response, 200);
-          }
-          if (clock().now() + TWIN_POLL.intervalMs > deadline) {
-            break;
-          }
-          await clock().sleep(TWIN_POLL.intervalMs);
-        }
-
-        const seen = last.status === 200 ? last.body?.timestamp : undefined;
-        throw new ProofFailure(
-          `the reading with timestamp ${timestamp} was not readable within the ` +
-            `${TWIN_POLL.capMs / 1000} s cap; last status ${last.status}, ` +
-            `last timestamp seen ${seen === undefined ? 'none' : JSON.stringify(seen)}`,
-          last
+        const response = await poll({
+          awaiting: `the reading with timestamp ${timestamp} was not readable`,
+          capMs: TWIN_POLL.capMs,
+          paceMs: TWIN_POLL.intervalMs,
+          clock: pollClock(),
+          look: async () => {
+            const response = await api.request<Partial<TemperatureReading>>({
+              method: 'GET',
+              path: `/temperatures/current/${encodeURIComponent(deviceId)}`,
+              route: '/temperatures/current/{deviceId}',
+            });
+            // Not routed yet (404 NO_READINGS) or an older reading: keep polling.
+            if (!matches(response)) {
+              if (response.status === 404) {
+                expectErrorCode(api, response, 'NO_READINGS');
+              } else {
+                api.expectStatus(response, 200);
+              }
+            }
+            return response;
+          },
+          done: matches,
+          render: lastReadingSeen,
+          fail: (message, last) => new ProofFailure(message, last),
+        });
+        api.check(
+          response,
+          response.body?.cookId === id,
+          `reading.cookId is ${show(response.body?.cookId)}, not the applied cook ${id}`
         );
       },
     },

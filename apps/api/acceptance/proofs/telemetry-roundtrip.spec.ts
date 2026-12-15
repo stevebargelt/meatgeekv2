@@ -113,18 +113,19 @@ describe('telemetry round-trip (HAR-44, against the stub and a fake simdevice)',
     expect(failures[0]).toContain(
       `GET /temperatures/current/{deviceId} → 200: the reading sent at ` +
         `${new Date(currentStub().sendTimes[currentStub().sendTimes.length - 1]).toISOString()} ` +
-        `(timestamp ${SIM_TIMESTAMP}) was not readable within the 120 s cap; last status 200, ` +
-        `last timestamp seen "${OLDER_READINGS[2]}"`
+        `(timestamp ${SIM_TIMESTAMP}) was not readable: not done within the 120 s cap; last saw status 200, ` +
+        `timestamp "${OLDER_READINGS[2]}"`
     );
     // HAR-120: the live pacing, on the fake clock: a poll at 0 s, then one
-    // every 1 s up to the 120 s cap, 121 in all, 120 intervals slept.
+    // every 1 s before the 120 s cap, 120 in all, 120 intervals slept (#949:
+    // no poll starts at the cap itself).
     const polls = currentStub().requests.filter(
       r =>
         r.path === `/api/temperatures/current/${SIM_DEVICE}` &&
         r.authorization === `Bearer ${TOKEN}`
     );
     // The twin group's one read and the history cookId group's three (#688) first.
-    expect(polls).toHaveLength(1 + 3 + 121);
+    expect(polls).toHaveLength(1 + 3 + 120);
     expect(fakeClock.slept.filter(ms => ms === ROUNDTRIP_POLL.intervalMs)).toHaveLength(120);
     expect(result.output).toContain(
       `SKIP ${GROUP} GET /temperatures/history holds the sent reading`
