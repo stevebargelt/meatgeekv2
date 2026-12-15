@@ -69,7 +69,8 @@ seconds and watch the number.
 
 - Under about 10 Ω and steady: a **short**. Stop, and do not plug the board onto a Pi.
 - A number that climbs, through the ranges, up to over-range: **fine**. That is the board's
-  capacitors charging from the meter. On the highest ranges it can take up to a minute to get there.
+  capacitors charging from the meter. On the highest ranges it can take up to a minute to get there;
+  you need not wait: a number still rising after the 5 seconds, past 10 Ω, is a pass.
 - Over-range at once and staying there: **fine**.
 - On a manual-range meter: when a range shows over-range, step up to the next range and look again,
   up to the highest. A pass is over-range, or a reading in the MΩ still rising, on the highest range.
@@ -77,11 +78,11 @@ seconds and watch the number.
 What each pair should read, from the circuit (`hat/circuit.py`). No resistor sits across any of them,
 so none should settle on a steady value:
 
-| Pair       | What sits across it                                                                                                                                            | Expect                            |
-| ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------- |
-| 5V to GND  | Nothing: 5V reaches only J1 and JP1, and JP1 has no cap                                                                                                        | Over-range at once                |
-| 3V3 to GND | About 11 µF of capacitors (C1 to C9), U1's supply pins, and each Port's 1 kΩ to its tip node, which reaches GND only through its TVS diode (D1 to D5), blocked | Climbs to over-range (or many MΩ) |
-| 5V to 3V3  | Nothing: only a cap on JP1 could join them                                                                                                                     | Over-range at once                |
+| Pair       | What sits across it                                                                                                                                                                                               | Expect                            |
+| ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------- |
+| 5V to GND  | Nothing: 5V reaches only J1 and JP1, and JP1 has no cap                                                                                                                                                           | Over-range at once                |
+| 3V3 to GND | About 11 µF of capacitors (C1 to C4 on the rail, C5 to C9 behind each Port's resistors), U1's supply pins, and each Port's 1 kΩ to its tip node, which reaches GND only through its TVS diode (D1 to D5), blocked | Climbs to over-range (or many MΩ) |
+| 5V to 3V3  | Nothing: JP1 has 5V on pin 1 and 3V3 on pin 3, and its cap joins the middle pin to one of them, never both; only a solder bridge could join them                                                                  | Over-range at once                |
 
 Two steady readings that are not a fault:
 

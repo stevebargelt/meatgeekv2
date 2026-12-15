@@ -2,13 +2,15 @@
 
 It reads kicad/meatgeek-hat.kicad_pcb and SOLDERING.md, so it fails when the board gains, loses or renames
 a hand-soldered part the guide does not follow, or when the guide names a part or a GND pin the board
-does not have. Four conventions in the guide carry the checks:
+does not have. Five conventions in the guide carry the checks:
 
 - each hand-soldered part has a heading `### Step <n>: <reference>, ...`, one part per step;
 - a step for a part on the underside has UNDERSIDE in its heading and `**<ref> GOES ON THE UNDERSIDE.**`;
   every other step says `Side: top.` or `on the top`;
 - the solid GND pins are written `J1's GND pins: 6, 9, ... and 39` and `J9's GND pin: 2`;
-- the no-solder short check names J1's pins as `pin 1 (3V3)`, `pin 2 (5V)` and `pin 6 (GND)`.
+- the no-solder short check names J1's pins as `pin 1 (3V3)`, `pin 2 (5V)` and `pin 6 (GND)`;
+- the short check is done in Ω over three pairs (`pin 2 (5V) to pin 6 (GND)`, ...), the beep is one
+  `Alternative` line, and its expected readings (`only J1 and JP1`, `never both`, `2.1 kΩ`) hold on the board.
 """
 
 from __future__ import annotations
@@ -150,9 +152,15 @@ class SolderingGuideTest(unittest.TestCase):
         self.assertEqual(self.fitted_on("+5V"), {"J1", "JP1"}, "5V reaches only J1 and JP1 (empty, no cap)")
         self.assertIn("only J1 and JP1", self.short_check())
         bridges = {ref for ref in self.fitted_on("+5V") & self.fitted_on("+3V3") if ref != "J1"}
-        self.assertEqual(bridges, {"JP1"}, "only JP1's cap can join 5V to 3V3")
+        self.assertEqual(bridges, {"JP1"}, "only JP1 carries both 5V and 3V3")
+        # JP1's cap joins the middle pin to one end, so 5V (pin 1) and 3V3 (pin 3) are never joined.
+        jp1 = self.nets("JP1")
+        self.assertEqual((jp1["1"], jp1["3"]), ("+5V", "+3V3"), "JP1: 5V on pin 1, 3V3 on pin 3")
+        self.assertNotIn(jp1["2"], ("+5V", "+3V3"), "JP1's middle pin is its own net")
+        self.assertIn("never both", self.short_check())
         # Across 3V3 (and 3V3A after FB1) to GND, nothing but capacitors and U1 directly...
         rails = self.fitted_on("+3V3") | self.fitted_on("+3V3A")
+        # J1 is the header under test; J7 and J9 are empty headers, nothing plugged in during the check.
         across = {ref for ref in rails & self.fitted_on("GND") if ref not in ("J1", "J9", "J7")}
         self.assertEqual({re.match(r"[A-Z]+", r).group() for r in across}, {"C", "U"})
         # ...and each Port's 1k divider resistor, whose tip node reaches GND only through the TVS
