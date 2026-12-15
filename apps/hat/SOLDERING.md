@@ -42,25 +42,68 @@ a photo and ask for a fix or a replacement.
 
 ### The no-solder short check
 
-Do this before you solder anything. It looks for a short between the Pi's supply pins and ground that
-would hurt the Pi.
+Do this before you solder anything. It looks for a short between the Pi's supply pins, or between a
+supply and ground, that would hurt the Pi or U1. It needs only a meter that reads resistance (Ω).
 
-J1's holes are the two rows of 20 along the long edge. Pin 1 is the square pad. Pin 2 is next to it,
-in the row nearest the board's edge. Pins 4 and 6 follow pin 2 along that edge row.
+**Finding the pins.** J1's holes are the two rows of 20 along the long edge, by the corner hole H1.
+Pin 1 is the **square** pad, at the end of the rows nearest H1, in the row away from the board's edge.
+The odd pins (1, 3, 5, ...) run along that inner row, the even pins (2, 4, 6, ...) along the row nearest
+the edge, both counting away from H1. So pin 2 is the edge-row pad right beside pin 1, and pin 6 is the
+third pad of the edge row, counting from the H1 end.
 
-- [ ] Set the multimeter to continuity (the beep setting).
-- [ ] Touch the probes to the empty holes of pin 2 (5V) and pin 6 (GND). It must **not** beep.
-- [ ] Touch pin 1 (3V3) and pin 6 (GND). It must **not** beep. A single short chirp as the probes
-      touch is a capacitor charging, and that's fine; a steady beep is a short.
-- [ ] Switch to resistance and repeat both. Pass: more than 1 kΩ (or `OL`) on each pair. On 3V3 the
-      reading may climb for a few seconds as the capacitors charge.
+**Setting up the meter.**
 
-If one beeps steadily, do not plug the board onto a Pi.
+- [ ] The HAT is off the Pi, with nothing plugged into it: no probe in a Port, no cap on JP1.
+- [ ] Set the meter to Ω, at its lowest range or auto. Red lead in the VΩ socket, black in COM.
+- [ ] Touch the probes together: the meter reads about 0 Ω (under 1 Ω or so). That is what a short
+      looks like. Apart, it shows over-range (`OL`, or a lone `1` at the left on older meters).
+
+**The three pairs.** Red probe on the first pin, black on the second. Hold each pair for about 5
+seconds and watch the number.
+
+- [ ] J1 pin 2 (5V) to pin 6 (GND).
+- [ ] J1 pin 1 (3V3) to pin 6 (GND).
+- [ ] J1 pin 2 (5V) to pin 1 (3V3). This is the worst short: it would put 5V into U1's 3.3V supply.
+
+**Reading each one.**
+
+- Under about 10 Ω and steady: a **short**. Stop, and do not plug the board onto a Pi.
+- A number that climbs, through the ranges, up to over-range: **fine**. That is the board's
+  capacitors charging from the meter. On the highest ranges it can take up to a minute to get there;
+  you need not wait: a number still rising after the 5 seconds, past 10 Ω, is a pass.
+- Over-range at once and staying there: **fine**.
+- On a manual-range meter: when a range shows over-range, step up to the next range and look again,
+  up to the highest. A pass is over-range, or a reading in the MΩ still rising, on the highest range.
+
+What each pair should read, from the circuit (`hat/circuit.py`). No resistor sits across any of them,
+so none should settle on a steady value:
+
+| Pair       | What sits across it                                                                                                                                                                                               | Expect                            |
+| ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------- |
+| 5V to GND  | Nothing: 5V reaches only J1 and JP1, and JP1 has no cap                                                                                                                                                           | Over-range at once                |
+| 3V3 to GND | About 11 µF of capacitors (C1 to C4 on the rail, C5 to C9 behind each Port's resistors), U1's supply pins, and each Port's 1 kΩ to its tip node, which reaches GND only through its TVS diode (D1 to D5), blocked | Climbs to over-range (or many MΩ) |
+| 5V to 3V3  | Nothing: JP1 has 5V on pin 1 and 3V3 on pin 3, and its cap joins the middle pin to one of them, never both; only a solder bridge could join them                                                                  | Over-range at once                |
+
+Two steady readings that are not a fault:
+
+- 3V3 to GND reads a steady **2.1 kΩ**: a Probe is plugged into a Port (that Port's 1 kΩ plus the
+  Probe's 1.1 kΩ or so at room temperature). Unplug it and repeat. Two Probes read about half that.
+- 3V3 to GND reads a steady few hundred Ω to a few kΩ with the probes swapped (black on 3V3): the TVS
+  diodes conduct that way round. Put red back on 3V3 and repeat.
+
+Any other steady value, from 10 Ω up into the kΩ, is not the board as designed: look as below before
+you power anything.
+
+Alternative, if your meter has a continuity beep: run the three pairs on it first; a steady beep is a
+short, and one short chirp as the probes touch is the capacitors charging. Then do the Ω steps above.
+
+If a pair reads as a short, or a steady value it should not:
 
 - 5V to GND: the 5V track runs from J1's pins 2 and 4 to JP1's pin 1 (top left, marked 5V). Look at
   those pads for solder or debris joining them to the ground copper around them.
 - 3V3 to GND: look for a bridge on U1 (pins 15 and 16 are its supply, pins 9 and 14 ground), on FB1,
   C1, C2, C3 and C4 beside it, and on Q1 and Q2 by J1.
+- 5V to 3V3: look between J1's pins 1 and 2, and between JP1's three pads (pin 1 is 5V, pin 3 is 3V3).
 - If you find nothing, the fault is inside the board: send JLCPCB the measurement and a photo.
 
 ### Tools and settings
@@ -123,8 +166,9 @@ Keep it straight and square by letting the Pi hold it:
 - [ ] Solder the other 38 pins, off the Pi. Do the eight GND pins last, at the higher temperature.
 - [ ] Mind the surface-mount parts near the pins on the top (JP1, Q1, Q2 and the empty U2 pads): keep
       the iron's side off them.
-- [ ] Repeat [the no-solder short check](#the-no-solder-short-check) with the meter on J1's pins 1, 2 and
-      6, now from the top. Same pass.
+- [ ] Repeat [the no-solder short check](#the-no-solder-short-check), all three pairs, with the meter
+      on the tips of J1's pins 1, 2 and 6 where they come through the top. The pins sit where the pads
+      were: pin 1 at the square pad by H1. Same readings, same pass.
 
 #### Checks after step 1
 
@@ -306,8 +350,10 @@ After each step: look at every joint of that part against the lists above, and c
 
 ### If a later check fails, re-check these
 
-- The Pi does not boot, or its power LED goes off: unplug at once. Repeat the short check on J1's
-  pins 1, 2 and 6; look for bridges on J1's pins and JP1's.
+- The Pi does not boot, or its power LED goes off: unplug at once. Take the HAT off the Pi, unplug
+  everything from it and take the cap off JP1, then repeat
+  [the short check](#the-no-solder-short-check), all three pairs, on J1's pins 1, 2 and 6. Look for
+  bridges on J1's pins and JP1's.
 - Every Port stays `null` with a probe in, and no `ADC read failed`: U1 is not answering. Check J1's SPI
   pins 19, 21, 23 and 24, and its GND pins, then U1's pins for a bridge.
 - One Port stays `null`, or reads far from the others with the same probe: that jack's three joints,
