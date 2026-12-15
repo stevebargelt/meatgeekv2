@@ -29,7 +29,8 @@
 #      for the proof's own API calls (steps 5.1-5.3); this script never reads
 #      it, and the EXIT trap deletes it with the directory;
 #      #914: when step 1 failed on Microsoft's side (Microsoft's error on its
-#      UPN page, or that page never appearing; `microsoft_side`), waits past
+#      UPN page, that page never appearing, or, #987, the password or
+#      second-factor page never appearing after it; `microsoft_side`), waits past
 #      the TOTP window the first attempt ended in and runs the test plan once
 #      more; prints `METRIC ios-sign-in-retries 0|1` either way;
 #   7. when the test failed, prints the app's request log (#656) as
@@ -347,11 +348,17 @@ run_proof() {
 # error, not a refused password or TOTP code, not a later step. After the
 # proof's one tap on Next, the UPN step failing counts whatever is on screen:
 # Microsoft's error may have gone by then (no `Microsoft says`).
+# #987: also Microsoft's next page never appearing after the UPN: the
+# `password` and `second factor` waits ending with none of their outcomes
+# (`<step>: none of … within N s`). A refused password or code is not that:
+# Microsoft said so on screen, and the proof names it (`step password`,
+# `step totp`).
 microsoft_side() {
   grep -E '^FAIL 1\. [^:]*: ' "$1" | grep -Eq \
     -e '^[^:]*: Microsoft refused MEATGEEK_LIVE_UPN \(step upn\): Microsoft says "' \
     -e '^[^:]*: Microsoft refused MEATGEEK_LIVE_UPN \(step upn, after tapping Next once\)' \
-    -e "^[^:]*: Microsoft's UPN page: none of "
+    -e "^[^:]*: Microsoft's UPN page: none of " \
+    -e '^[^:]*: (password|second factor): none of .* within [0-9]+ s'
 }
 
 run_proof "$work/attempt-1.out"

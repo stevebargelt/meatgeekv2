@@ -405,6 +405,15 @@ const UPN_NO_ERROR =
   'FAIL 1. sign in on the real Microsoft pages (21.0 s): Microsoft refused MEATGEEK_LIVE_UPN (step upn)';
 const MICROSOFT_NO_UPN_PAGE =
   "FAIL 1. sign in on the real Microsoft pages (158.4 s): Microsoft's UPN page: none of Microsoft's UPN page, the app's sign-in error, the signed-out screen within 90 s; on screen: the app still says \"Signing in…\"; no system alert; no sign-in sheet";
+// #987: after the UPN, Microsoft's next page never appearing (runs
+// 49580437464 and 49588767759: the web view on screen, XCTest unable to read it).
+const MICROSOFT_NO_PASSWORD_PAGE =
+  'FAIL 1. sign in on the real Microsoft pages (105.4 s): password: none of the password page, an error on the UPN page within 30 s';
+const MICROSOFT_NO_SECOND_FACTOR_PAGE =
+  'FAIL 1. sign in on the real Microsoft pages (106.4 s): second factor: none of the app, stay signed in, code, choose method, other way, password error within 30 s';
+// The same wait at a later step is not step 1: not retried.
+const STEP_2_NONE_OF =
+  "FAIL 2. the Devices tab lists the acceptance user's devices (30.2 s): password: none of the password page, an error on the UPN page within 30 s";
 const APP_SIGN_IN_ERROR =
   'FAIL 1. sign in on the real Microsoft pages (12.0 s): the app could not open Microsoft\'s sign-in: it says "Could not sign in."';
 const PASSWORD_REFUSED =
@@ -478,6 +487,8 @@ describe("run-live-proof.sh: one retry when step 1 fails on Microsoft's side (#9
       MICROSOFT_AFTER_NEXT_NO_ERROR,
     ],
     ["Microsoft's UPN page not appearing", MICROSOFT_NO_UPN_PAGE],
+    ["Microsoft's password page not appearing after the UPN (#987)", MICROSOFT_NO_PASSWORD_PAGE],
+    ["Microsoft's second-factor page not appearing (#987)", MICROSOFT_NO_SECOND_FACTOR_PAGE],
   ]) {
     it(`${name}: runs the proof once more; a pass then is a pass, and both attempts' lines are printed`, () => {
       const { status, output, runs, retryBundleKept } = runRetry(line);
@@ -512,6 +523,7 @@ describe("run-live-proof.sh: one retry when step 1 fails on Microsoft's side (#9
     ['a refused password', PASSWORD_REFUSED],
     ['a refused TOTP code', TOTP_REFUSED],
     ['a step 3 failure', STEP_3_FAILED],
+    ["a step 2 failure shaped like step 1's password wait (#987)", STEP_2_NONE_OF],
     ['the UPN step with no Microsoft error and no Next', UPN_NO_ERROR],
   ]) {
     it(`${name}: no retry; the run fails with the first attempt's status`, () => {
