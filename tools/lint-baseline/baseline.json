@@ -7,16 +7,13 @@
     "@typescript-eslint/no-non-null-assertion": 2
   },
   "apps/api/acceptance/dps-mode.spec.ts": {
-    "@typescript-eslint/consistent-type-assertions": 4
+    "@typescript-eslint/consistent-type-assertions": 1
   },
   "apps/api/acceptance/enrolment.spec.ts": {
     "@typescript-eslint/consistent-type-assertions": 8
   },
   "apps/api/acceptance/lib/checks.ts": {
     "@typescript-eslint/consistent-type-assertions": 1
-  },
-  "apps/api/acceptance/lib/claim-code.ts": {
-    "@typescript-eslint/consistent-type-assertions": 5
   },
   "apps/api/acceptance/lib/claim-refusal.ts": {
     "@typescript-eslint/consistent-type-assertions": 1
@@ -28,7 +25,7 @@
     "@typescript-eslint/consistent-type-assertions": 1
   },
   "apps/api/acceptance/lib/runner.ts": {
-    "@typescript-eslint/consistent-type-assertions": 12
+    "@typescript-eslint/consistent-type-assertions": 11
   },
   "apps/api/acceptance/lib/signalr.ts": {
     "@typescript-eslint/consistent-type-assertions": 1

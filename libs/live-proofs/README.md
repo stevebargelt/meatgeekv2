@@ -1,6 +1,6 @@
 # live-proofs
 
-Shared code for the TypeScript live proofs: the API acceptance suite (`apps/api/acceptance/`) and the web live
+Shared code for the TypeScript live proofs (the bounded poll and the Device driver): the API acceptance suite (`apps/api/acceptance/`) and the web live
 proof (`apps/web-e2e/live/`). Import it as `@meatgeekv2/live-proofs`.
 
 ## The bounded poll (#949)
@@ -32,6 +32,30 @@ cold start. The failure message is `<awaiting>: not done within the <cap> s cap;
 The clock is injected; with none passed, the poll uses the real one (`Date.now`, `setTimeout`), which only live runs do. The acceptance suite passes
 `pollClock()` from `apps/api/acceptance/lib/clock.ts`, which reads whatever clock is in force, and its self-test
 installs a fake one. The web proof's helpers take a `PollClock` argument.
+
+## The Device driver (#948, #952)
+
+How the live proofs drive simdevice, in `src/lib/device/`. The API acceptance suite uses it; the web proof moves onto
+it in #953 and the iOS live proof's script in #966.
+
+- **The process seam** (`spawn.ts`): every child (simdevice, its `claim-code`, the device scripts) starts through
+  `spawnProcess`. A test installs its own with `setSpawn`; it is the only place a test substitutes behaviour.
+  `runProcess` runs one child with a kill at its time limit; `runSimDevice` reduces a simdevice run to its JSON
+  lines and its first and last stderr lines, redacted.
+- **Enrolment** (`enrol.ts`): `enrolDevice` runs `simdevice identity init`, hands the certificate path to the
+  caller's `enrolCertificate`, then `syncTwin`. `syncTwin` runs `simdevice --twin --count 0 --timeout 6m` (killed
+  at 390 s) through the bounded poll until one exits 0, with a 10 s pace and #925's 5-minute cap. Its failure names
+  the Device and the last thing simdevice said.
+- **The Claim Code** (`claim-code.ts`): `readClaimCode` answers a Claim Code line, `{ state: 'no-claim-yet' }`
+  (exit 3), or throws a `ClaimCodeError` carrying simdevice's stderr, redacted, never its stdout.
+- **Redaction** (`redact.ts`): `maskClaimCodes` replaces every `XXXX-XXXX-XXXX` Crockford code with `[redacted]`,
+  adjacent ones included (#804).
+- **The environment** (`env.ts`): `simDeviceEnv` gives simdevice its base environment without any other Device's
+  inputs, plus this Device's `MEATGEEK_*` DPS variables; `claim-code` gets only PATH and HOME.
+
+Its clock, `DriverClock`, is the poll's plus `after` (a cancellable deadline for a child's kill). The acceptance
+suite passes `driverClock()` from `apps/api/acceptance/lib/clock.ts`. The tests (`device.spec.ts`) run against a
+fake simdevice installed at the seam and a fake clock.
 
 ```sh
 npx nx test live-proofs

@@ -5,7 +5,7 @@
  * file name, so adding a proof never means editing the runner.
  */
 
-import type { ClaimCodeLine, NoClaimYet } from './claim-code';
+import type { ClaimCodeLine, NoClaimYet, SimDeviceRun } from '@meatgeekv2/live-proofs';
 import type { Contract } from './contract';
 
 export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
@@ -68,28 +68,8 @@ export interface AcceptanceResponse<T = unknown> {
   readonly body: T;
 }
 
-/**
- * The outcome of one `simdevice` run (HAR-44). Nothing here is the child's raw
- * output: stdout is reduced to the JSON values it printed, stderr to its first
- * line, redacted.
- */
-export interface SimDeviceRun {
-  /** The process exit code; `null` if it was killed (e.g. it ran too long). */
-  readonly exitCode: number | null;
-  /** One parsed value per stdout line that is JSON, in order. */
-  readonly messages: readonly unknown[];
-  /** How many non-empty stdout lines were not JSON. Their text is dropped. */
-  readonly unparsedLines: number;
-  /** The first non-empty stderr line, with the device credential masked. */
-  readonly stderrFirstLine: string | undefined;
-  /** HAR-142: the last non-empty stderr line, masked the same way. simdevice
-   *  logs to stderr as it goes and writes its own failure line last, so this
-   *  is the line that says why it failed. */
-  readonly stderrLastLine?: string;
-  /** HAR-120: set when the runner killed the run for outlasting its time
-   *  limit (`exitCode` is then `null`): the limit, in ms. */
-  readonly killedAfterMs?: number;
-}
+/** The outcome of one `simdevice` run (HAR-44); #952: the Device driver's. */
+export type { SimDeviceRun } from '@meatgeekv2/live-proofs';
 
 /**
  * HAR-140: a device a proof enrolled for itself (../lib/enrolment): its own id
@@ -151,7 +131,7 @@ export interface AcceptanceApi {
    *  `exitCode` is `null` and `killedAfterMs` is the limit. */
   runSimDevice(args: readonly string[], options?: SimDeviceOptions): Promise<SimDeviceRun>;
   /**
-   * HAR-140: `simdevice claim-code` for a DPS-mode device (../lib/claim-code).
+   * HAR-140: `simdevice claim-code` for a DPS-mode device (the Device driver, `@meatgeekv2/live-proofs`).
    * The line holds the claim code, a secret until it is used: the runner logs
    * that it ran, never what it printed.
    */
