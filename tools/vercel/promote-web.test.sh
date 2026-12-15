@@ -89,6 +89,11 @@ reset "$OLD" '[{"context":"web-staged","state":"failure","target_url":"https://m
 run
 check "failed web-staged: refuses" 1 "no staged web build of $SHA"
 if promoted; then echo "FAIL failed web-staged: it promoted"; failures=$((failures + 1)); fi
+# A newer pending web-staged over an older success: the newest is not staged.
+reset "$OLD" "[{\"context\":\"web-staged\",\"state\":\"pending\",\"target_url\":\"$STAGED_URL\"},$(staged | jq -c '.[0]')]"
+run
+check "pending web-staged: refuses" 1 "no staged web build of $SHA"
+if promoted; then echo "FAIL pending web-staged: it promoted"; failures=$((failures + 1)); fi
 
 # 4. The newest web-staged status wins (the API lists newest first).
 reset "$OLD" "[$(staged | jq -c '.[0]'),{\"context\":\"web-staged\",\"state\":\"success\",\"target_url\":\"https://meatgeekv2-web-older-team.vercel.app\"}]"

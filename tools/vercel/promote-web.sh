@@ -64,6 +64,9 @@ served() {
     jq -r '.sha? // empty' 2>/dev/null | tr 'A-F' 'a-f'
 }
 
+# One page is enough: the API lists a commit's statuses newest first, so the
+# newest web-staged is on the first 100 unless 100 newer statuses came after
+# it. Then this refuses (nothing promoted), which fails safe.
 url="$(gh api "repos/$GITHUB_REPOSITORY/commits/$sha/statuses?per_page=100" \
   -q '[.[] | select(.context == "web-staged")][0] | select(.state == "success") | .target_url // empty')" ||
   die "could not read the statuses of $sha: nothing promoted"
