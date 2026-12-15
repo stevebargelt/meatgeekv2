@@ -77,6 +77,9 @@ run
 check "promotes the staged deployment" 0 "production serves $SHA"
 grep -qF "vercel promote $STAGED_URL --yes --token=tok" "$WORK/calls" ||
   { echo "FAIL promote call: $(cat "$WORK/calls")"; failures=$((failures + 1)); }
+# It reads this commit's statuses in this repository (the fake gh ignores the path).
+grep -qF "gh api repos/o/r/commits/$SHA/statuses?per_page=100" "$WORK/calls" ||
+  { echo "FAIL statuses call: $(cat "$WORK/calls")"; failures=$((failures + 1)); }
 
 # 2. A commit with no staged build is never deployed: no promote, and it fails.
 reset "$OLD" '[{"context":"dev-proven","state":"success","target_url":"https://x"}]'

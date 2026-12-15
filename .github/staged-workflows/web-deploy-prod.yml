@@ -45,9 +45,9 @@ env:
 
 # Staging builds each commit, so each gets its own group: one shared group
 # keeps a single pending run and would cancel a commit's staging, leaving it
-# nothing to promote.
+# nothing to promote. Off, the group stays the one shared web-deploy-prod.
 concurrency:
-  group: web-deploy-prod-${{ vars.WEB_PROMOTION == 'true' && github.event.workflow_run.head_sha || 'main' }}
+  group: ${{ vars.WEB_PROMOTION == 'true' && format('web-deploy-prod-{0}', github.event.workflow_run.head_sha || 'main') || 'web-deploy-prod' }}
   cancel-in-progress: false
 
 jobs:
@@ -197,7 +197,9 @@ jobs:
           HEAD_SHA: ${{ steps.head.outputs.sha }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          url=$(vercel deploy --prebuilt --prod --skip-domain --token="$VERCEL_TOKEN" | tail -1)
+          # No pipe: a deploy that prints its URL and then fails (the build
+          # went to ERROR) must fail this step, not record web-staged.
+          url=$(vercel deploy --prebuilt --prod --skip-domain --token="$VERCEL_TOKEN")
           # The same pattern tools/vercel/promote-web.sh accepts, so no staged
           # URL is recorded that promotion would refuse.
           [[ "$url" =~ ^https://[a-z0-9-]+\.vercel\.app/?$ ]] || { echo "::error::vercel deploy printed no deployment URL: $url"; exit 1; }

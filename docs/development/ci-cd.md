@@ -359,7 +359,8 @@ it is off until the repository variable `WEB_PROMOTION` is `true`:
 - **Stage.** With `WEB_PROMOTION`, `web-deploy-prod.yml` builds every green `main` commit (the CI'd commit, no
   `should-deploy.sh` skip; each commit has its own `concurrency` group, so none is cancelled) and runs `vercel deploy
 --prebuilt --prod --skip-domain`: a production build the production domain does not point at yet. It records the
-  deployment URL as the commit status `web-staged`.
+  deployment URL as the commit status `web-staged`. A manual run (workflow_dispatch) stages too: with
+  `WEB_PROMOTION` on, nothing but `promote-web.sh` moves the production domain.
 - **Promote.** `tools/vercel/promote-web.sh <sha>` reads the newest `web-staged` of the commit, refuses when there
   is none (or it failed, or its URL is not a `*.vercel.app` deployment), runs `vercel promote` on it (no rebuild),
   and fails unless production's `/version.json` then names the commit. Tests: `tools/vercel/promote-web.test.sh`

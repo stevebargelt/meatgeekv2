@@ -14,7 +14,9 @@
 # `web-staged`. This script reads the newest successful `web-staged` of SHA and
 # runs `vercel promote` on it, which points the production domain at that same
 # build (no rebuild), then reads production's /version.json until it reports
-# SHA. So prod web only ever serves a build dev's proof ran against.
+# SHA. So prod web only ever serves a staged build of a commit dev proved;
+# that it is the very build dev's proof ran against waits on web-acceptance
+# proving the staged build (#917, not yet built).
 #
 # Refuses (exit 1, nothing promoted) when SHA has no successful web-staged, or
 # its URL is not an https://*.vercel.app deployment. Exit 0 when production
