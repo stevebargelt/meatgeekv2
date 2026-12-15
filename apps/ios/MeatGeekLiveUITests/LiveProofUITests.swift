@@ -453,18 +453,30 @@ final class Proof {
         // `state` never changes from `.runningForeground` (`turningRunLoop`).
         let home = Date()
         var states: [String] = []
-        let away = LivePoll.holds(by: home.addingTimeInterval(LiveBound.background), sleep: LivePoll.turningRunLoop) {
+        var reached = ""
+        // #978: a Home press once did nothing. Halfway through the bound, with
+        // the app still in the foreground, bring Springboard forward instead.
+        let (away, retriedAfter) = LivePoll.holds(
+            by: home.addingTimeInterval(LiveBound.background),
+            retryingOnceAt: home.addingTimeInterval(LiveBound.background / 2), from: home,
+            sleep: LivePoll.turningRunLoop,
+            retry: { after in
+                guard Self.stillForeground(reached) else { return false }
+                log("6b. Home again after \(String(format: "%.1f", after)) s: activating Springboard")
+                XCUIApplication(bundleIdentifier: "com.apple.springboard").activate()
+                return true
+            }
+        ) {
             let state = self.app.state
             log("6b. \(LiveSteps.seconds(since: home)) s after Home, the app's state is \(Self.name(state))")
             states.append(Self.name(state))
+            reached = Self.name(state)
             return [.runningBackground, .runningBackgroundSuspended].contains(state)
         }
         guard away else {
-            throw LiveFailure(
-                "6b. the app is not in the background \(Int(LiveBound.background)) s after Home "
-                    + "(states: \(Set(states).sorted().joined(separator: ", ")))"
-            )
+            throw LiveFailure(Self.notInBackground(states: states, retriedAfter: retriedAfter))
         }
+        log(Self.homeAttempt(retriedAfter: retriedAfter, reached: reached))
         try handshake.sayBackgrounded(at: Date())
         log("The app is in the background; the runner sends the burst")
 
@@ -588,6 +600,28 @@ final class Proof {
         }
         log("With no more Readings, the live badge reads \"\(label)\", \(since) s after the run's last Reading was sent")
         Live.screenshot(app, "2c-panel-left-live")
+    }
+
+    /// #978: step 6b's failure, after Home and, when it ran, Springboard's
+    /// activation halfway through the bound.
+    nonisolated static func notInBackground(states: [String], retriedAfter: TimeInterval?) -> String {
+        let attempts = retriedAfter.map { "Home, then Springboard activated after \(String(format: "%.1f", $0)) s" }
+            ?? "Home only"
+        return "6b. the app is not in the background \(Int(LiveBound.background)) s after Home "
+            + "(states: \(Set(states).sorted().joined(separator: ", ")); attempts: \(attempts))"
+    }
+
+    /// #978: step 6b brings Springboard forward only while the app's last
+    /// read state is `runningForeground` (a Home press that did nothing), not
+    /// for a state on its way out or `notRunning`.
+    nonisolated static func stillForeground(_ state: String) -> Bool {
+        state == name(.runningForeground)
+    }
+
+    /// #978: which attempt of step 6b moved the app, and the state it reached.
+    nonisolated static func homeAttempt(retriedAfter: TimeInterval?, reached: String) -> String {
+        let attempt = retriedAfter.map { "Home again after \(String(format: "%.1f", $0)) s" } ?? "the first Home"
+        return "6b. \(attempt) moved the app to \(reached)"
     }
 
     /// An app state as step 6b logs it.
