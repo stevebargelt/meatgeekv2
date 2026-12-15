@@ -171,8 +171,9 @@ final class LiveSteps {
 /// look that **started** at or after its deadline found nothing: a look that
 /// began before the deadline and ran past it is never the last one. Each
 /// wait therefore takes at most its bound, plus one poll interval, plus one
-/// look. The wait is never restarted and the bound is never raised (step 6b's
-/// one Springboard activation, #978, runs inside the same bound).
+/// look (step 6b's wait also spends the time of its one Springboard
+/// activation, #978). The wait is never restarted and the bound is never
+/// raised: that activation runs inside the same bound.
 enum LivePoll {
     /// Calls `look` every `every` until it returns a value, and returns that
     /// value; nil once a look that started at or after `deadline` returned
@@ -222,10 +223,12 @@ enum LivePoll {
     /// since `from`, until it once answers that it acted. The deadline does
     /// not move. Returns whether it held and, when `retry` acted, those
     /// seconds. Step 6b's Home press once did nothing: the app stayed
-    /// `runningForeground` the whole bound.
+    /// `runningForeground` the whole bound. `sleep` has no default: its one
+    /// caller reads `app.state`, which behind `Thread.sleep` never changes
+    /// (#899), so it must pass `turningRunLoop`.
     static func holds(
         by deadline: Date, retryingOnceAt retryAt: Date, from: Date, every: TimeInterval = LiveBound.poll,
-        now: () -> Date = { Date() }, sleep: (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) },
+        now: () -> Date = { Date() }, sleep: (TimeInterval) -> Void,
         retry: (TimeInterval) -> Bool,
         _ holds: () throws -> Bool
     ) rethrows -> (held: Bool, retriedAfter: TimeInterval?) {
