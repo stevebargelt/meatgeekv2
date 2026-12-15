@@ -185,14 +185,11 @@ repository drives it. Raspberry Pi OS's own `pinctrl` tool does (D6 is on GPIO6,
 - [ ] `pinctrl set 6 op dl` → D6 goes out.
 
 **The MCP3008 answering on SPI.** Nothing in this repository reads the ADC's raw values, and SPI has
-no acknowledge, so a missing or dead U1 reads the same as an empty Port. What you can check now:
+no acknowledge, so `ADC read failed` alone cannot show that U1 answers. What you can check now:
 
 - [ ] `ls /dev/spidev0.0` prints the path (SPI is on).
 - [ ] `journalctl -u meatgeek-controller --since "2 min ago" --no-pager | grep -c "ADC read failed"`
       prints `0`.
-
-The real proof that U1 answers is the probe check after step 2: only a working ADC turns a probe into
-a room-temperature reading.
 
 **The open-Port readings.** With no probe plugged in:
 
@@ -200,8 +197,20 @@ a room-temperature reading.
       `{"result":"{\"smokerTemp\":null,\"food1Temp\":null,\"food2Temp\":null,\"food3Temp\":null,\"food4Temp\":null}"}`.
       Pass: all five `null`. An open Port reads full scale, which the controller treats as no
       reading.
-- [ ] `journalctl -u meatgeek-controller -n 20 --no-pager | grep "probe window"` shows, for each of
-      Smoker and Food1 to Food4, `"resAverageQueue":0` and `"temp":null`.
+- [ ] `journalctl -u meatgeek-controller -n 20 --no-pager | grep "probe window"` prints a few lines,
+      one every 5 seconds. Pass: `"temp":null` for each of Smoker and Food1 to Food4 on every line.
+      `resAverageQueue` does not have to be 0: it may be 0, or jump from line to line between
+      multiples of about 10,323 (10323, 20646, and so on; the first HAT showed up to 72262, and a
+      higher multiple passes too). An open Port reads full scale, 1023, with
+      an occasional 1022; one 1022 is about 1.02 MΩ through the divider, and averaged over the
+      window's 99 samples it adds about 10,323. A line from a healthy board:
+      `"Smoker":{"resAverageQueue":41292.92929292929,"temp":null},"Food1":{"resAverageQueue":30969.696969696968,"temp":null}`.
+- [ ] **U1 answers.** Across those lines, at least one Port's `resAverageQueue` changes (for
+      example 0, then 51616.16, then 20646.46). That one-count flicker is the ADC's own noise, so it
+      shows U1 is converting. A missing or dead U1 reads one fixed number every time. If every Port
+      shows the same value on every line, run the command again a minute later; still fixed, see
+      [if a later check fails](#if-a-later-check-fails-re-check-these). The probe check after step 2
+      is the full proof: only a working ADC turns a probe into a room-temperature reading.
 
 ### Step 2: J2, the SMOKER Port jack
 
@@ -224,7 +233,10 @@ Power off, fit the HAT, power on, wait a minute.
       `curl -s http://localhost:3000/api/robots/MeatGeekBot/commands/get_temps`. Pass: `smokerTemp` is
       within about 5 °F of a room thermometer (most rooms: 60 to 80), and the other four are `null`.
 - [ ] `journalctl -u meatgeek-controller -n 20 --no-pager | grep "probe window"`: Smoker's
-      `resAverageQueue` is about 1,040 to 1,120 (Ω: a Pt1000 between 10 and 30 °C).
+      `resAverageQueue` is about 1,080 to 1,100 (Ω: a PT1000 at room temperature, 69 to 78 °F; about
+      2 Ω lower for each °F colder) and its `temp` is near the room's °F, steady from line to line.
+      The first HAT's probe read `"resAverageQueue":1085.4,"temp":71.47` at room temperature. The
+      open Ports still read `"temp":null`.
 - [ ] Hold the probe's tip in your hand for 30 seconds and run `get_temps` again: `smokerTemp` has
       risen.
 - [ ] Unplug the probe, wait 10 seconds: `smokerTemp` is `null` again.
@@ -356,6 +368,8 @@ After each step: look at every joint of that part against the lists above, and c
   bridges on J1's pins and JP1's.
 - Every Port stays `null` with a probe in, and no `ADC read failed`: U1 is not answering. Check J1's SPI
   pins 19, 21, 23 and 24, and its GND pins, then U1's pins for a bridge.
+- With no probe in, every Port's `resAverageQueue` is the same fixed number on every `probe window`
+  line, minute after minute: U1 may not be answering. The same checks as the line above.
 - One Port stays `null`, or reads far from the others with the same probe: that jack's three joints,
   then the four small parts in the block behind it.
 - D6 does not light: J1's pin 31 and its GND pins.
