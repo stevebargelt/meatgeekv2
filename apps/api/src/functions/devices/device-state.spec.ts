@@ -1,6 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 
+import { deviceStateCases } from '@meatgeekv2/api-specs/device-state-cases';
 import { load } from 'js-yaml';
 
 import { DEFAULT_READING_INTERVAL_S, deviceState, liveWindowMs } from './device-state';
@@ -106,6 +107,25 @@ describe('Device state Live / Online / Offline (#297)', () => {
     expect(
       deviceState({ connection: 'disconnected', latestReadingAt: at(600), now: clock(0) })
     ).toBe('live');
+  });
+
+  // #967: the shared table of Device state cases (libs/api-specs/device-state)
+  // that the web and iOS test against too. The API judges the state only; the
+  // badge text is the clients' concern.
+  describe('over the shared table of Device state cases (#967)', () => {
+    it.each(deviceStateCases().map(row => [row.name, row] as const))('%s', (_name, row) => {
+      const now = clock(0);
+      const latestReadingAt =
+        row.readingAgeS === null ? undefined : new Date(T0 - row.readingAgeS * 1000).toISOString();
+      expect(
+        deviceState({
+          connection: row.connected ? 'connected' : 'disconnected',
+          latestReadingAt,
+          readingIntervalS: row.readingIntervalS,
+          now,
+        })
+      ).toBe(row.state);
+    });
   });
 
   it('ignores a Reading time it cannot parse', () => {
