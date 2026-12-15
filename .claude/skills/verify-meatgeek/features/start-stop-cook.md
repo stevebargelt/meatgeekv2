@@ -41,6 +41,11 @@ Preconditions:
   Cook through the API if anything fails between start and stop. PASS on dev 2026-12-07 at
   154def76 and again at 9e716c32 (#758), where the live panel read `Live · last Reading 0 s ago`
   and `Reading at 12/6/2026, 7:27:42 PM (0 s ago)` (`dist/.verify/20261207T014805Z-17005`).
+- **Leaving Live proven by** `journeys/live-panel-leaves-live.mjs` (#956): the same start, 5
+  Readings 2 s apart, `data-state="live"`, then once simdevice stops, `online` or `offline` with
+  the badge `<Online|Offline> · last Reading <age> ago` within the Live window plus 60 s, then
+  stop. PASS on dev 2026-12-15 at 38fddce0 (pipeline agent run): `Live · last Reading 0 s ago`,
+  then `Offline · last Reading 1 min 30 s ago` at the default 30 s interval.
 - **Fails when** the live panel stops showing Readings (`live-panel.tsx` renders no value): `231` never appears. Shown on dev 2026-12-04 by a local break, then PASS once reverted
   (`dist/.verify/20261204T173613Z-9686`).
 
