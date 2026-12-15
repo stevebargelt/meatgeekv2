@@ -29,7 +29,9 @@ libs/api-specs/
 │   └── components/               Schemas, responses, headers, parameters
 ├── src/
 │   ├── index.ts                  The contract's constants (`LIVE_WINDOW_INTERVALS`); types come from `@meatgeekv2/api-specs/types`
+│   ├── device-state-cases.ts     Tests only: loads device-state/cases.json (`@meatgeekv2/api-specs/device-state-cases`)
 │   └── generated/                Build-on-demand TS types (NOT checked in)
+├── device-state/                 The shared table of Device state cases the API, web and iOS test over. See its README
 └── contract-tests/               Spec-only checks run by `nx test api-specs`
 ```
 
