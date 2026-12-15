@@ -174,7 +174,7 @@ struct OpenTelemetryAppMetricsSignedOutTests {
     }
 
     /// A batch the API refused would fail every export it rode in again, so
-    /// a 4xx other than 408 and 429 drops it.
+    /// a 4xx other than 408, 429 and 499 drops it.
     @Test("a batch the API rejects with a 4xx is dropped, not resent", arguments: [400, 401, 403, 404, 413, 415, 422])
     func rejectedByAPIIsDropped(status: Int) throws {
         let apiBaseURL = try #require(URL(string: "https://api.example.test/api"))
