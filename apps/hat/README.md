@@ -8,7 +8,8 @@ The schematic is complete (#385, #386): the Pi 4 header, the MCP3008 and its ana
 unpopulated HAT ID EEPROM, from schematic code to a checked netlist and a JLCPCB BOM. The board (#387)
 fixes the outline, holes, Pi header, jacks, button, LED, vent and design rules; `place.py` places every
 other part and Freerouting routes it (#388, [Route it](#route-it)). `fab.sh` turns the routed board into
-JLCPCB's order files.
+JLCPCB's order files. To solder the through-hole parts onto an assembled board and bring it up on a
+Pi, step by step, follow [the soldering guide](SOLDERING.md).
 
 ![The board from above](images/board-top.png)
 
@@ -35,6 +36,8 @@ pinned because `roundtrip.py` compares files byte for byte, and another 10.0.x m
 | `tests/test_netlist.py`    | Parses the netlist KiCad exports and asserts every connection in the spec                                                                                                                                                                                                 |
 | `tests/test_board.py`      | Asserts the board's outline, holes, header, jacks and labels, vent and keep-out, rules and net classes, that every schematic part is on it with its nets, and #388's placement rules (top side, Port blocks, 3 mm around the holes, headers by an edge) and the GND pours |
 | `tests/test_cpl.py`        | Asserts the CPL columns and the narrowed BOM                                                                                                                                                                                                                              |
+| `SOLDERING.md`             | The bench guide: checks before soldering, then one step per hand-soldered part with the bring-up checks on the Pi                                                                                                                                                         |
+| `tests/test_soldering.py`  | Asserts `SOLDERING.md` has one step per through-hole part on the board, names no part the board lacks, and names J1's and J9's GND pins as the board has them                                                                                                             |
 | `bom/meatgeek-hat-bom.csv` | The JLCPCB BOM, exported from the schematic by `kicad-cli`                                                                                                                                                                                                                |
 | `check.sh`                 | The one command (below)                                                                                                                                                                                                                                                   |
 
@@ -284,7 +287,8 @@ D6 (C2286). Extended parts, and why:
 JLCPCB places only surface-mount parts on the top side, so the builder buys and solders everything
 below (#387, #457). J2–J6 and SW1 carry `MPN`, `Manufacturer` and `Source` fields instead of an LCSC
 number; J1, J7–J9 and JP1 have LCSC numbers in `bom/meatgeek-hat-bom.csv`, but the order's BOM drops
-them, since the CPL does not place them. Order all of them separately:
+them, since the CPL does not place them. Order all of them separately, then solder them with
+[the soldering guide](SOLDERING.md):
 
 | Ref              | Part                                                                                                                                  | Source                                                                | Why this part                                                                                                                                                    |
 | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
