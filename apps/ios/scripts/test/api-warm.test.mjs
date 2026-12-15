@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { describe, it } from 'node:test';
-import { ATTEMPT_S, LIMIT_S, parseArgs, POLL_S, UsageError, warm } from '../api-warm.mjs';
+import { ATTEMPT_S, isWarm, LIMIT_S, parseArgs, POLL_S, UsageError, warm } from '../api-warm.mjs';
 
 const BASE = 'https://api.example.test/api';
 
@@ -72,6 +72,22 @@ describe('api-warm.mjs: waits for the API to answer', () => {
     ]);
   });
 
+  it("a stopped site's 403 or a wrong host's 404 is not the app answering: asks again", async () => {
+    const { ok, calls, lines } = await run([403, 404, 401]);
+    assert.equal(ok, true);
+    assert.equal(calls.length, 3);
+    assert.deepEqual(lines, [
+      `PASS 0. api warm after ${2 * POLL_S} s (GET /health/cosmos answered 401)`,
+    ]);
+  });
+
+  it('counts 401 and 2xx-3xx as warm, and nothing else', () => {
+    assert.deepEqual(
+      [199, 200, 302, 399, 400, 401, 403, 404, 499, 500, 503].filter(isWarm),
+      [200, 302, 399, 401]
+    );
+  });
+
   it('a cold start held past one attempt: the attempt waits up to ATTEMPT_S, never past the limit', async () => {
     const { calls } = await run([]);
     assert.ok(calls.every(c => c.waits <= ATTEMPT_S && c.waits > 0));
@@ -101,9 +117,13 @@ describe('api-warm.mjs: gives up after 3 minutes (#932)', () => {
     ]);
   });
 
-  it('a different message from a proof step failure (FAIL <n>. with n from 1)', async () => {
-    const { lines } = await run([]);
-    assert.match(lines[0], /^FAIL 0\. /);
+  it('only a 403: FAIL 0 names it, never PASS', async () => {
+    const answers = Array.from({ length: 1_000 }, () => ({ takes: 1, status: 403 }));
+    const { ok, lines } = await run(answers);
+    assert.equal(ok, false);
+    assert.deepEqual(lines, [
+      'FAIL 0. the API did not answer within 3 min (GET /health/cosmos: answered 403)',
+    ]);
   });
 });
 

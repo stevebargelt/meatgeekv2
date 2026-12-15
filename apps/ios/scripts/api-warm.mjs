@@ -9,12 +9,14 @@
 // Asks GET <base>/health/cosmos with no token, each attempt waiting at most
 // ATTEMPT_S and followed by a POLL_S pause, for at most LIMIT_S in all. Every route sits
 // behind Easy Auth, so without a token the answer is its 401; Easy Auth runs
-// on the Function App's instance, so any answer below 500 means the front end
-// has an instance serving the app. It does not mean a function ran: the 401
-// never reaches the Functions host (App Insights logs no 401 request), so the
-// Node worker's own start-up, 2.6 s in #932, is still the app's first
-// request's. A 5xx (the front end's 502 or 503 while one starts), a dropped
-// connection or no answer within ATTEMPT_S is asked again.
+// on the Function App's instance, so a 401 (or a 2xx or 3xx) means the front
+// end has an instance serving the app. It does not mean a function ran: the
+// 401 never reaches the Functions host (App Insights logs no 401 request), so
+// the Node worker's own start-up, 2.6 s in #932, is still the app's first
+// request's. Any other answer is asked again: a 5xx (the front end's 502 or
+// 503 while one starts), another 4xx (a stopped site's 403, a wrong host's
+// 404: not the app answering), a dropped connection or no answer within
+// ATTEMPT_S.
 //
 // Prints one line, which the workflow's filter and run summary keep:
 //   PASS 0. api warm after <s> s (GET /health/cosmos answered <status>)
@@ -33,6 +35,12 @@ export const ATTEMPT_S = 60;
 /// The pause after an attempt that did not answer.
 export const POLL_S = 5;
 export const ROUTE = '/health/cosmos';
+
+/// Whether a status shows the app's instance answering: Easy Auth's 401, or a
+/// 2xx or 3xx. A 403 or 404 comes from the front end, not the app.
+export function isWarm(status) {
+  return status === 401 || (status >= 200 && status < 400);
+}
 
 export class UsageError extends Error {}
 
@@ -59,7 +67,7 @@ export async function warm({ base, fetch, now, sleep, signal, log }) {
         method: 'GET',
         signal: signal(Math.min(ATTEMPT_S, remaining)),
       });
-      if (response.status < 500) {
+      if (isWarm(response.status)) {
         log(
           `PASS 0. api warm after ${Math.round(now() - started)} s (GET ${ROUTE} answered ${response.status})`
         );

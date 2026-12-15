@@ -81,7 +81,7 @@ A test, gate, alert or health check is shown failing at least once: break the th
 "Could not look", "skipped" and "found nothing" are failures, never a pass. An exit code means one thing.
 
 A changed live proof is shown running, not just compiling. A pull request that changes
-`apps/ios/MeatGeekLiveUITests/` or `apps/ios/scripts/run-live-proof.sh` needs a passing iOS Live Proof run on its
+`apps/ios/MeatGeekLiveUITests/`, `apps/ios/scripts/run-live-proof.sh` or `apps/ios/scripts/api-warm.mjs` needs a passing iOS Live Proof run on its
 branch's head. `ios.yml`'s `live-proof` job starts it on every push to such a pull request from a branch of this
 repository (#907), waits for it and links it in its summary; the required `ios` check fails until it passes, so
 review reads that check rather than a link. A fork's pull request fails `ios`: the owner pushes its branch here, or runs
