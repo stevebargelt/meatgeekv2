@@ -37,6 +37,11 @@ import (
 //	desired  (API writes):    claimGeneration (decimal string, absent = "0"), claimConsumedCodeHash, claimClaimantHash
 //	reported (device writes): claimCodeHash, claimExpiresAt (RFC 3339 UTC), claimGeneration (decimal string)
 //
+// With WithUnitTwin the device also reads the Device's temperature unit
+// (#1009), which only its displays use:
+//
+//	desired  (API writes):    temperatureUnit ("fahrenheit" or "celsius"; absent until the API first writes it)
+//
 // The claim properties ride in the same reported patch as the cook ones, so
 // neither kind of patch ever drops the other's. The device never reads
 // claimClaimantHash, so it can never log it.
@@ -50,6 +55,9 @@ const (
 	// correlationId (HAR-152). Only the apply lag reads it.
 	TwinDesiredCookUpdatedAt = "cookUpdatedAt"
 	TwinReportedAppliedVer   = "appliedDesiredVersion"
+	// TwinDesiredTemperatureUnit is the Device's temperature unit (#1009),
+	// handed to the UnitSink.
+	TwinDesiredTemperatureUnit = "temperatureUnit"
 
 	twinResponseFilter     = "$iothub/twin/res/#"
 	twinDesiredPatchFilter = "$iothub/twin/PATCH/properties/desired/#"
@@ -80,6 +88,13 @@ type CookState interface {
 // none); it stores a new code before it returns its hash.
 type ClaimState interface {
 	Sync(desired claim.Desired, start bool) (rep claim.Reported, ok bool, err error)
+}
+
+// UnitSink is where the twin's desired temperatureUnit goes (#1009).
+// *unitsync.Forwarder implements it. Desired must not block: the twin worker
+// calls it on every full read that names a unit and every patch that does.
+type UnitSink interface {
+	Desired(unit string)
 }
 
 // TwinDesired is the desired section of a twin as the device reads it.
@@ -166,6 +181,9 @@ type twin struct {
 
 	// metrics counts and times each apply (nil without WithMetrics).
 	metrics *telemetry.Metrics
+
+	// units gets the desired temperatureUnit (nil without WithUnitTwin).
+	units UnitSink
 
 	syncedOnce sync.Once
 	synced     chan struct{} // closed after the first GET applied and reported
@@ -309,6 +327,7 @@ func (t *twin) fullSync(ctx context.Context, c twinConn) {
 		changed = append(changed, TwinDesiredCorrelationID)
 	}
 	lag := newApplyLag(doc.Desired, changed, t.clock.Now())
+	t.passUnit(doc.Desired)
 	if t.claims != nil {
 		// The GET is authoritative: absent claim properties are the defaults.
 		t.claimDesired = desiredClaim(doc.Desired, claim.Desired{})
@@ -344,6 +363,7 @@ func (t *twin) onPatch(ctx context.Context, p twinPatch) {
 		t.fullSync(ctx, t.conn())
 		return
 	}
+	t.passUnit(patch)
 	if t.claims != nil {
 		if !t.claimKnown {
 			// No GET has succeeded yet, so there is no base to merge the
@@ -366,6 +386,25 @@ func (t *twin) onPatch(ctx context.Context, p twinPatch) {
 	}
 	lag := newApplyLag(patch, changed, t.clock.Now())
 	t.apply(ctx, t.conn(), cook, corr, p.version, "patch", lag)
+}
+
+// passUnit hands a desired section's or patch's temperatureUnit to the
+// UnitSink. Absent or null tells it nothing, so the displays keep the unit they
+// have; a value that is not a string is logged and dropped.
+func (t *twin) passUnit(props map[string]json.RawMessage) {
+	if t.units == nil {
+		return
+	}
+	raw, ok := props[TwinDesiredTemperatureUnit]
+	if !ok || string(raw) == "null" {
+		return
+	}
+	var unit string
+	if err := json.Unmarshal(raw, &unit); err != nil {
+		logrus.WithField("property", TwinDesiredTemperatureUnit).Warn("iothub twin: desired property is not a string, ignoring it")
+		return
+	}
+	t.units.Desired(unit)
 }
 
 // apply stores the desired values and reports them. It returns true when both

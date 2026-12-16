@@ -51,6 +51,7 @@ import (
 	"github.com/stevebargelt/meatgeekv2/apps/data-pusher/internal/outbox"
 	"github.com/stevebargelt/meatgeekv2/apps/data-pusher/internal/provision"
 	"github.com/stevebargelt/meatgeekv2/apps/data-pusher/internal/telemetry"
+	"github.com/stevebargelt/meatgeekv2/apps/data-pusher/internal/unitsync"
 
 	"github.com/sirupsen/logrus"
 	"go.opentelemetry.io/otel"
@@ -262,6 +263,9 @@ func run(ctx context.Context, config Config, tracer trace.Tracer, meters metric.
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
+	// Every worker goroutine; the end of run waits for them.
+	var wg sync.WaitGroup
+
 	// IoT Hub client. The deviceId is DPS mode's device id in production;
 	// for --mock-iot it is the configured mock id.
 	var (
@@ -290,7 +294,15 @@ func run(ctx context.Context, config Config, tracer trace.Tracer, meters metric.
 		logrus.Info("Using mock IoT Hub client for development (no device twin: the cook session keeps its persisted state)")
 		iotClient = iothub.NewMockClient()
 	} else {
-		azureClient, err := newIoTHubClient(config, sess, clock.Real(), metrics, nil)
+		// The twin's desired temperatureUnit goes to the controller, so the
+		// Device's displays show it (#1009).
+		units := unitsync.New(config.DeviceURL, clock.Real())
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			units.Run(ctx)
+		}()
+		azureClient, err := newIoTHubClient(config, sess, units, clock.Real(), metrics, nil)
 		if err != nil {
 			return fmt.Errorf("failed to create IoT Hub client: %w", err)
 		}
@@ -354,8 +366,6 @@ func run(ctx context.Context, config Config, tracer trace.Tracer, meters metric.
 		cancel()
 	}()
 
-	var wg sync.WaitGroup
-
 	// Goroutine 1: collector producer. Closes its samples channel on
 	// shutdown, which ends addReadings cleanly.
 	wg.Add(1)
@@ -399,11 +409,11 @@ func run(ctx context.Context, config Config, tracer trace.Tracer, meters metric.
 }
 
 // newIoTHubClient builds the DPS-mode IoT Hub client, with the device twin
-// writing sess. clk times every wait and provOpts go to the DPS client; opts go
+// writing sess and handing its desired temperatureUnit to units. clk times every wait and provOpts go to the DPS client; opts go
 // to the IoT Hub client (tests point both at fakes). metrics counts and times
 // each twin apply.
-func newIoTHubClient(config Config, sess iothub.CookState, clk clock.Clock, metrics *telemetry.Metrics, provOpts []provision.Option, opts ...iothub.Option) (*iothub.AzureClient, error) {
-	opts = append(opts, iothub.WithCookTwin(sess), iothub.WithMetrics(metrics))
+func newIoTHubClient(config Config, sess iothub.CookState, units iothub.UnitSink, clk clock.Clock, metrics *telemetry.Metrics, provOpts []provision.Option, opts ...iothub.Option) (*iothub.AzureClient, error) {
+	opts = append(opts, iothub.WithCookTwin(sess), iothub.WithUnitTwin(units), iothub.WithMetrics(metrics))
 	logrus.WithFields(logrus.Fields{
 		"deviceId":    config.DPS.DeviceID,
 		"dpsEndpoint": config.DPS.Endpoint,

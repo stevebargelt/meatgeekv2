@@ -29,11 +29,11 @@ func addUnitCommand(robot *gobot.Robot, set func(tempunit.Unit) error) {
 			return marshal(map[string]any{"error": "temperatureUnit must be fahrenheit or celsius"})
 		}
 		res := map[string]any{"temperatureUnit": u.String()}
+		// set logs a change of unit; a unit told again (the data-pusher's
+		// refresh) logs nothing here.
 		if err := set(u); err != nil {
 			slog.Warn("set_temperature_unit: shown, but not saved for the next start", "temperatureUnit", u.String(), logging.Err(err))
 			res["saved"] = false
-		} else {
-			slog.Info("set_temperature_unit: the displays show the Device's unit", "temperatureUnit", u.String())
 		}
 		return marshal(res)
 	})
