@@ -509,6 +509,12 @@ other failure fails at once. The test is allowed 10 minutes, and the
 `ui-tests` job's summary counts its `starved: retried once` activities (the
 step fails, and calls the count unknown, when it cannot read a UI test's
 activities).
+The long press on a Notification in Notification Center is tried again once
+when it fails in one of two ways (`PressFailure`): the Notification moved
+(`hit point`, #905), or it was no longer there when the press looked it up
+again (`No matches found`, #944; the press then queries it again and opens
+Notification Center again when it is not listed). Each records a `press
+retried once` activity; any other failure of the press fails at once.
 Delivery by APNs and how a Focus shows a Notification are Apple's, not
 tested.
 

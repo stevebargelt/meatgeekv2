@@ -1075,7 +1075,7 @@ final class MeatGeekUITests: XCTestCase {
             // few seconds after it was scheduled, by SpringBoard's clock, and
             // Notification Center lists it once it is delivered.
             waitUntilExists(delivered, "the Milestone Notification, delivered, in Notification Center")
-            longPressNotification(Notified.milestoneText)
+            longPressNotification(Notified.milestoneText) { self.pressWhenHittable($0) }
             let acknowledge = Self.springboard.buttons["Acknowledge"]
             waitUntilExists(acknowledge, "the Notification's Acknowledge action")
             // Choosing an action closes Notification Center: no swipe up
@@ -1089,36 +1089,82 @@ final class MeatGeekUITests: XCTestCase {
     /// for SpringBoard to idle while the list settled, then failed with
     /// `Failed to compute hit point`: the element it had found was no longer
     /// where it was. The hittable wait cannot close that gap (the press does
-    /// its own wait for idle after it), so the retry is what fixes it: a press
-    /// that fails only that way is excused once and tried again, after a new
-    /// hittable wait; any other failure, or a second hit-point failure, fails
-    /// the test.
+    /// its own wait for idle after it), so the retry is what fixes it.
+    ///
+    /// #944: the press found the Notification, then waited 105 s in
+    /// SpringBoard's check for interrupting elements, and the Notification
+    /// was gone when it looked again (`No matches found`). That is excused
+    /// once too: the press queries the Notification again, and when it is not
+    /// listed within 10 s, swipes Notification Center open again first. With
+    /// the app swiped away that swipe is over the home screen and opens the
+    /// cover sheet (#903), where the press shows no actions: the test then
+    /// fails at the test plan's allowance, waiting for Acknowledge.
+    ///
+    /// Only those two failures (`PressFailure`) are excused, once, and
+    /// `press` is called again; any other failure, or a second failure of the
+    /// press, fails the test. `press` is `pressWhenHittable` except in
+    /// `testAPressFailureIsRetriedOnlyOnceAndOnlyWhenExcused`.
     @MainActor
-    func longPressNotification(_ text: String) {
-        let lostHitPoint = Flag()
+    func longPressNotification(_ text: String, press: @MainActor (XCUIElement) -> Void) {
+        let failure = FirstPressFailure()
         let options = XCTExpectedFailure.Options()
         options.isStrict = false
         options.issueMatcher = { issue in
-            guard issue.compactDescription.contains("hit point") else { return false }
-            lostHitPoint.set()
+            guard let kind = PressFailure.classify(issue.compactDescription) else { return false }
+            failure.record(kind)
             return true
         }
         continueAfterFailure = true
-        XCTExpectFailure("the Notification moved between the query and the press", options: options) {
-            pressWhenHittable(notification(text))
+        XCTExpectFailure("the Notification moved or went between the query and the press", options: options) {
+            press(notification(text))
         }
         continueAfterFailure = false
-        if lostHitPoint.isSet {
-            pressWhenHittable(notification(text))
+        switch failure.kind {
+        case nil:
+            return
+        case .lostHitPoint:
+            XCTContext.runActivity(named: "press retried once: lost hit point") { _ in }
+        case .gone:
+            XCTContext.runActivity(named: "press retried once: the Notification was gone") { _ in
+                // Real time, bounded: a fresh query sees the Notification at
+                // once when Notification Center still lists it.
+                if !notification(text).waitForExistence(timeout: 10) {
+                    openNotificationCenter()
+                }
+            }
+        }
+        press(notification(text))
+    }
+
+    /// #905, #944: the retry around the press, with a press that fails as
+    /// XCTest reported it (no app launched). A lost hit point and a gone
+    /// Notification (not listed, so Notification Center is swiped open again)
+    /// are pressed once more; anything else is pressed once and fails.
+    @MainActor
+    func testAPressFailureIsRetriedOnlyOnceAndOnlyWhenExcused() {
+        func presses(failingFirstWith failure: String) -> Int {
+            var presses = 0
+            longPressNotification("no such Notification") { _ in
+                presses += 1
+                if presses == 1 { record(XCTIssue(type: .assertionFailure, compactDescription: failure)) }
+            }
+            return presses
+        }
+        XCTAssertEqual(presses(failingFirstWith: "Failed to compute hit point for BannerNotification"), 2)
+        XCTAssertEqual(presses(failingFirstWith: "Failed to get matching snapshot: No matches found for query"), 2)
+        XCUIDevice.shared.press(.home)
+        XCTExpectFailure("a press failure that is not excused fails the test") {
+            XCTAssertEqual(presses(failingFirstWith: "Failed to synthesize event: Timed out"), 1)
         }
     }
 
-    /// Set once from XCTest's issue matcher, read after the block it watched.
-    final class Flag: @unchecked Sendable {
+    /// The first failure XCTest's issue matcher excused, read after the
+    /// block it watched.
+    final class FirstPressFailure: @unchecked Sendable {
         private let lock = NSLock()
-        private var value = false
-        func set() { lock.withLock { value = true } }
-        var isSet: Bool { lock.withLock { value } }
+        private var value: PressFailure?
+        func record(_ kind: PressFailure) { lock.withLock { if value == nil { value = kind } } }
+        var kind: PressFailure? { lock.withLock { value } }
     }
 
     /// Waits until `element` is hittable, bounded like `waitUntilExists`, then
