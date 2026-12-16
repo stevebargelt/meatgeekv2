@@ -22,14 +22,19 @@ This Go application interfaces directly with hardware components to:
 
 ## API Endpoints
 
-The API is gobot's HTTP API on port 3000. The two commands the data-pusher
+The API is gobot's HTTP API on port 3000. The commands the data-pusher
 and you care about:
 
 - `GET /api/robots/MeatGeekBot/commands/get_status` - Complete device status
 - `GET /api/robots/MeatGeekBot/commands/get_temps` - Temperature readings only
+- `POST /api/robots/MeatGeekBot/commands/set_temperature_unit` with
+  `{"temperatureUnit":"celsius"}` - the unit the displays show; see
+  [Temperature unit](#temperature-unit). get_status stays in Fahrenheit.
 
-Both answer `GET` (or `POST`) with `{"result": "<JSON string>"}`; the result is
-a JSON-encoded string, not an object. **A request body is optional.** gobot
+Each answers `GET` (or `POST`) with `{"result": "<JSON string>"}`; the result is
+a JSON-encoded string, not an object. **A request body is optional** for
+get_status and get_temps; set_temperature_unit needs one, and answers
+`{"result":"{\"error\":…}"}` without one. gobot
 reads the body as the command's parameters and panics on an empty one, so the
 controller supplies `{}` when a command request has none; the data-pusher sends
 a plain `GET` with no body. Sending `{}` yourself works too. A panic in any
@@ -189,6 +194,29 @@ only when its text changed.
 Both use the probe text rules of `internal/rtd`: a Port with no reading shows
 `unplg` on the Smoker line and `---` in a Food cell.
 
+### Temperature unit
+
+The displays show temperatures in the Device's unit (`temperatureUnit`, a cloud
+setting), never an assumed °F (#1009). Readings are still measured, logged and
+served by get_status in Fahrenheit. The controller is told the unit by
+`set_temperature_unit` (the contract's `fahrenheit` or `celsius`; any other
+value answers `{"result":"{\"error\":…}"}`, still `200`, and changes nothing) and saves it in
+`$STATE_DIRECTORY/temperature-unit` (`/var/lib/meatgeek-controller`, from the
+unit file's `StateDirectory=`). Until it is told this run, it shows:
+
+| Known                         | OLED status line | LCD Smoker row      |
+| ----------------------------- | ---------------- | ------------------- |
+| told this run                 | (none)           | `Smoker 107 C`      |
+| saved from an earlier run     | `C last known`   | `Smoker 107 C last` |
+| never told (or no saved file) | `F default`      | `Smoker 225 F dflt` |
+
+With no Smoker reading both displays still name the unit the Food Ports are in:
+the LCD row says `Smoker unplg C` when told, `Smoker unplg C last` or
+`Smoker unplg F dflt` when not, and a told unit's OLED status line is just
+the letter, `C`.
+Nothing tells the controller its unit yet: the data-pusher's side is still to
+come (#1009), so a Device shows `F default` until then.
+
 ### The OLED on J8
 
 A 2.42" 128 × 64 OLED with an SSD1309 controller, I2C version (4 pins). The
@@ -198,6 +226,7 @@ with Gobot's SSD1306 I2C driver at `0x3C`, or `0x3D` if nothing answers there
 
 ```text
 S 225 F          the Smoker, 3× (21 px tall)
+F default        the unit's status line, 1× (7 px): blank when told this run, or just the letter when the Smoker is unplugged
 1 161      2 99  Food 1 and 2, 2× (14 px tall)
 3 -40     4 ---  Food 3 and 4
 ```

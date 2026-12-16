@@ -16,6 +16,7 @@ import (
 	"os"
 	"reflect"
 	"sort"
+	"strings"
 	"testing"
 	"time"
 )
@@ -151,5 +152,27 @@ func TestMockTemps_Ranges(t *testing.T) {
 		check("smoker", st.Temps.SmokerTemp, 215, 235)
 		check("food1", st.Temps.Food1Temp, 160, 170)
 		check("food2", st.Temps.Food2Temp, 141, 149)
+	}
+}
+
+// The mock controller answers set_temperature_unit as the real one does
+// (#1009), so the data-pusher's side of it can run against make dev.
+func TestMockSetTemperatureUnit(t *testing.T) {
+	srv := httptest.NewServer(newMockHandler(fixedNow))
+	t.Cleanup(srv.Close)
+
+	resp, err := srv.Client().Post(srv.URL+"/api/robots/MeatGeekBot/commands/set_temperature_unit",
+		"application/json", strings.NewReader(`{"temperatureUnit":"celsius"}`))
+	if err != nil {
+		t.Fatalf("POST set_temperature_unit: %v", err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("read body: %v", err)
+	}
+	got := unwrap(t, body)
+	if s := string(got["temperatureUnit"]); resp.StatusCode != http.StatusOK || s != `"celsius"` || len(got) != 1 {
+		t.Errorf("status %d, result %s; want 200 and {\"temperatureUnit\":\"celsius\"}", resp.StatusCode, body)
 	}
 }

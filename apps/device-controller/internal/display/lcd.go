@@ -2,6 +2,7 @@ package display
 
 import (
 	"fmt"
+	"math"
 	"time"
 
 	"github.com/stevebargelt/meatgeekv2/apps/device-controller/internal/rtd"
@@ -35,23 +36,41 @@ func (l *LCD) Open() error { return l.Device.Open() }
 
 // Text is the LCD's four rows, as the controller always showed them: Food 1
 // and 2, Food 3 and 4, the Smoker, then the date and time to the minute.
-func (l *LCD) Text(r Readings, now time.Time) []string {
-	return LCDText(r, now)
+func (l *LCD) Text(r Readings, u UnitState, now time.Time) []string {
+	return LCDText(r, u, now)
 }
 
-// LCDText is the LCD's four rows for r at now, each padded to the full width
-// so a shorter row overwrites a longer one.
-func LCDText(r Readings, now time.Time) []string {
+// LCDText is the LCD's four rows for r in u at now, each padded to the full
+// width so a shorter row overwrites a longer one.
+func LCDText(r Readings, u UnitState, now time.Time) []string {
 	rows := []string{
-		justifyWithSpaces(rtd.FormatCell("Food1", r[1]), rtd.FormatCell("Food2", r[2]), LCDColumns),
-		justifyWithSpaces(rtd.FormatCell("Food3", r[3]), rtd.FormatCell("Food4", r[4]), LCDColumns),
-		rtd.Format("Smoker", r[0]),
+		justifyWithSpaces(rtd.FormatCell("Food1", r[1], u.Unit), rtd.FormatCell("Food2", r[2], u.Unit), LCDColumns),
+		justifyWithSpaces(rtd.FormatCell("Food3", r[3], u.Unit), rtd.FormatCell("Food4", r[4], u.Unit), LCDColumns),
+		lcdSmokerRow(r[0], u),
 		now.Format("Mon Jan 2 15:04"),
 	}
 	for i, row := range rows {
 		rows[i] = fmt.Sprintf("%-*s", LCDColumns, row)
 	}
 	return rows
+}
+
+// lcdSmokerRow is "Smoker 225 F". With no Smoker reading it adds the unit
+// letter, "Smoker unplg C", so the row still says what the Food cells are in.
+// A unit not told this run adds a short note, "Smoker 107 C last" or
+// "Smoker unplg F dflt"; that one, the widest, is 19 characters.
+func lcdSmokerRow(tempF float64, u UnitState) string {
+	row := rtd.Format("Smoker", tempF, u.Unit)
+	if math.IsNaN(tempF) || math.IsInf(tempF, 0) {
+		row += " " + u.Unit.Symbol()
+	}
+	switch u.Source {
+	case UnitLastKnown:
+		return row + " last"
+	case UnitDefault:
+		return row + " dflt"
+	}
+	return row
 }
 
 // Draw writes the four rows.
