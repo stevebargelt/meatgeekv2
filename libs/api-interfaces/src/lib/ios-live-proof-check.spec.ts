@@ -16,6 +16,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import * as yaml from 'js-yaml';
+import { liveProofHelpers } from './ios-live-proof-helpers.testing';
 import { readWorkflow } from './workflow-file.testing';
 
 const REPO_ROOT = path.resolve(__dirname, '../../../../');
@@ -93,9 +94,31 @@ describe('#907: the `live-proof` job', () => {
   it('watches the same paths ios-live-proof.yml’s push runs on', () => {
     const re = new RegExp(diffStep?.env?.['LIVE_PROOF_PATHS'] ?? '^$');
     const paths = proof.on.push?.paths ?? [];
-    expect(paths.length).toBe(5);
+    expect(paths.length).toBe(6);
     for (const p of paths) {
       expect([p, re.test(p.replace(/\*\*$/, 'X.swift'))]).toEqual([p, true]);
+    }
+  });
+
+  // #936: the helper scripts the proof runs are part of it; other scripts are not.
+  it('watches every helper script the proof runs, and no other script', () => {
+    const re = new RegExp(diffStep?.env?.['LIVE_PROOF_PATHS'] ?? '^$');
+    expect(liveProofHelpers()).toEqual(
+      expect.arrayContaining([
+        'apps/ios/scripts/api-warm.mjs',
+        'apps/ios/scripts/sign-in-metrics.mjs',
+      ])
+    );
+    for (const f of liveProofHelpers()) {
+      expect([f, re.test(f)]).toEqual([f, true]);
+    }
+    for (const f of [
+      'apps/ios/scripts/live-activity-push.mjs',
+      'apps/ios/scripts/sentry-upload-dsyms.sh',
+      'apps/ios/scripts/test/api-warm.test.mjs',
+      'apps/ios/scripts/api-warm.mjs.bak',
+    ]) {
+      expect([f, re.test(f)]).toEqual([f, false]);
     }
   });
 });
@@ -177,6 +200,7 @@ describe('#907: the `changes` step decides live_proof', () => {
   it.each([
     'apps/ios/MeatGeekLiveUITests/LiveProofUITests.swift',
     'apps/ios/scripts/run-live-proof.sh',
+    'apps/ios/scripts/sign-in-metrics.mjs',
     // #932: the warm-up run-live-proof.sh runs before the app launches.
     'apps/ios/scripts/api-warm.mjs',
     // #1015: the Device driver run-live-proof.sh drives simdevice through.
@@ -192,6 +216,10 @@ describe('#907: the `changes` step decides live_proof', () => {
     'apps/ios/MeatGeek/App.swift',
     'apps/ios/MeatGeekUITests/X.swift',
     'apps/ios/scripts/run-live-proof.sh.bak',
+    'apps/ios/scripts/test/run-live-proof.test.mjs',
+    'apps/ios/scripts/sentry-upload-dsyms.sh',
+    // #936: the owner's hand tool, which the proof never runs.
+    'apps/ios/scripts/live-activity-push.mjs',
     '.github/staged-workflows/ios-live-proof.yml',
     'apps/web-e2e/live/proof.spec.ts',
     'libs/live-proofsX/a.ts',

@@ -16,6 +16,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import * as yaml from 'js-yaml';
+import { liveProofHelpers } from './ios-live-proof-helpers.testing';
 import { readWorkflow, workflowPath } from './workflow-file.testing';
 
 const REPO_ROOT = path.resolve(__dirname, '../../../../');
@@ -56,16 +57,31 @@ const wf = load('ios-live-proof.yml');
 const deployDev = load('app-deploy-dev.yml');
 const targetStep = wf.jobs['resolve']?.steps?.find(s => s.id === 'target');
 
-// The paths of the proof itself: its tests, its runner, the runner's API
-// warm-up (#932), the Device driver the runner drives simdevice through
-// (#1015) and its workflow.
+// The paths of the proof itself: its tests, its runner, the helper scripts the
+// runner and the workflow run (#932, #936), the Device driver the runner
+// drives simdevice through (#1015) and its workflow.
 const PROOF_PATHS = [
   'apps/ios/MeatGeekLiveUITests/**',
   'apps/ios/scripts/run-live-proof.sh',
   'apps/ios/scripts/api-warm.mjs',
+  'apps/ios/scripts/sign-in-metrics.mjs',
   'libs/live-proofs/**',
   '.github/workflows/ios-live-proof.yml',
 ];
+
+/** A GitHub `paths` filter as a regex: `**` crosses `/`, `*` does not. */
+function globToRegExp(glob: string): RegExp {
+  const body = glob
+    .split('**')
+    .map(part =>
+      part
+        .split('*')
+        .map(s => s.replace(/[.+?^${}()|[\]\\]/g, '\\$&'))
+        .join('[^/]*')
+    )
+    .join('.*');
+  return new RegExp(`^${body}$`);
+}
 
 const MAIN_SHA = 'a'.repeat(40);
 const BRANCH_SHA = 'b'.repeat(40);
@@ -129,6 +145,30 @@ describe('#900: ios-live-proof.yml runs on a change to the proof', () => {
         ? workflowPath(path.basename(p))
         : path.join(REPO_ROOT, p.replace(/\/\*\*$/, ''));
       expect([p, fs.existsSync(real)]).toEqual([p, true]);
+    }
+  });
+
+  // #936: a merge that changes only a helper the proof runs (api-warm.mjs,
+  // sign-in-metrics.mjs) still runs the proof on main; other scripts do not.
+  it('starts on a push that changes any helper script the proof runs, and no other script', () => {
+    const filters = (wf.on.push?.paths ?? []).map(globToRegExp);
+    const matched = (f: string) => filters.some(re => re.test(f));
+    expect(liveProofHelpers()).toEqual(
+      expect.arrayContaining([
+        'apps/ios/scripts/api-warm.mjs',
+        'apps/ios/scripts/sign-in-metrics.mjs',
+      ])
+    );
+    for (const f of liveProofHelpers()) {
+      expect([f, matched(f)]).toEqual([f, true]);
+    }
+    for (const f of [
+      'apps/ios/scripts/live-activity-push.mjs',
+      'apps/ios/scripts/sentry-upload-dsyms.sh',
+      'apps/ios/scripts/test/run-live-proof.test.mjs',
+      'apps/ios/scripts/api-warm.mjs.bak',
+    ]) {
+      expect([f, matched(f)]).toEqual([f, false]);
     }
   });
 
