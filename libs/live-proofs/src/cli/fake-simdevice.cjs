@@ -4,9 +4,9 @@
 // (internal/simdevice/simdevice.go) and mirrors what the adapter relies on:
 // one JSON line on stdout per Reading sent ({messageId, deviceId, timestamp,
 // sentAt}, timestamps with milliseconds), logs on stderr prefixed
-// `simdevice: `, exit 2 when a sending run lacks its DPS environment
-// (MEATGEEK_DPS_ID_SCOPE, MEATGEEK_DEVICE_ID, MEATGEEK_STATE_DIR), and, on
-// SIGTERM, "interrupted after i of N readings" and exit 1. It reads the state
+// `simdevice: `, exit 2 when a sending run lacks MEATGEEK_DPS_ID_SCOPE or
+// MEATGEEK_DEVICE_ID (dpsmode.Validate; MEATGEEK_STATE_DIR has a default
+// there), and, on SIGTERM, "interrupted after i of N readings" and exit 1. It reads the state
 // dir (--state-dir, or MEATGEEK_STATE_DIR) for what to do, and appends each
 // run's arguments and environment names to <state dir>/runs.jsonl.
 'use strict';
@@ -42,12 +42,18 @@ if (args[0] === 'claim-code') {
   process.stdout.write(fs.readFileSync(path.join(stateDir, 'claim.json')));
   process.exit(0);
 }
-// Every sending run connects as a DPS device (simdevice.go: "DPS mode: …").
-for (const name of ['MEATGEEK_DPS_ID_SCOPE', 'MEATGEEK_DEVICE_ID', 'MEATGEEK_STATE_DIR']) {
-  if (!process.env[name]) {
-    say(`DPS mode: ${name} is not set`);
-    process.exit(2);
-  }
+// Every sending run connects as a DPS device (simdevice.go: "DPS mode: …",
+// from dpsmode.Validate's messages).
+const dpsError = !process.env.MEATGEEK_DPS_ID_SCOPE
+  ? 'MEATGEEK_DPS_ID_SCOPE is not set'
+  : !process.env.MEATGEEK_DEVICE_ID
+    ? 'MEATGEEK_DEVICE_ID is required with MEATGEEK_DPS_ID_SCOPE'
+    : undefined;
+if (dpsError) {
+  say(
+    `DPS mode: ${dpsError}; simdevice connects only as a DPS device with its own X.509 identity (see docs/devices/runbook.md)`
+  );
+  process.exit(2);
 }
 if (args.includes('--twin')) {
   say('iothub: hub assigned');
@@ -73,10 +79,10 @@ if (has('steady-dies')) {
   process.exit(1);
 }
 const count = Number(flag('--count'));
-fs.writeFileSync(path.join(stateDir, 'steady.pid'), String(process.pid));
+const silent = has('steady-silent');
 const interrupted = () => {
   fs.writeFileSync(path.join(stateDir, 'steady.exited'), 'SIGTERM');
-  say(`interrupted after 2 of ${count} readings`);
+  say(`interrupted after ${silent ? 0 : 2} of ${count} readings`);
   process.exit(1);
 };
 process.on('SIGTERM', () => {
@@ -86,8 +92,11 @@ process.on('SIGTERM', () => {
   process.on('SIGUSR2', interrupted);
   fs.writeFileSync(path.join(stateDir, 'steady.stopping'), 'SIGTERM');
 });
+// Only once the handler is in place: a test that signals on seeing the pid
+// must never find the fake without it.
+fs.writeFileSync(path.join(stateDir, 'steady.pid'), String(process.pid));
 // `steady-silent`: connected, but no Reading is ever acknowledged.
-if (!has('steady-silent')) {
+if (!silent) {
   print(reading(0, '2026-12-16T10:00:00.000Z'));
   print(reading(1, '2026-12-16T10:00:02.000Z'));
 }

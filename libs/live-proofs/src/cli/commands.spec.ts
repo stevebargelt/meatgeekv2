@@ -212,8 +212,8 @@ describe('device-driver', () => {
       lines: [],
       stderr: 'device-driver: burst: --count is required',
     });
-    // #891: the burst is stamped from the Claim's time the caller passes,
-    // never from the adapter's now.
+    // #891: the caller picks the burst's stamp (after its wait past the
+    // Claim's minute); the adapter never picks one.
     await expect(
       run(['burst', ...deviceArgs(), '--count', '5', '--smoker', '150', '--step-ms', '200'])
     ).resolves.toEqual({

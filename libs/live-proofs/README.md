@@ -90,8 +90,11 @@ node libs/live-proofs/bin/device-driver.cjs redact < log    # {"op":"redact","te
 `steady` is long-lived. It prints `{"event":"started","pid":<simdevice's pid>}`, then `{"event":"sending",…}` at the
 first Reading. On SIGTERM or SIGINT it stops simdevice and prints `{"event":"stopped",…,"count","first","last"}`, and
 exits 0 only once simdevice has exited (a second signal while it waits does not cut that short); exit 1 if that is
-not seen within 10 s. `burst --start` is required: the caller stamps from the Claim's time (#891), never from now. If simdevice exits on its own it
-prints `{"event":"exited","code":…}` and exits 1; with no Reading by the cap it stops simdevice and exits 1.
+not seen within 10 s. If simdevice exits on its own it prints `{"event":"exited","code":…}` and exits 1; with no
+Reading by the cap it stops simdevice and exits 1.
+
+`burst --start` is required: the caller picks the stamp once its wait past the Claim's minute is over (#891); the
+adapter never picks one.
 
 The end-to-end test (`src/cli/commands.spec.ts`) runs the adapter as its own process against a fake simdevice
 (`src/cli/fake-simdevice.cjs`): each command's lines and exit codes, and SIGTERM leaving no simdevice running.

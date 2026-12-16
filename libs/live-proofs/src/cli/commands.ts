@@ -21,8 +21,8 @@ import { startSteadySender } from '../lib/device/sender';
  *   device-driver steady     <the same> --interval-ms MS --count N [--first-reading-cap-ms MS]
  *   device-driver redact     (stdin to one {"op":"redact","text":…} line per line, Claim Codes masked)
  *
- * `burst --start` is required: the caller stamps from the Claim's time
- * (#891), never the adapter from now.
+ * `burst --start` is required: the caller picks the stamp, once its wait
+ * past the Claim's minute is over (#891); the adapter never picks one.
  *
  * `steady` runs until SIGTERM or SIGINT: it then stops simdevice and exits 0
  * once simdevice has exited, or 1 when that cannot be confirmed.
