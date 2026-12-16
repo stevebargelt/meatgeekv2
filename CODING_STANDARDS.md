@@ -9,7 +9,7 @@ its citations (`git grep`).
 
 ## Enforced by lint
 
-These are errors in every TypeScript project (`api`, `web`, `web-e2e`, `api-interfaces`, `api-specs`), from
+These are errors in every TypeScript project (`api`, `web`, `web-e2e`, `api-interfaces`, `api-specs`, `live-proofs`), from
 `.eslintrc.type-aware.json`. A reviewer does not check them by hand; `nx lint` does.
 
 - A `switch` over a union names every member; a `default` does not stand in for one, so a new member fails lint
@@ -26,9 +26,9 @@ These are errors in every TypeScript project (`api`, `web`, `web-e2e`, `api-inte
   `@typescript-eslint/no-restricted-imports`, and `require()` or `import()` of them by `no-restricted-syntax`; the owners are listed, file by file, in an override at the end of
   `apps/api/.eslintrc.json` and `apps/web-e2e/.eslintrc.json`. A new owner is added there, in the same pull request.
 
-Also enforced by `nx lint` in `api`, `web`, `api-interfaces` and `api-specs`: nothing is exported that no other file
-imports. [knip](https://knip.dev) (`knip.json`) reports each such export, and the fix is to drop `export` or the
-code. In `api-interfaces` and `api-specs` that includes what `src/index.ts` exports: a library type no app imports
+Also enforced by `nx lint` in `api`, `web`, `api-interfaces`, `api-specs` and `live-proofs`: nothing is exported
+that no other file imports. [knip](https://knip.dev) (`knip.json`) reports each such export, and the fix is to drop
+`export` or the code. In `api-interfaces`, `api-specs` and `live-proofs` that includes what `src/index.ts` exports: a library type no app imports
 is reported too. An export that only a spec reads through `require()` (jest module isolation), which knip does not follow, keeps
 `export` and says so with a `@public` tag in its doc comment. Run it alone with `npx knip`.
 

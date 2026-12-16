@@ -457,6 +457,22 @@ the proof first stops any cook left active on it, and its last step, marked
 a failed run never leaves the device locked for the next one. A defect in the
 twin sync or in simdevice is reported here, not fixed.
 
+`device-unit.proof.ts` (#1024) proves the Device's temperature unit reaches the
+Device: API → twin → data-pusher → controller. It reads the simulated device's
+unit (`GET /devices/{id}`), PATCHes `configuration.temperatureUnit` to the
+other one (the API copies it into the twin's desired `temperatureUnit`, #1014),
+then runs `simdevice --twin --count 0 --timeout 3m --device-url
+http://127.0.0.1:<port>` against a fake controller the proof serves itself.
+simdevice runs the pusher's own forwarding (`internal/unitsync`, #1017, #1018):
+it POSTs the twin's unit to the controller's `set_temperature_unit` and prints
+`{"event":"unit","temperatureUnit":…}` once the controller confirms. The proof
+fails at `API → twin` when that line names another unit, and at `pusher →
+controller` when the fake controller was told nothing or another unit. Its last
+step, marked `always`, PATCHes the unit back to what it read. `--timeout 3m`
+holds DPS as well as the twin GET (DPS alone took about 50 s for the agent's
+Verification Device); the runner kills simdevice after 400 s, past both of
+simdevice's waits.
+
 `milestone-reached.proof.ts` proves the Milestone rule on dev (#294, #356): a
 running cook marks a Milestone of one of its Cuts reached when the Cut's Food
 Port reads at or above it on two Readings in a row (`recordTargetsReached`, on

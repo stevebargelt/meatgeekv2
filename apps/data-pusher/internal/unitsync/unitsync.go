@@ -84,15 +84,18 @@ func (f *Forwarder) Desired(unit string) {
 		logrus.WithField("temperatureUnit", unit).Warn("unitsync: the twin's desired temperatureUnit is not fahrenheit or celsius; the displays keep their unit")
 		return
 	}
+	// The wake-up is queued under the lock, with the unit (#1019): pending
+	// spends it under the same lock, so one left after pending is for a newer
+	// unit.
 	f.mu.Lock()
-	changed := f.want != unit
+	defer f.mu.Unlock()
+	if f.want == unit {
+		return
+	}
 	f.want = unit
-	f.mu.Unlock()
-	if changed {
-		select {
-		case f.wake <- struct{}{}:
-		default:
-		}
+	select {
+	case f.wake <- struct{}{}:
+	default:
 	}
 }
 
@@ -114,10 +117,17 @@ func (f *Forwarder) Told() string {
 // Changed implements await.Source.
 func (f *Forwarder) Changed() <-chan struct{} { return f.sig.Changed() }
 
-// pending is the unit to send, when the controller has not confirmed it.
+// pending is the unit to send, when the controller has not confirmed it. It
+// spends the wake-up queued for that unit, under the lock Desired queues it
+// under, so a wake-up queued after pending returns is for a newer unit
+// (#1019).
 func (f *Forwarder) pending() (string, bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	select {
+	case <-f.wake:
+	default:
+	}
 	return f.want, f.want != "" && f.want != f.told
 }
 
@@ -126,12 +136,8 @@ func (f *Forwarder) pending() (string, bool) {
 func (f *Forwarder) Run(ctx context.Context) {
 	backoff := MinBackoff
 	for {
-		// pending reads the newest unit next, so a wake-up already queued is
-		// spent; one that arrives after this is for a newer unit.
-		select {
-		case <-f.wake:
-		default:
-		}
+		// pending spends the wake-up of the unit it reads; one that arrives
+		// after this is for a newer unit.
 		unit, ok := f.pending()
 		if !ok && unit == "" {
 			select {

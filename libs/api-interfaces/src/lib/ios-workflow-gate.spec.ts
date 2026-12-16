@@ -164,8 +164,50 @@ describe('#869: ios.yml always reports a required `ios` check', () => {
 
   describe('the `ios` gate step', () => {
     const step = gate?.steps?.[0];
-    const run = (n: Record<string, { result: string; outputs?: Record<string, string> }>) =>
-      bash(step?.run ?? 'exit 99', { NEEDS: JSON.stringify(n) }, REPO_ROOT);
+    type Needs = Record<string, { result: string; outputs?: Record<string, string> }>;
+    // #1001: a fake `gh` on PATH that logs its arguments and prints the
+    // workflow's runs (or fails when `runs` is null). Default: no newer run.
+    let dir: string;
+    beforeEach(() => {
+      dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ios-gate-'));
+    });
+    afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
+    function runWith(n: Needs, runs: { id: number; run_number: number }[] | null) {
+      const bin = path.join(dir, 'bin');
+      fs.mkdirSync(bin, { recursive: true });
+      const fixture = path.join(dir, 'runs.json');
+      if (runs !== null) fs.writeFileSync(fixture, JSON.stringify({ workflow_runs: runs }));
+      // Applies gh's --jq the way gh does, with jq.
+      fs.writeFileSync(
+        path.join(bin, 'gh'),
+        [
+          '#!/usr/bin/env bash',
+          `printf '%s\n' "$*" >> "${dir}/gh.log"`,
+          `[ -f "${fixture}" ] || exit 1`,
+          'q=.',
+          'while [ $# -gt 0 ]; do if [ "$1" = --jq ]; then q="$2"; fi; shift; done',
+          `jq -r "$q" "${fixture}"`,
+          '',
+        ].join('\n'),
+        { mode: 0o755 }
+      );
+      const r = spawnSync('bash', [...GITHUB_BASH, step?.run ?? 'exit 99'], {
+        cwd: REPO_ROOT,
+        env: {
+          PATH: `${bin}:${process.env['PATH'] ?? ''}`,
+          NEEDS: JSON.stringify(n),
+          GH_TOKEN: 'x',
+          REPO: 'o/r',
+          RUN_NUMBER: '500',
+          EVENT: 'push',
+          BRANCH: 'main',
+        },
+        encoding: 'utf8',
+      });
+      const log = path.join(dir, 'gh.log');
+      return { ...r, gh: fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : '' };
+    }
+    const run = (n: Needs) => runWith(n, []);
     const noIos = { result: 'success', outputs: { ios: 'false' } };
     const yesIos = { result: 'success', outputs: { ios: 'true' } };
     const ok = { result: 'success' };
@@ -274,6 +316,82 @@ describe('#869: ios.yml always reports a required `ios` check', () => {
     it.each(['failure', 'cancelled'])('fails when `changes` itself was %s', result => {
       const r = run({ changes: { result }, ...allSkipped });
       expect(r.status).toBe(1);
+    });
+
+    // #1001: concurrency cancels a run a newer push superseded. Its `ios`
+    // check passes, and only then: a real failure, or a cancel with no newer
+    // run in the same group, stays red.
+    describe('#1001: a run a newer push superseded', () => {
+      const cancelled = { result: 'cancelled' };
+      // The jobs of run 49688043534, which a newer push to main cancelled.
+      const supersededJobs = {
+        ...allSkipped,
+        changes: yesIos,
+        'ios-scripts': cancelled,
+        build: cancelled,
+        'unit-tests': cancelled,
+        'ui-tests': cancelled,
+      };
+      const newer = [
+        { id: 9002, run_number: 501 },
+        { id: 9000, run_number: 500 },
+        { id: 8999, run_number: 499 },
+      ];
+
+      it('passes when every job that did not pass was cancelled and a newer run exists', () => {
+        const r = runWith(supersededJobs, newer);
+        expect(r.status).toBe(0);
+        expect(r.stdout).toContain('superseded by run 9002');
+        expect(r.stdout).not.toContain('::error::');
+      });
+
+      it('asks for this workflow’s runs on the same branch and event', () => {
+        const r = runWith(supersededJobs, newer);
+        expect(r.gh).toContain('repos/o/r/actions/workflows/ios.yml/runs');
+        expect(r.gh).toContain('branch=main');
+        expect(r.gh).toContain('event=push');
+      });
+
+      it('passes when `changes` itself was cancelled and a newer run exists', () => {
+        const r = runWith({ changes: cancelled, ...allSkipped }, newer);
+        expect(r.status).toBe(0);
+        expect(r.stdout).toContain('superseded by run 9002');
+      });
+
+      it('fails when the run was cancelled and no newer run exists (a cancel by hand)', () => {
+        const r = runWith(supersededJobs, [newer[1], newer[2]]);
+        expect(r.status).toBe(1);
+        expect(r.stdout).toContain('build (cancelled)');
+      });
+
+      it('fails, saying why, when it cannot read the workflow’s runs', () => {
+        const r = runWith(supersededJobs, null);
+        expect(r.status).toBe(1);
+        expect(r.stdout).toContain('Could not read');
+        expect(r.stdout).toContain('build (cancelled)');
+      });
+
+      it('fails when a job failed, even though a newer run exists', () => {
+        const r = runWith({ ...supersededJobs, 'unit-tests': { result: 'failure' } }, newer);
+        expect(r.status).toBe(1);
+        expect(r.stdout).toContain('unit-tests (failure)');
+        expect(r.gh).toBe('');
+      });
+
+      it('fails when nothing was cancelled, even though a newer run exists', () => {
+        const r = runWith({ ...allSkipped, changes: yesIos, 'ios-scripts': ok }, newer);
+        expect(r.status).toBe(1);
+        expect(r.stdout).toContain('build (skipped)');
+        expect(r.gh).toBe('');
+      });
+
+      it('reads the runs with the job’s own token and the run’s branch, event and number', () => {
+        expect(compact(step?.env?.['GH_TOKEN'])).toBe('${{github.token}}');
+        expect(compact(step?.env?.['REPO'])).toBe('${{github.repository}}');
+        expect(compact(step?.env?.['RUN_NUMBER'])).toBe('${{github.run_number}}');
+        expect(compact(step?.env?.['EVENT'])).toBe('${{github.event_name}}');
+        expect(compact(step?.env?.['BRANCH'])).toBe('${{github.head_ref||github.ref_name}}');
+      });
     });
   });
 
