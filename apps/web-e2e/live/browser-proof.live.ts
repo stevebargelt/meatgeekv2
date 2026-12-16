@@ -18,13 +18,12 @@ import {
   displayTemperature,
   distinctiveSmokerF,
   smokerText,
+  acceptedBuilds,
   heardSince,
-  isAncestorCommit,
   isRetryWarning,
   LAST_HEARD_SKEW_MS,
   LAST_READING_TEXT,
   lastReadingAgeMs,
-  newestWebCommit,
   PROOF_LIVE_WINDOW_MS,
   PROOF_READING_INTERVAL_S,
   readLiveEnv,
@@ -179,14 +178,14 @@ test('live: sign in with TOTP, claim the device, start a cook, see a pushed read
       const waited = await waitForBuild({
         versionUrl,
         expectedSha: env.expectedSha,
-        // #568: production skips a commit that changes nothing the web build reads.
-        webCommitAtOrBefore: sha => newestWebCommit(sha),
+        // #568: production skips a commit that changes nothing the web build
+        // reads; the staging host (#917) serves exactly this commit's build.
+        ...acceptedBuilds(env.stagedBuild),
         fetchVersion: async () => {
           const response = await fetch(versionUrl, { cache: 'no-store', headers: env.webHeaders });
           if (!response.ok) throw new Error(`GET ${versionUrl} answered ${response.status}`);
           return response.text();
         },
-        isAncestor: isAncestorCommit,
         sleep: ms => new Promise(resolve => setTimeout(resolve, ms)),
         now: () => Date.now(),
       });
@@ -197,7 +196,7 @@ test('live: sign in with TOTP, claim the device, start a cook, see a pushed read
         );
       }
       log(
-        `Production serves ${waited.servedSha}` +
+        `${env.stagedBuild ? 'The staging host' : 'Production'} serves ${waited.servedSha}` +
           (waited.how === 'exact' ? '' : `, which contains ${waited.webSha}`)
       );
       log(`METRIC web-deploy-wait-s ${Math.round(waited.waitedMs / 1000)}`);

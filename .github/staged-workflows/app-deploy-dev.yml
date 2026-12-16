@@ -550,7 +550,9 @@ jobs:
       group: acceptance-user-totp
       cancel-in-progress: false
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # 30 for the proof, plus up to 15 for the staging wait with WEB_PROMOTION
+    # (tools/vercel/stage-alias.sh, #917).
+    timeout-minutes: 45
     environment: development
     steps:
       # Full history: the proof's build check asks `git merge-base
@@ -721,6 +723,8 @@ jobs:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
           VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
           VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+        # STAGING_HOST comes from the workflow env, so the alias and
+        # WEB_BASE_URL below name one host.
         run: bash tools/vercel/stage-alias.sh "$SHA"
 
       # HAR-139: simdevice runs in DPS mode as the web device, with the state
@@ -733,10 +737,13 @@ jobs:
       # the run summary.
       - name: Run the live browser proof
         env:
-          WEB_BASE_URL: ${{ vars.WEB_PROMOTION == 'true' && 'https://meatgeekv2-web-staging.vercel.app' || 'https://meatgeekv2-web.vercel.app' }}
+          WEB_BASE_URL: ${{ env.WEB_PROMOTION == 'true' && format('https://{0}', env.STAGING_HOST) || 'https://meatgeekv2-web.vercel.app' }}
+          # The staging host serves exactly this commit's staged build, so the
+          # proof accepts no other (apps/web-e2e/live/helpers.ts acceptedBuilds).
+          WEB_STAGED_BUILD: ${{ env.WEB_PROMOTION }}
           # Sent to the web app's own origin only (apps/web-e2e/live/helpers.ts):
           # the staging host is behind Vercel's Deployment Protection.
-          VERCEL_AUTOMATION_BYPASS_SECRET: ${{ vars.WEB_PROMOTION == 'true' && secrets.VERCEL_AUTOMATION_BYPASS_SECRET || '' }}
+          VERCEL_AUTOMATION_BYPASS_SECRET: ${{ env.WEB_PROMOTION == 'true' && secrets.VERCEL_AUTOMATION_BYPASS_SECRET || '' }}
           ACCEPTANCE_API_BASE_URL: https://${{ needs.deploy.outputs.hostname }}/api
           EXPECTED_WEB_SHA: ${{ needs.deploy.outputs.sha }}
           ACCEPTANCE_USER_UPN: ${{ vars.ACCEPTANCE_USER_UPN }}

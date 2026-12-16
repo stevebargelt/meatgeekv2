@@ -12,6 +12,7 @@ import {
   lastReadingAgeMs,
   LiveEnvError,
   REQUIRED_VARIABLES,
+  acceptedBuilds,
   checkDeployedSha,
   distinctiveSmokerF,
   displayTemperature,
@@ -94,7 +95,14 @@ describe('readLiveEnv', () => {
       simdeviceBin: '/opt/simdevice',
       runId: '20261120T101112Z',
       webHeaders: {},
+      stagedBuild: false,
     });
+  });
+
+  // #917: the staging host serves exactly this commit's staged build.
+  it('proves the staged build only when WEB_STAGED_BUILD is true', () => {
+    expect(readLiveEnv({ ...FULL_ENV, WEB_STAGED_BUILD: 'true' }).stagedBuild).toBe(true);
+    expect(readLiveEnv({ ...FULL_ENV, WEB_STAGED_BUILD: 'false' }).stagedBuild).toBe(false);
   });
 
   // #917: the staging host sits behind Vercel's Deployment Protection.
@@ -539,6 +547,46 @@ describe('waitForBuild', () => {
     // #949: a look starts at t = 0, 15 s, …, 14 min 45 s; none at the 15 min
     // deadline, and none given up early: 60 looks.
     expect(fetchVersion).toHaveBeenCalledTimes(60);
+  });
+});
+
+describe('acceptedBuilds', () => {
+  function clock() {
+    let t = 0;
+    return {
+      now: () => t,
+      sleep: async (ms: number) => {
+        t += ms;
+      },
+    };
+  }
+  const wait = (served: string, stagedBuild: boolean, isAncestor?: () => boolean) =>
+    waitForBuild({
+      versionUrl: 'https://staging/version.json',
+      expectedSha: EXPECTED,
+      fetchVersion: async () => JSON.stringify({ sha: served }),
+      ...acceptedBuilds(stagedBuild),
+      ...(isAncestor ? { isAncestor } : {}),
+      ...clock(),
+    });
+
+  // #917: stage-alias.sh pointed the staging host at EXPECTED's staged build.
+  it('on the staging host, passes the exact commit', async () => {
+    await expect(wait(EXPECTED, true)).resolves.toMatchObject({
+      servedSha: EXPECTED,
+      how: 'exact',
+    });
+  });
+
+  it('on the staging host, refuses a later commit: the alias points at the wrong build', async () => {
+    await expect(wait(NEWER, true)).rejects.toThrow(
+      `Production did not serve ${EXPECTED} or a commit after it`
+    );
+  });
+
+  it('on production, keeps #568: a descendant passes, through git', () => {
+    expect(acceptedBuilds(false).isAncestor).toBe(isAncestorCommit);
+    expect(acceptedBuilds(true).isAncestor(EXPECTED, NEWER)).toBe(false);
   });
 });
 

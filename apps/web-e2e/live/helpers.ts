@@ -49,6 +49,12 @@ export interface LiveEnv {
    * which the staging host needs; never sent to the API or Microsoft.
    */
   readonly webHeaders: Readonly<Record<string, string>>;
+  /**
+   * #917: WEB_STAGED_BUILD=true, the web origin is the staging host, which
+   * tools/vercel/stage-alias.sh pointed at this very commit's staged build, so
+   * only that exact commit counts ({@link acceptedBuilds}). Unset: production.
+   */
+  readonly stagedBuild: boolean;
 }
 
 /** A missing or malformed input. The message names variables, never values. */
@@ -116,6 +122,7 @@ export function readLiveEnv(
     webHeaders: value('VERCEL_AUTOMATION_BYPASS_SECRET')
       ? { 'x-vercel-protection-bypass': value('VERCEL_AUTOMATION_BYPASS_SECRET') }
       : {},
+    stagedBuild: value('WEB_STAGED_BUILD') === 'true',
   };
 }
 
@@ -315,6 +322,21 @@ export interface WaitForBuildOptions {
   readonly now: () => number;
   readonly intervalMs?: number;
   readonly timeoutMs?: number;
+}
+
+/**
+ * Which builds the proof's wait accepts. Production (#568) skips a commit that
+ * changes nothing web and may already serve a later one, so the newest web
+ * commit at or before the expected one, or a descendant, counts. The staging
+ * host (#917) serves the staged build of exactly the expected commit, since
+ * web-deploy-prod.yml stages every commit: anything else is a wrong alias.
+ */
+export function acceptedBuilds(
+  stagedBuild: boolean
+): Pick<WaitForBuildOptions, 'webCommitAtOrBefore' | 'isAncestor'> {
+  return stagedBuild
+    ? { webCommitAtOrBefore: sha => sha, isAncestor: () => false }
+    : { webCommitAtOrBefore: sha => newestWebCommit(sha), isAncestor: isAncestorCommit };
 }
 
 export interface BuildWait {

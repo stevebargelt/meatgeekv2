@@ -368,7 +368,8 @@ it is off until the repository variable `WEB_PROMOTION` is `true`:
 - **Prove the staged build.** With `WEB_PROMOTION`, Deploy Dev App's `web-acceptance` first runs
   `tools/vercel/stage-alias.sh <sha>`: it waits up to 15 minutes for the commit's successful `web-staged`, then
   `vercel alias set` points the fixed staging host `meatgeekv2-web-staging.vercel.app` at that deployment. The live
-  browser proof then runs on the staging host (`WEB_BASE_URL`), sending Vercel's Deployment Protection bypass
+  browser proof then runs on the staging host (`WEB_BASE_URL`), accepts only that commit's build there
+  (`WEB_STAGED_BUILD`), and sends Vercel's Deployment Protection bypass
   (`VERCEL_AUTOMATION_BYPASS_SECRET`) to the web app's own origin only. The staging host is a CORS origin of the dev
   API and SignalR (`dev.tfvars`) and a SPA redirect URI (`DEV_WEB_REDIRECT_URIS` in `bootstrap.sh`); a deployment URL
   is new for each build and could be neither. The alias and the proof run in the `acceptance-user-totp` group, so no
