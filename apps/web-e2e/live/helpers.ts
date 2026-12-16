@@ -43,6 +43,12 @@ export interface LiveEnv {
   readonly simdeviceBin: string;
   /** Names this run's cook: the GitHub Actions run id, or a timestamp locally. */
   readonly runId: string;
+  /**
+   * #917: headers for requests to the web app's own origin only. With
+   * VERCEL_AUTOMATION_BYPASS_SECRET set, Vercel's Deployment Protection bypass,
+   * which the staging host needs; never sent to the API or Microsoft.
+   */
+  readonly webHeaders: Readonly<Record<string, string>>;
 }
 
 /** A missing or malformed input. The message names variables, never values. */
@@ -107,6 +113,9 @@ export function readLiveEnv(
     },
     simdeviceBin: value('ACCEPTANCE_SIMDEVICE_BIN'),
     runId: value('GITHUB_RUN_ID') || now.toISOString().replace(/[-:]/g, '').replace(/\..*$/, 'Z'),
+    webHeaders: value('VERCEL_AUTOMATION_BYPASS_SECRET')
+      ? { 'x-vercel-protection-bypass': value('VERCEL_AUTOMATION_BYPASS_SECRET') }
+      : {},
   };
 }
 

@@ -182,7 +182,7 @@ test('live: sign in with TOTP, claim the device, start a cook, see a pushed read
         // #568: production skips a commit that changes nothing the web build reads.
         webCommitAtOrBefore: sha => newestWebCommit(sha),
         fetchVersion: async () => {
-          const response = await fetch(versionUrl, { cache: 'no-store' });
+          const response = await fetch(versionUrl, { cache: 'no-store', headers: env.webHeaders });
           if (!response.ok) throw new Error(`GET ${versionUrl} answered ${response.status}`);
           return response.text();
         },
@@ -203,7 +203,10 @@ test('live: sign in with TOTP, claim the device, start a cook, see a pushed read
       log(`METRIC web-deploy-wait-s ${Math.round(waited.waitedMs / 1000)}`);
 
       // The API the deployed app calls, from the deployed app's own config.
-      const config = await fetch(`${appOrigin}/config.json`, { cache: 'no-store' });
+      const config = await fetch(`${appOrigin}/config.json`, {
+        cache: 'no-store',
+        headers: env.webHeaders,
+      });
       expect(config.ok, `GET ${appOrigin}/config.json answered ${config.status}`).toBe(true);
       apiBaseUrl = ((await config.json()) as { apiBaseUrl: string }).apiBaseUrl.replace(/\/+$/, '');
       api = new ApiWatch(page, apiBaseUrl);
@@ -213,6 +216,13 @@ test('live: sign in with TOTP, claim the device, start a cook, see a pushed read
     const watch = api as ApiWatch;
 
     await test.step('2. sign in on the real Microsoft pages', async () => {
+      // #917: the staging host's Deployment Protection bypass, on the web
+      // app's own requests only (not the API's nor Microsoft's).
+      if (Object.keys(env.webHeaders).length > 0) {
+        await page.route(`${appOrigin}/**`, route =>
+          route.continue({ headers: { ...route.request().headers(), ...env.webHeaders } })
+        );
+      }
       await page.goto(appOrigin);
       await page.getByRole('button', { name: 'Sign in', exact: true }).click();
       await signInWithMicrosoft(page, {

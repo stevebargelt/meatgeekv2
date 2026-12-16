@@ -228,7 +228,10 @@ SMOKE_TEST_CLIENT_IDS="${SMOKE_TEST_CLIENT_IDS:-${AZURE_CLI_PUBLIC_CLIENT_ID}} $
 DEV_WEB_APP_NAME="${DEV_WEB_APP_NAME:-meatgeek-v2-dev-web}"
 # Each origin twice: the bare origin for sign-in redirects, and
 # /silent-renew.html, where MSAL's hidden silent-renew iframe lands (#331).
-DEV_WEB_REDIRECT_URIS="https://meatgeekv2-web.vercel.app https://meatgeekv2-web.vercel.app/silent-renew.html http://localhost:3000 http://localhost:3000/silent-renew.html"
+# meatgeekv2-web-staging.vercel.app is the staging host Deploy Dev App's
+# web-acceptance proves a staged build on before it is promoted (#917,
+# tools/vercel/stage-alias.sh).
+DEV_WEB_REDIRECT_URIS="https://meatgeekv2-web.vercel.app https://meatgeekv2-web.vercel.app/silent-renew.html https://meatgeekv2-web-staging.vercel.app https://meatgeekv2-web-staging.vercel.app/silent-renew.html http://localhost:3000 http://localhost:3000/silent-renew.html"
 
 # --- dev iOS public-client registration -----------------------------------
 # MSAL for iOS in the system browser (auth-code + PKCE): a public client, no

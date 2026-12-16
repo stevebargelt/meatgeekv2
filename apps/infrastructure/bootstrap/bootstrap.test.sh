@@ -2796,9 +2796,9 @@ h82_body="$(h82_web_patch)"
 grep -q "^AZ ad app create --display-name ${DEV_WEB_APP_NAME} --sign-in-audience AzureADMyOrg " "$H82/argv.log" \
   && ok "HAR-82: first run creates ${DEV_WEB_APP_NAME}, single tenant (AzureADMyOrg)" \
   || bad "HAR-82: first run must create the SPA with --sign-in-audience AzureADMyOrg (log: $(cat "$H82/argv.log"))"
-if [ "$(printf '%s' "$h82_body" | jq -c '.spa.redirectUris' 2>/dev/null)" = '["https://meatgeekv2-web.vercel.app","https://meatgeekv2-web.vercel.app/silent-renew.html","http://localhost:3000","http://localhost:3000/silent-renew.html"]' ]; then
-  ok "HAR-82: spa.redirectUris is exactly the Vercel URL and http://localhost:3000, each also with /silent-renew.html"
-else bad "HAR-82: spa.redirectUris must be exactly the four URIs (body: ${h82_body})"; fi
+if [ "$(printf '%s' "$h82_body" | jq -c '.spa.redirectUris' 2>/dev/null)" = '["https://meatgeekv2-web.vercel.app","https://meatgeekv2-web.vercel.app/silent-renew.html","https://meatgeekv2-web-staging.vercel.app","https://meatgeekv2-web-staging.vercel.app/silent-renew.html","http://localhost:3000","http://localhost:3000/silent-renew.html"]' ]; then
+  ok "HAR-82: spa.redirectUris is exactly the Vercel URL, the staging host (#917) and http://localhost:3000, each also with /silent-renew.html"
+else bad "HAR-82: spa.redirectUris must be exactly the six URIs (body: ${h82_body})"; fi
 if [ "$(printf '%s' "$h82_body" | jq -c '[.web.redirectUris, .publicClient.redirectUris, .web.implicitGrantSettings.enableAccessTokenIssuance, .web.implicitGrantSettings.enableIdTokenIssuance]' 2>/dev/null)" = '[[],[],false,false]' ]; then
   ok "HAR-82: no web/publicClient redirect URIs and implicit grant off (enableAccessTokenIssuance=false)"
 else bad "HAR-82: web/publicClient redirects must be empty and implicit grant off (body: ${h82_body})"; fi

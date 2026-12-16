@@ -365,9 +365,19 @@ it is off until the repository variable `WEB_PROMOTION` is `true`:
   is none (or it failed, or its URL is not a `*.vercel.app` deployment), runs `vercel promote` on it (no rebuild),
   and fails unless production's `/version.json` then names the commit. Tests: `tools/vercel/promote-web.test.sh`
   (fake `gh` and `vercel`, no network), run by `ci.yml`'s `shellcheck` job.
-- **Not yet.** Deploy Dev App's `web-acceptance` still proves production, which would not move to a commit before
-  its proof: it has to prove the staged build first, and a staged URL is not a sign-in redirect URI nor a CORS
-  origin of the dev API. So `WEB_PROMOTION` stays unset until that lands (#917's "Left for the next run").
+- **Prove the staged build.** With `WEB_PROMOTION`, Deploy Dev App's `web-acceptance` first runs
+  `tools/vercel/stage-alias.sh <sha>`: it waits up to 15 minutes for the commit's successful `web-staged`, then
+  `vercel alias set` points the fixed staging host `meatgeekv2-web-staging.vercel.app` at that deployment. The live
+  browser proof then runs on the staging host (`WEB_BASE_URL`), sending Vercel's Deployment Protection bypass
+  (`VERCEL_AUTOMATION_BYPASS_SECRET`) to the web app's own origin only. The staging host is a CORS origin of the dev
+  API and SignalR (`dev.tfvars`) and a SPA redirect URI (`DEV_WEB_REDIRECT_URIS` in `bootstrap.sh`); a deployment URL
+  is new for each build and could be neither. The alias and the proof run in the `acceptance-user-totp` group, so no
+  other run moves the host in between. Tests: `tools/vercel/stage-alias.test.sh`, run by `ci.yml`'s `shellcheck` job.
+
+Before `WEB_PROMOTION` is switched on, the owner: re-runs `apps/infrastructure/bootstrap/bootstrap.sh` (it writes the
+staging host's two redirect URIs onto `meatgeek-v2-dev-web`); adds to the `development` environment the secrets
+`VERCEL_TOKEN`, `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID` (the `vercel-production` values) and
+`VERCEL_AUTOMATION_BYPASS_SECRET` (the project's Protection Bypass for Automation).
 
 When it is switched on, the `prod` environment holds:
 

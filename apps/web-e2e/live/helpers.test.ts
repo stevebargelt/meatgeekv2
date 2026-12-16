@@ -93,7 +93,18 @@ describe('readLiveEnv', () => {
       },
       simdeviceBin: '/opt/simdevice',
       runId: '20261120T101112Z',
+      webHeaders: {},
     });
+  });
+
+  // #917: the staging host sits behind Vercel's Deployment Protection.
+  it('sends the Vercel bypass header to the web app when VERCEL_AUTOMATION_BYPASS_SECRET is set', () => {
+    expect(
+      readLiveEnv({ ...FULL_ENV, VERCEL_AUTOMATION_BYPASS_SECRET: ' bypass-value ' }).webHeaders
+    ).toEqual({ 'x-vercel-protection-bypass': 'bypass-value' });
+    expect(readLiveEnv({ ...FULL_ENV, VERCEL_AUTOMATION_BYPASS_SECRET: ' ' }).webHeaders).toEqual(
+      {}
+    );
   });
 
   it('takes WEB_BASE_URL without its trailing slash, and the GitHub run id', () => {
