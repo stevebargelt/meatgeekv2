@@ -4,10 +4,13 @@ import { PassThrough } from 'stream';
 import { ClaimCodeError, readClaimCode } from './claim-code';
 import type { DriverClock } from './clock';
 import { enrolDevice, ENROLMENT_CAP_MS, syncTwin } from './enrol';
-import { claimCodeEnv, simDeviceEnv } from './env';
+import { DIP_SMOKER_F, sendDip } from './dip';
+import { claimCodeEnv, pathAndHome, simDeviceEnv } from './env';
+import { DeviceDriverError } from './error';
 import { maskClaimCodes } from './redact';
 import { runSimDevice } from './run';
 import { type ChildProcess, setSpawn } from './spawn';
+import { startSimDevice } from './start';
 
 /**
  * #952: the Device driver through its interface, against a fake simdevice
@@ -395,5 +398,178 @@ describe('enrolDevice and syncTwin', () => {
       `simdevice identity init for ${DEVICE} exited 2, expected 0: state dir not writable`
     );
     expect(enrolled).toEqual([]);
+  });
+});
+
+/** A stdout line simdevice prints for one sent Reading. */
+function sent(timestamp: string, extra: Record<string, unknown> = {}): string {
+  return `${JSON.stringify({ deviceId: DEVICE, timestamp, sentAt: timestamp, ...extra })}\n`;
+}
+
+describe('startSimDevice (#953)', () => {
+  const env = simDeviceEnv(pathAndHome({ PATH: '/bin', HOME: '/h', SECRET: 'x' }), credential);
+
+  it('runs simdevice with exactly the environment it is given: PATH, HOME and the Device', async () => {
+    const fake = fakeSimDevice(() => ({ exit: 0 }));
+    restore = fake.restore;
+    await startSimDevice('/opt/simdevice', ['--count', '10'], env).exit;
+    expect(fake.runs).toEqual([
+      {
+        args: ['--count', '10'],
+        env: {
+          PATH: '/bin',
+          HOME: '/h',
+          MEATGEEK_DPS_ID_SCOPE: '0ne00SCOPE',
+          MEATGEEK_DEVICE_ID: DEVICE,
+          MEATGEEK_STATE_DIR: STATE,
+        },
+      },
+    ]);
+  });
+
+  it('reports the first Reading, with only its three fields, and what was sent', async () => {
+    restore = fakeSimDevice(() => ({
+      stdout:
+        sent('2026-12-11T05:00:01.000Z', { claimCode: CODE }) + sent('2026-12-11T05:00:02.000Z'),
+      stderr: `minted ${CODE}\nsent 2\n`,
+      exit: 0,
+    })).restore;
+    const run = startSimDevice('/opt/simdevice', [], env);
+    await expect(run.first).resolves.toEqual({
+      deviceId: DEVICE,
+      timestamp: '2026-12-11T05:00:01.000Z',
+      sentAt: '2026-12-11T05:00:01.000Z',
+    });
+    const exit = await run.exit;
+    expect(exit).toEqual({
+      code: 0,
+      count: 2,
+      firstTimestamp: '2026-12-11T05:00:01.000Z',
+      lastTimestamp: '2026-12-11T05:00:02.000Z',
+      stderrFirstLine: 'minted [redacted]',
+      stderrLastLine: 'sent 2',
+    });
+    expect(JSON.stringify(exit)).not.toContain(CODE);
+  });
+
+  it('a first line that is not JSON fails without quoting it', async () => {
+    restore = fakeSimDevice(() => ({ stdout: `claim code ${CODE}\n`, exit: 0 })).restore;
+    const error = await failureOf(startSimDevice('/opt/simdevice', [], env).first);
+    expect(error.message).toBe('simdevice printed a first line that is not JSON');
+  });
+
+  it('an exit before any Reading names what simdevice said last, redacted', async () => {
+    restore = fakeSimDevice(() => ({
+      stderr: `connecting\ncould not register: code ${CODE}\n`,
+      exit: 1,
+    })).restore;
+    const error = await failureOf(startSimDevice('/opt/simdevice', [], env).first);
+    expect(error.message).toBe(
+      'simdevice exited 1: could not register: code [redacted], before sending a Reading'
+    );
+  });
+
+  it('kill stops a run still going', async () => {
+    restore = fakeSimDevice(() => ({ exit: 'hang' })).restore;
+    const run = startSimDevice('/opt/simdevice', [], env);
+    run.kill();
+    await expect(run.exit).resolves.toMatchObject({ code: null, count: 0 });
+  });
+});
+
+describe('sendDip (#953)', () => {
+  const env = simDeviceEnv(pathAndHome({ PATH: '/bin' }), credential);
+  const from = Date.parse('2026-12-11T05:00:07.250Z');
+
+  it('sends the dip: from the drop on, 500 ms apart, 200 ms between sends, at 150 °F; reports what was sent', async () => {
+    const clock = fakeClock();
+    const fake = fakeSimDevice(
+      () => ({
+        stdout: [0, 1, 2, 3, 4, 5].map(i => sent(new Date(from + i * 500).toISOString())).join(''),
+        exit: 0,
+      }),
+      clock
+    );
+    restore = fake.restore;
+    const report = await sendDip({
+      bin: '/opt/simdevice',
+      deviceId: DEVICE,
+      env,
+      fromMs: from,
+      count: 6,
+      timeoutMs: 30_000,
+      clock,
+    });
+    expect(DIP_SMOKER_F).toBe(150);
+    expect(fake.runs[0].args).toEqual([
+      '--count',
+      '6',
+      '--interval',
+      '200ms',
+      '--smoker',
+      '150',
+      '--start',
+      '2026-12-11T05:00:07.250Z',
+      '--step',
+      '500ms',
+    ]);
+    expect(fake.runs[0].env).toBe(env);
+    expect(report).toMatchObject({
+      code: 0,
+      count: 6,
+      firstTimestamp: '2026-12-11T05:00:07.250Z',
+      lastTimestamp: '2026-12-11T05:00:09.750Z',
+    });
+    expect(clock.armed()).toBe(0);
+  });
+
+  it('fails, naming the Device, what simdevice said last and how many were sent', async () => {
+    const clock = fakeClock();
+    restore = fakeSimDevice(
+      () => ({
+        stdout: sent('2026-12-11T05:00:07.250Z'),
+        stderr: `send: hub refused (code ${CODE})\n`,
+        exit: 1,
+      }),
+      clock
+    ).restore;
+    const error = await failureOf(
+      sendDip({
+        bin: '/opt/simdevice',
+        deviceId: DEVICE,
+        env,
+        fromMs: from,
+        count: 6,
+        timeoutMs: 30_000,
+        clock,
+      })
+    );
+    expect(error).toBeInstanceOf(DeviceDriverError);
+    expect(error.message).toBe(
+      `sending the dip as ${DEVICE}: simdevice exited 1: send: hub refused (code [redacted]); ` +
+        'it reported 1 of 6 Readings sent'
+    );
+  });
+
+  it('kills a dip still going at its time limit, and says so', async () => {
+    const clock = fakeClock();
+    restore = fakeSimDevice(() => ({ exit: 'hang' }), clock).restore;
+    const sending = failureOf(
+      sendDip({
+        bin: '/opt/simdevice',
+        deviceId: DEVICE,
+        env,
+        fromMs: from,
+        count: 6,
+        timeoutMs: 30_000,
+        clock,
+      })
+    );
+    await new Promise(resolve => setImmediate(resolve));
+    clock.advance(30_000);
+    expect((await sending).message).toBe(
+      `sending the dip as ${DEVICE}: simdevice exited (killed) (killed at its 30000 ms limit); ` +
+        'it reported 0 of 6 Readings sent'
+    );
   });
 });

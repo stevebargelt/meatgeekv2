@@ -1,12 +1,9 @@
-import { EventEmitter } from 'node:events';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { PassThrough } from 'node:stream';
 
 import { LIVE_WINDOW_INTERVALS } from '@meatgeekv2/api-specs';
 
 import {
-  ClaimCodeError,
   DEFAULT_WEB_BASE_URL,
   LAST_HEARD_SKEW_MS,
   LAST_READING_TEXT,
@@ -16,18 +13,10 @@ import {
   LiveEnvError,
   REQUIRED_VARIABLES,
   checkDeployedSha,
-  claimCodeResult,
   distinctiveSmokerF,
-  DIP_SMOKER_F,
-  dipSimDeviceArgs,
   displayTemperature,
-  minuteStart,
   smokerText,
   storedChartHoldsSmoker,
-  CHART_CLAIM_SKEW_MS,
-  firstChartMinute,
-  waitForFirstChartMinute,
-  assertChartShows,
   waitForStoredDip,
   waitForPanelLeftLive,
   PROOF_READING_INTERVAL_S,
@@ -40,16 +29,13 @@ import {
   parseVersionJson,
   readLiveEnv,
   redact,
-  simDeviceEnv,
   totpCode,
   newestWebCommit,
   waitForBuild,
   WEB_BUILD_PATHS,
   type Git,
   type GitOutput,
-  type SimDeviceCredential,
 } from './helpers';
-import { readClaimCode, startSimDevice } from './simdevice';
 
 const EXPECTED = '1111111111111111111111111111111111111111';
 const NEWER = '2222222222222222222222222222222222222222';
@@ -169,225 +155,9 @@ describe('readLiveEnv: the DPS identity (HAR-138)', () => {
 });
 
 // ---------------------------------------------------------------------------
-// simdevice's environment, read off the spawn call (HAR-138)
+// Claim Code redaction in the proof's secret redaction (HAR-138)
 
 const CLAIM_CODE = '7K3M-9QXR-2HTV';
-
-const DPS: SimDeviceCredential = {
-  idScope: ID_SCOPE,
-  endpoint: undefined,
-  deviceId: 'meatgeek-dev-simulated-smoker-web',
-  stateDir: STATE_DIR,
-};
-
-/** A stand-in for a ChildProcess: the test writes its output and ends it. */
-class FakeChild extends EventEmitter {
-  readonly stdout = new PassThrough();
-  readonly stderr = new PassThrough();
-  exitCode: number | null = null;
-  signalCode: NodeJS.Signals | null = null;
-  readonly kill = jest.fn();
-  /** Write `out` and `err`, end both streams and close with `code`. */
-  finish(out: string, err: string, code: number | null): void {
-    this.stdout.end(out);
-    this.stderr.end(err);
-    let ended = 0;
-    const close = () => {
-      ended += 1;
-      if (ended < 2) return;
-      this.exitCode = code;
-      this.emit('close', code);
-    };
-    this.stdout.on('end', close);
-    this.stderr.on('end', close);
-    this.stdout.resume();
-    this.stderr.resume();
-  }
-}
-
-const childProcess = jest.requireActual<typeof import('node:child_process')>('node:child_process');
-
-describe('simdevice spawn (HAR-138)', () => {
-  let children: FakeChild[];
-  let spawnSpy: jest.SpyInstance;
-  beforeEach(() => {
-    children = [];
-    spawnSpy = jest.spyOn(childProcess, 'spawn').mockImplementation((() => {
-      const child = new FakeChild();
-      children.push(child);
-      return child;
-    }) as unknown as typeof childProcess.spawn);
-  });
-  afterEach(() => spawnSpy.mockRestore());
-
-  const spawned = () =>
-    spawnSpy.mock.calls.map(([bin, args, options]) => ({
-      bin,
-      args,
-      env: (options as { env: Record<string, string> }).env,
-    }));
-  const base = { PATH: process.env['PATH'] ?? '', HOME: process.env['HOME'] ?? '' };
-
-  it('PATH, HOME and the three MEATGEEK_* variables', () => {
-    const run = startSimDevice('/opt/simdevice', DPS, ['--count', '10']);
-    run.kill();
-    expect(spawned()).toEqual([
-      {
-        bin: '/opt/simdevice',
-        args: ['--count', '10'],
-        env: {
-          ...base,
-          MEATGEEK_DPS_ID_SCOPE: ID_SCOPE,
-          MEATGEEK_DEVICE_ID: 'meatgeek-dev-simulated-smoker-web',
-          MEATGEEK_STATE_DIR: STATE_DIR,
-        },
-      },
-    ]);
-  });
-
-  it('with an endpoint: the fourth variable', () => {
-    startSimDevice('/opt/simdevice', { ...DPS, endpoint: 'dps.example.test' }, []);
-    expect(spawned()[0].env).toEqual({
-      ...base,
-      MEATGEEK_DPS_ID_SCOPE: ID_SCOPE,
-      MEATGEEK_DPS_ENDPOINT: 'dps.example.test',
-      MEATGEEK_DEVICE_ID: 'meatgeek-dev-simulated-smoker-web',
-      MEATGEEK_STATE_DIR: STATE_DIR,
-    });
-  });
-
-  it('simDeviceEnv takes nothing from the base env but PATH and HOME', () => {
-    const env = simDeviceEnv(DPS, {
-      PATH: '/bin',
-      HOME: '/home/x',
-      SIMDEVICE_STRAY: 'stray',
-      ACCEPTANCE_USER_PASSWORD: 'pw',
-      MEATGEEK_DPS_ENDPOINT: 'inherited.example.test',
-    });
-    expect(env).toEqual({
-      PATH: '/bin',
-      HOME: '/home/x',
-      MEATGEEK_DPS_ID_SCOPE: ID_SCOPE,
-      MEATGEEK_DEVICE_ID: 'meatgeek-dev-simulated-smoker-web',
-      MEATGEEK_STATE_DIR: STATE_DIR,
-    });
-  });
-
-  describe('a claim code in simdevice output never reaches a result or an error (leak)', () => {
-    it('the first reading keeps only its three fields; stderr is masked', async () => {
-      const run = startSimDevice('/opt/simdevice', DPS, []);
-      children[0].finish(
-        `${JSON.stringify({
-          deviceId: 'd',
-          timestamp: 't',
-          sentAt: 's',
-          claimCode: CLAIM_CODE,
-        })}\n`,
-        `minted ${CLAIM_CODE}\n`,
-        0
-      );
-      await expect(run.first).resolves.toEqual({ deviceId: 'd', timestamp: 't', sentAt: 's' });
-      const exit = await run.exit;
-      expect(exit.stderrFirstLine).toBe('minted [redacted]');
-      expect(JSON.stringify(exit)).not.toContain(CLAIM_CODE);
-    });
-
-    it('a first line that is not JSON fails without quoting it', async () => {
-      const run = startSimDevice('/opt/simdevice', DPS, []);
-      children[0].finish(`claim code ${CLAIM_CODE}\n`, '', 0);
-      const error = (await run.first.catch((e: unknown) => e)) as Error;
-      expect(error.message).toBe('simdevice printed a first line that is not JSON');
-    });
-
-    it('an exit before any reading names stderr, masked', async () => {
-      const run = startSimDevice('/opt/simdevice', DPS, []);
-      children[0].finish('', `could not register: code ${CLAIM_CODE}\n`, 1);
-      const error = (await run.first.catch((e: unknown) => e)) as Error;
-      expect(error.message).toBe(
-        'simdevice exited 1 before sending a reading: could not register: code [redacted]'
-      );
-    });
-  });
-
-  describe('readClaimCode', () => {
-    it('runs claim-code on the state dir, with only PATH and HOME', async () => {
-      const reading = readClaimCode('/opt/simdevice', STATE_DIR);
-      children[0].finish(`${JSON.stringify({ deviceId: 'w', state: 'claimed' })}\n`, '', 0);
-      await expect(reading).resolves.toEqual({ deviceId: 'w', state: 'claimed' });
-      expect(spawned()).toEqual([
-        { bin: '/opt/simdevice', args: ['claim-code', '--state-dir', STATE_DIR], env: base },
-      ]);
-    });
-
-    it('is "no claim yet" on exit 3', async () => {
-      const reading = readClaimCode('/opt/simdevice', STATE_DIR);
-      children[0].finish('', 'simdevice claim-code: no claim file\n', 3);
-      await expect(reading).resolves.toEqual({ state: 'no-claim-yet' });
-    });
-
-    it('throws a ClaimCodeError on another exit, with stderr and without stdout', async () => {
-      const reading = readClaimCode('/opt/simdevice', STATE_DIR);
-      children[0].finish(`{"claimCode":"${CLAIM_CODE}"} STDOUT-MARKER\n`, 'permission denied\n', 1);
-      const error = (await reading.catch((e: unknown) => e)) as ClaimCodeError;
-      expect(error).toBeInstanceOf(ClaimCodeError);
-      expect(error.exitCode).toBe(1);
-      expect(error.message).toBe('simdevice claim-code exited 1: permission denied');
-      expect(error.message).not.toContain('STDOUT-MARKER');
-      expect(error.message).not.toContain(CLAIM_CODE);
-    });
-
-    it('throws when simdevice cannot be started', async () => {
-      const reading = readClaimCode('/opt/simdevice', STATE_DIR);
-      children[0].emit('error', Object.assign(new Error('spawn ENOENT'), { code: 'ENOENT' }));
-      await expect(reading).rejects.toThrow('simdevice claim-code could not be started (ENOENT)');
-    });
-  });
-});
-
-describe('claimCodeResult (HAR-138)', () => {
-  it.each([
-    [
-      {
-        deviceId: 'w',
-        state: 'unclaimed',
-        claimCode: CLAIM_CODE,
-        expiresAt: '2026-11-22T12:00:00Z',
-      },
-    ],
-    [{ deviceId: 'w', state: 'claimed' }],
-    [{ deviceId: 'w', state: 'expired' }],
-  ])('parses %j', line => {
-    expect(claimCodeResult(0, `${JSON.stringify(line)}\n`, '')).toEqual(line);
-  });
-
-  it('is "no claim yet" on exit 3, whatever it printed', () => {
-    expect(claimCodeResult(3, 'anything', 'no claim file')).toEqual({ state: 'no-claim-yet' });
-  });
-
-  it.each([
-    ['an unknown state', `{"deviceId":"w","state":"stolen","claimCode":"${CLAIM_CODE}"}`],
-    ['two lines', `{"deviceId":"w","state":"claimed"}\n{"deviceId":"w","state":"claimed"}`],
-    ['not JSON', `the code is ${CLAIM_CODE}`],
-    ['a claim code that is not a string', '{"deviceId":"w","state":"unclaimed","claimCode":7}'],
-  ])('throws on exit 0 with %s, never quoting stdout', (_what, stdout) => {
-    let error: unknown;
-    try {
-      claimCodeResult(0, stdout, '');
-    } catch (e) {
-      error = e;
-    }
-    expect(error).toBeInstanceOf(ClaimCodeError);
-    expect((error as Error).message).toContain('did not print one claim-code JSON line');
-    expect((error as Error).message).not.toContain(CLAIM_CODE);
-    expect((error as Error).message).not.toContain('"deviceId"');
-  });
-
-  it('throws on a kill (no exit code), with stderr masked and capped', () => {
-    expect(() => claimCodeResult(null, CLAIM_CODE, `${CLAIM_CODE} ${'x'.repeat(600)}`)).toThrow(
-      new RegExp(`^simdevice claim-code exited \\(killed\\): \\[redacted\\] x{489}$`)
-    );
-  });
-});
 
 describe('totpCode', () => {
   it.each([
@@ -889,31 +659,6 @@ describe('heardSince (HAR-143, steps 7 and 11)', () => {
 });
 
 describe('the dropped connection (#878)', () => {
-  const at = Date.parse('2026-12-11T05:00:07.250Z');
-
-  it('stamps the dip inside the down window: from the drop on, 500 ms apart, at 150 °F', () => {
-    expect(DIP_SMOKER_F).toBe(150);
-    expect(dipSimDeviceArgs(at, 6)).toEqual([
-      '--count',
-      '6',
-      '--interval',
-      '200ms',
-      '--smoker',
-      '150',
-      '--start',
-      '2026-12-11T05:00:07.250Z',
-      '--step',
-      '500ms',
-    ]);
-  });
-
-  it('the minute a time is in, as the chart buckets it', () => {
-    expect(minuteStart(at)).toBe(Date.parse('2026-12-11T05:00:00.000Z'));
-    expect(minuteStart(Date.parse('2026-12-11T05:01:00.000Z'))).toBe(
-      Date.parse('2026-12-11T05:01:00.000Z')
-    );
-  });
-
   it('shows a temperature as the chart frame says it: the unit, one decimal', () => {
     expect(displayTemperature(150, 'fahrenheit')).toBe(150);
     expect(displayTemperature(150, undefined)).toBe(150);
@@ -930,115 +675,6 @@ describe('the dropped connection (#878)', () => {
     expect(storedChartHoldsSmoker({ points: [{}] }, 150)).toBe(false);
     expect(storedChartHoldsSmoker({ points: [] }, 150)).toBe(false);
     expect(storedChartHoldsSmoker({}, 150)).toBe(false);
-  });
-
-  describe('waitForFirstChartMinute (#891, #894)', () => {
-    function clock(start: number) {
-      let t = start;
-      const sleeps: number[] = [];
-      return {
-        sleeps,
-        now: () => t,
-        sleep: async (ms: number) => {
-          sleeps.push(ms);
-          t += ms;
-        },
-      };
-    }
-
-    it('the chart starts at the first whole minute at or after the claim', () => {
-      expect(firstChartMinute(Date.parse('2026-12-11T05:08:13.300Z'))).toBe(
-        Date.parse('2026-12-11T05:09:00.000Z')
-      );
-      expect(firstChartMinute(Date.parse('2026-12-11T05:09:00.000Z'))).toBe(
-        Date.parse('2026-12-11T05:09:00.000Z')
-      );
-    });
-
-    it('a claim and a drop in the same minute: waits past the next minute, so every dip Reading is in a minute the chart shows', async () => {
-      // Run 48717403241: claimDevice 201 at 05:08:13.30, the dip stamped from 05:08:28.9.
-      const claimedAt = Date.parse('2026-12-11T05:08:13.300Z');
-      const c = clock(Date.parse('2026-12-11T05:08:28.900Z'));
-      const result = await waitForFirstChartMinute({ ...c, claimedAt });
-      expect(CHART_CLAIM_SKEW_MS).toBe(2_000);
-      expect(c.sleeps).toEqual([31_100]);
-      expect(result).toEqual({ waitedMs: 31_100 });
-      const args = dipSimDeviceArgs(c.now(), 6);
-      const start = Date.parse(args[args.indexOf('--start') + 1]);
-      expect(start).toBe(Date.parse('2026-12-11T05:09:00.000Z'));
-      expect(start).toBeGreaterThanOrEqual(firstChartMinute(claimedAt));
-    });
-
-    it("a claim early in a minute (run 48724193493): step 4 waits to the next minute, so step 6's Readings are in a minute the chart shows", async () => {
-      // Claimed at 06:01:26; step 5 started the Cook at 06:01:27 and step 6's
-      // Readings arrived 06:01:27–41, all in the minute the chart leaves out.
-      const claimedAt = Date.parse('2026-12-11T06:01:26.000Z');
-      const c = clock(Date.parse('2026-12-11T06:01:26.400Z')); // the PATCH answered
-      expect(await waitForFirstChartMinute({ ...c, claimedAt })).toEqual({ waitedMs: 33_600 });
-      const pushFrom = c.now();
-      expect(pushFrom).toBe(Date.parse('2026-12-11T06:02:00.000Z'));
-      expect(() => assertChartShows(claimedAt, pushFrom, "step 6's Readings")).not.toThrow();
-      // Without the wait, step 6 started in the claim's minute and the check names it.
-      expect(() =>
-        assertChartShows(claimedAt, Date.parse('2026-12-11T06:01:27.000Z'), "step 6's Readings")
-      ).toThrow(
-        "step 6's Readings start at 2026-12-11T06:01:27.000Z, before 2026-12-11T06:02:00.000Z, " +
-          'the first minute the stored chart shows for the claim at step 4: step 4 must wait past ' +
-          'the claim minute (waitForFirstChartMinute, #894)'
-      );
-    });
-
-    it('a claim late in a minute: step 4 waits through the next minute too, since the API may have stored it past the boundary', async () => {
-      const claimedAt = Date.parse('2026-12-11T06:01:58.500Z');
-      const c = clock(Date.parse('2026-12-11T06:01:58.900Z'));
-      expect(await waitForFirstChartMinute({ ...c, claimedAt })).toEqual({ waitedMs: 61_100 });
-      expect(c.now()).toBe(Date.parse('2026-12-11T06:03:00.000Z'));
-      expect(() => assertChartShows(claimedAt, c.now(), "step 6's Readings")).not.toThrow();
-      // A boundary-crossing moment the runner would think safe is not.
-      expect(() =>
-        assertChartShows(claimedAt, Date.parse('2026-12-11T06:02:30.000Z'), 'the dip Readings')
-      ).toThrow(
-        'the dip Readings start at 2026-12-11T06:02:30.000Z, before 2026-12-11T06:03:00.000Z'
-      );
-    });
-
-    it('a drop already in the first chart minute does not wait', async () => {
-      const claimedAt = Date.parse('2026-12-11T05:08:13.300Z');
-      const c = clock(Date.parse('2026-12-11T05:09:00.000Z'));
-      expect(await waitForFirstChartMinute({ ...c, claimedAt })).toEqual({ waitedMs: 0 });
-      expect(c.sleeps).toEqual([]);
-    });
-
-    it("a runner clock behind the API's: a claim just before a boundary on the runner waits for the minute after it", async () => {
-      // The runner saw the 201 at 05:08:59.000; with its clock 1.5 s behind,
-      // the API stored claimedAt at 05:09:00.500, so the chart starts at 05:10.
-      const claimedAt = Date.parse('2026-12-11T05:08:59.000Z');
-      const c = clock(Date.parse('2026-12-11T05:09:00.000Z'));
-      expect(await waitForFirstChartMinute({ ...c, claimedAt })).toEqual({ waitedMs: 60_000 });
-      expect(c.now()).toBe(firstChartMinute(claimedAt + 1_500));
-    });
-
-    it('a claim on a minute boundary waits for the next minute, since the API may have stored it just after', async () => {
-      const claimedAt = Date.parse('2026-12-11T05:09:00.000Z');
-      const c = clock(Date.parse('2026-12-11T05:09:00.500Z'));
-      expect(await waitForFirstChartMinute({ ...c, claimedAt })).toEqual({ waitedMs: 59_500 });
-    });
-
-    it('never waits longer than a minute and the skew allowance', async () => {
-      const claimedAt = Date.parse('2026-12-11T05:07:58.001Z');
-      const c = clock(claimedAt);
-      const { waitedMs } = await waitForFirstChartMinute({ ...c, claimedAt });
-      expect(waitedMs).toBeLessThanOrEqual(60_000 + CHART_CLAIM_SKEW_MS);
-      expect(waitedMs).toBe(61_999);
-    });
-
-    it('refuses a claim time ahead of the clock it is waited on', async () => {
-      const c = clock(Date.parse('2026-12-11T05:08:00.000Z'));
-      await expect(
-        waitForFirstChartMinute({ ...c, claimedAt: Date.parse('2026-12-11T05:08:30.000Z') })
-      ).rejects.toThrow("the claim's time is 30000 ms ahead of the clock it is waited on");
-      expect(c.sleeps).toEqual([]);
-    });
   });
 
   describe('waitForStoredDip', () => {

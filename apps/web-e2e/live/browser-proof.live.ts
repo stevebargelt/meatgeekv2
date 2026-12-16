@@ -1,11 +1,22 @@
 import { expect, test, type Locator, type Page, type Response } from '@playwright/test';
+import {
+  assertChartShows,
+  describeExit,
+  DIP_SMOKER_F,
+  minuteStart,
+  pathAndHome,
+  readClaimCode,
+  sendDip,
+  simDeviceEnv,
+  startSimDevice,
+  waitForFirstChartMinute,
+  type SimDeviceExit,
+  type StartedSimDevice,
+} from '@meatgeekv2/live-proofs';
 import { ConnectionSwitch } from './connection-switch';
 import {
-  DIP_SMOKER_F,
-  dipSimDeviceArgs,
   displayTemperature,
   distinctiveSmokerF,
-  minuteStart,
   smokerText,
   heardSince,
   isAncestorCommit,
@@ -18,8 +29,6 @@ import {
   PROOF_READING_INTERVAL_S,
   readLiveEnv,
   waitForBuild,
-  assertChartShows,
-  waitForFirstChartMinute,
   waitForPanelLeftLive,
   waitForStoredDip,
   type LiveEnv,
@@ -27,7 +36,6 @@ import {
 } from './helpers';
 import { expectLivePanelConnected } from './live-panel';
 import { signInWithMicrosoft } from './microsoft-sign-in';
-import { readClaimCode, startSimDevice, type SimDeviceRun } from './simdevice';
 
 /**
  * The live browser proof (HAR-99): on the production web app, the acceptance
@@ -158,7 +166,9 @@ test('live: sign in with TOTP, claim the device, start a cook, see a pushed read
   let cookStopped = false;
   /** This run claimed the device and has not released it yet. */
   let claimed = false;
-  let sim: SimDeviceRun | undefined;
+  let sim: StartedSimDevice | undefined;
+  /** simdevice's whole environment: PATH, HOME and the web Device's DPS variables (#953). */
+  const simEnv = simDeviceEnv(pathAndHome(process.env), env.simdevice);
   let api: ApiWatch | undefined;
   let apiBaseUrl = '';
   let connection: ConnectionSwitch | undefined;
@@ -264,23 +274,20 @@ test('live: sign in with TOTP, claim the device, start a cook, see a pushed read
     /** When step 4's claim answered 201, on the runner's clock (#894, steps 6 and 9). */
     let claimedAt: number | undefined;
     await test.step('4. claim the web device with its code, and set its reading interval to 10 s', async () => {
-      const credential = env.simdevice;
       // A full twin sync: a device released since its last sync (step 3, or
       // an earlier run's end) sees the new claim generation and mints a code.
       syncedFrom = Date.now();
-      const sync = startSimDevice(env.simdeviceBin, credential, [
-        '--twin',
-        '--count',
-        '0',
-        '--timeout',
-        TWIN_SYNC_TIMEOUT,
-      ]);
+      const sync = startSimDevice(
+        env.simdeviceBin,
+        ['--twin', '--count', '0', '--timeout', TWIN_SYNC_TIMEOUT],
+        simEnv
+      );
       sim = sync;
       const synced = await sync.exit;
       expect(synced.code, `the twin sync failed: ${simError(synced).message}`).toBe(0);
 
       // A secret until used: never logged, never in an expect's message.
-      const read = await readClaimCode(env.simdeviceBin, credential.stateDir);
+      const read = await readClaimCode(env.simdeviceBin, env.simdevice.stateDir);
       if (read.state !== 'unclaimed' || read.claimCode === undefined) {
         throw new Error(
           `simdevice claim-code reports ${read.state} for ${env.deviceId} after a twin sync, so ` +
@@ -358,11 +365,7 @@ test('live: sign in with TOTP, claim the device, start a cook, see a pushed read
       // #894: the stored chart starts at the first whole minute after the claim
       // (HAR-136), and step 9's catch-up redraws from it, so every Reading of
       // the run must come after that minute starts. Wait once, before the Cook.
-      const pastClaim = await waitForFirstChartMinute({
-        claimedAt,
-        sleep: ms => new Promise(resolve => setTimeout(resolve, ms)),
-        now: () => Date.now(),
-      });
+      const pastClaim = await waitForFirstChartMinute({ claimedAt });
       log(`Waited ${pastClaim.waitedMs} ms for the first minute the stored chart shows`);
     });
 
@@ -401,14 +404,11 @@ test('live: sign in with TOTP, claim the device, start a cook, see a pushed read
       const expected = smokerText(smokerF, unit);
       log(`Sending 10 readings as ${env.deviceId} with smoker ${smokerF} °F`);
 
-      const run = startSimDevice(env.simdeviceBin, env.simdevice, [
-        '--count',
-        '10',
-        '--interval',
-        '1s',
-        '--smoker',
-        String(smokerF),
-      ]);
+      const run = startSimDevice(
+        env.simdeviceBin,
+        ['--count', '10', '--interval', '1s', '--smoker', String(smokerF)],
+        simEnv
+      );
       sim = run;
       // The browser's own clock when the panel first showed the value, and its badge then.
       const shown = page
@@ -448,7 +448,7 @@ test('live: sign in with TOTP, claim the device, start a cook, see a pushed read
 
       const exit = await run.exit;
       expect(exit.code, simError(exit).message).toBe(0);
-      expect(exit.lines, 'simdevice did not report 10 sent readings').toBe(10);
+      expect(exit.count, 'simdevice did not report 10 sent readings').toBe(10);
     });
 
     await test.step('7. the live panel goes from Live to Online or Offline once the Readings stop (#880)', async () => {
@@ -578,16 +578,16 @@ test('live: sign in with TOTP, claim the device, start a cook, see a pushed read
       log(`Dropped the page's connection (${dropped} WebSocket); the panel says Reconnecting…`);
 
       log(`Sending ${DIP_COUNT} readings as ${env.deviceId} with smoker ${DIP_SMOKER_F} °F`);
-      const run = startSimDevice(
-        env.simdeviceBin,
-        env.simdevice,
-        dipSimDeviceArgs(droppedAt, DIP_COUNT)
-      );
-      sim = run;
-      const killer = setTimeout(() => run.kill(), DIP_SEND_TIMEOUT_MS);
-      const exit = await run.exit.finally(() => clearTimeout(killer));
-      expect(exit.code, `sending the dip: ${simError(exit).message}`).toBe(0);
-      expect(exit.lines, `simdevice did not report ${DIP_COUNT} sent readings`).toBe(DIP_COUNT);
+      const dip = await sendDip({
+        bin: env.simdeviceBin,
+        deviceId: env.deviceId,
+        env: simEnv,
+        fromMs: droppedAt,
+        count: DIP_COUNT,
+        timeoutMs: DIP_SEND_TIMEOUT_MS,
+      });
+      expect(dip.count, `simdevice did not report ${DIP_COUNT} sent readings`).toBe(DIP_COUNT);
+      log(`Sent the dip: Readings stamped ${dip.firstTimestamp} to ${dip.lastTimestamp}`);
 
       const chartUrl = `${apiBaseUrl}/cooks/${encodeURIComponent(String(cookId))}/chart`;
       const stored = await waitForStoredDip({
@@ -806,11 +806,8 @@ async function stopThroughApi(apiBaseUrl: string, cookId: string, bearer: string
   }
 }
 
-function simError(exit: { code: number | null; stderrFirstLine: string }): Error {
-  return new Error(
-    `simdevice exited ${exit.code ?? '(killed)'}` +
-      (exit.stderrFirstLine ? `: ${exit.stderrFirstLine}` : '')
-  );
+function simError(exit: SimDeviceExit): Error {
+  return new Error(describeExit(exit));
 }
 
 function escapeRegExp(text: string): string {
