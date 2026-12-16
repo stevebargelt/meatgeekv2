@@ -7,7 +7,7 @@ The hardware interface component of the MeatGeek V2 system, running on Raspberry
 This Go application interfaces directly with hardware components to:
 
 - Read temperatures from 5 RTD sensors (1 Smoker Probe + 4 food probes)
-- Display real-time temperatures on an LCD
+- Display real-time temperatures on an OLED, an LCD, or both
 - Provide HTTP API endpoints for temperature data
 - Support the existing MeatGeek V1 functionality while integrating with the V2 cloud system
 
@@ -16,7 +16,8 @@ This Go application interfaces directly with hardware components to:
 - **Raspberry Pi**: Main computing platform
 - **MCP3008 ADC**: Analog-to-digital converter for RTD sensors
 - **RTD Sensors**: 5 resistance temperature detectors
-- **LCD Display**: Local temperature readouts
+- **Displays** (I2C bus 1, either or both, or none): the 2.42" 128 × 64 SSD1309 OLED on the
+  HAT's display header J8, and the 20 × 4 LCD; see [Displays](#displays)
 - **GPIO Pins**: Hardware control interface
 
 ## API Endpoints
@@ -40,8 +41,9 @@ curl http://localhost:3000/api/robots/MeatGeekBot/commands/get_status
 ```
 
 The routes, commands and middleware live in `internal/deviceapi`, so the real
-HTTP surface runs in tests without hardware. `main.go` only adds the ADC, LCD
-and work loop.
+HTTP surface runs in tests without hardware. The probe loop lives in
+`internal/controller` and the displays in `internal/display`, so they run in
+tests with a fake ADC and fake displays; `main.go` only adds the hardware.
 
 ### Contract test
 
@@ -171,6 +173,60 @@ The controller parses one command-line flag:
 
 Telemetry is configured from the environment (`OTEL_EXPORTER_OTLP_ENDPOINT`),
 not from flags.
+
+## Displays
+
+Every 5 s window the controller shows the five Ports on whichever displays
+answered at start (`internal/display`). With none it runs exactly the same:
+a missing display is one `display not found` line at start, never an error.
+A display plugged in after start is not looked for: restart the controller
+(`sudo systemctl restart meatgeek-controller`) to drive it. A display that
+stops answering mid-run is one `display stopped answering` line (and one
+`display answering again` if it comes back), never one per frame,
+and the probe loop carries on. A display is redrawn at most once a second, and
+only when its text changed.
+
+Both use the probe text rules of `internal/rtd`: a Port with no reading shows
+`unplg` on the Smoker line and `---` in a Food cell.
+
+### The OLED on J8
+
+A 2.42" 128 × 64 OLED with an SSD1309 controller, I2C version (4 pins). The
+SSD1309 takes the SSD1306 command set at 128 × 64, so the controller drives it
+with Gobot's SSD1306 I2C driver at `0x3C`, or `0x3D` if nothing answers there
+(the address jumper on some boards). The frame:
+
+```text
+S 225 F          the Smoker, 3× (21 px tall)
+1 161      2 99  Food 1 and 2, 2× (14 px tall)
+3 -40     4 ---  Food 3 and 4
+```
+
+`internal/display/testdata/*.txt` are the golden frames, one character per
+pixel; `go test ./internal/display -update` rewrites them after a deliberate
+layout change.
+
+Wiring, with the Pi off. Match each wire **by name**, not by position: J8's
+silkscreen reads **GND VCC SDA SCL** (pins 1 to 4), and these modules often
+print **GND VCC SCL SDA**, so a straight 4-pin cable swaps SDA and SCL.
+
+| J8 pin | J8 label | OLED pin |
+| ------ | -------- | -------- |
+| 1      | GND      | GND      |
+| 2      | VCC      | VCC      |
+| 3      | SDA      | SDA      |
+| 4      | SCL      | SCL      |
+
+J8's VCC comes only from jumper JP1: put the cap on the **3V3** end (pins 2–3).
+With no cap the display gets no power. `i2cdetect -y 1` on the Pi then shows
+`3c` (or `3d`); the controller's start logs `display found` with
+`"display":"oled 0x3C"`.
+
+### The LCD
+
+The 20 × 4 LCD behind a PCF8574 backpack at `0x27` shows Food 1 and 2, Food 3
+and 4, the Smoker, and the date and time to the minute. It can share the bus
+with the OLED.
 
 ## Integration with MeatGeek V2
 

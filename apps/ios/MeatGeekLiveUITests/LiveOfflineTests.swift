@@ -194,10 +194,35 @@ final class LiveOfflineTests: XCTestCase {
     }
 
     /// #881: step 7's wait fits the issue's two minutes, after step 6's
-    /// rollup wait, and covers 3 default reading intervals and one re-read.
-    func testStep7sWaitCoversTheLiveWindowAndOneReread() {
-        XCTAssertGreaterThanOrEqual(LiveBound.leftLive, 3 * 30 + 30)
+    /// rollup wait, and covers the Live window at the default 30 s reading
+    /// interval and one 30 s re-read. #957: the window is the contract's
+    /// `LiveWindowIntervals`, read from the app's bundled spec.
+    func testStep7sWaitCoversTheLiveWindowAndOneReread() throws {
+        let window = try XCTUnwrap(ContractLiveWindow.intervals(), "the bundled spec has no LiveWindowIntervals value")
+        XCTAssertGreaterThanOrEqual(LiveBound.leftLive, TimeInterval(window * 30 + 30))
         XCTAssertLessThan(LiveBound.leftLive - LiveBound.rollup, 120)
+    }
+
+    /// #957: the reader finds the one value under `LiveWindowIntervals`, and
+    /// nothing when the schema is missing.
+    func testContractLiveWindowReadsTheSchemasOneValue() {
+        let spec = """
+            components:
+              schemas:
+                DeviceState:
+                  enum:
+                    - live
+                LiveWindowIntervals:
+                  type: integer
+                  description: |
+                    the Live window
+                  enum:
+                    - 4
+                DeviceLiveness:
+                  type: object
+            """
+        XCTAssertEqual(ContractLiveWindow.intervals(in: spec), 4)
+        XCTAssertNil(ContractLiveWindow.intervals(in: "components:\n  schemas:\n    DeviceState:\n      enum:\n        - live\n"))
     }
 
     func testInputsReadAClaimCodeOrAlreadyClaimed() throws {

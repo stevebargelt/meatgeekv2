@@ -19,3 +19,10 @@ export {
   IDENTITY_DIR,
   syncTwin,
 } from './lib/device/enrol';
+
+// #953: the web proof's operations.
+export { pathAndHome } from './lib/device/env';
+export { describeExit, startSimDevice } from './lib/device/start';
+export type { SimDeviceExit, StartedSimDevice } from './lib/device/start';
+export { DIP_SMOKER_F, sendDip } from './lib/device/dip';
+export { assertChartShows, minuteStart, waitForFirstChartMinute } from './lib/device/chart-minute';

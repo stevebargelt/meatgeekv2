@@ -49,8 +49,9 @@ export function fakeClock() {
 export interface FakeRun {
   readonly stdout?: string;
   readonly stderr?: string;
-  /** Exit code; `'hang'` never exits until killed. */
-  readonly exit: number | 'hang';
+  /** Exit code; `null` is a run killed from outside (no exit code); `'hang'`
+   *  never exits until killed. */
+  readonly exit: number | null | 'hang';
   readonly takesMs?: number;
 }
 

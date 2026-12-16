@@ -50,10 +50,16 @@ export function withoutDeviceInputs(base: Readonly<NodeJS.ProcessEnv>): NodeJS.P
   return env;
 }
 
-/** Only PATH and HOME from `base`: the environment `simdevice claim-code`
- *  runs with (it reads one file, and needs no credential), and, #966, the
- *  base the command-line adapter gives every simdevice it starts, as the iOS
- *  script's `env -i` did. */
-export function claimCodeEnv(base: Readonly<NodeJS.ProcessEnv>): NodeJS.ProcessEnv {
+/** Only `base`'s PATH and HOME. The web proof (#953) hands simdevice this as
+ *  its base, so a reading run gets nothing of the job's environment but these
+ *  and its Device's DPS variables; so does, #966, the command-line adapter for
+ *  every simdevice it starts, as the iOS script's `env -i` did. */
+export function pathAndHome(base: Readonly<NodeJS.ProcessEnv>): NodeJS.ProcessEnv {
   return { PATH: base['PATH'] ?? '', HOME: base['HOME'] ?? '' };
+}
+
+/** The environment `simdevice claim-code` runs with: only PATH and HOME. It
+ *  reads one file, and needs no credential. */
+export function claimCodeEnv(base: Readonly<NodeJS.ProcessEnv>): NodeJS.ProcessEnv {
+  return pathAndHome(base);
 }

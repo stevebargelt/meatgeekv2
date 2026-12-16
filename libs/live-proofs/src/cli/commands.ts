@@ -3,7 +3,7 @@ import { parseArgs } from 'util';
 import { readClaimCode } from '../lib/device/claim-code';
 import type { DriverClock } from '../lib/device/clock';
 import { syncTwin } from '../lib/device/enrol';
-import { claimCodeEnv, simDeviceEnv } from '../lib/device/env';
+import { pathAndHome, simDeviceEnv } from '../lib/device/env';
 import { maskClaimCodes } from '../lib/device/redact';
 import { runSimDevice } from '../lib/device/run';
 import { sendBurst } from '../lib/device/burst';
@@ -92,7 +92,7 @@ function device(values: Values, io: CliIo) {
   const deviceId = required(values, 'device-id');
   const stateDir = required(values, 'state-dir');
   const env = () =>
-    simDeviceEnv(claimCodeEnv(io.env), {
+    simDeviceEnv(pathAndHome(io.env), {
       idScope: required(values, 'id-scope'),
       endpoint: values['dps-endpoint'],
       deviceId,
