@@ -302,3 +302,30 @@ func TestShow_DisplayGoneMidRun_LoggedOnce(t *testing.T) {
 		t.Errorf("OLED frames = %d; want 2 (before it went, and once back)", len(oledDev.frames))
 	}
 }
+
+// justifyWithSpaces cuts each side to 9 characters only when the two do not
+// fit the row, and only a side longer than 10.
+func TestJustifyWithSpaces(t *testing.T) {
+	cases := []struct{ left, right, want string }{
+		{"abcdefghijk", "12345678", "abcdefghijk 12345678"},  // 19: fits as is
+		{"abcdefghijk", "123456789", "abcdefghijk123456789"}, // 20: fits exactly
+		{"abcdefghijk", "abcdefghijk", "abcdefghi  abcdefghi"},
+		{"abcdefghij", "abcdefghijk", "abcdefghij abcdefghi"}, // 10 is kept
+		{"abcdefghijk", "abcdefghij", "abcdefghi abcdefghij"},
+	}
+	for _, c := range cases {
+		if got := justifyWithSpaces(c.left, c.right, LCDColumns); got != c.want {
+			t.Errorf("justifyWithSpaces(%q, %q) = %q; want %q", c.left, c.right, got, c.want)
+		}
+	}
+}
+
+// No lines is a blank frame, not a panic.
+func TestRender_NoLinesIsBlank(t *testing.T) {
+	img := Render(nil)
+	for _, p := range img.Pix {
+		if p != 0 {
+			t.Fatal("Render(nil) lit a pixel; want a blank frame")
+		}
+	}
+}

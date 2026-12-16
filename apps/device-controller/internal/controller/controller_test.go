@@ -65,14 +65,18 @@ func (f *fakeLCD) WriteLine(row int, text string) error {
 const roomCount = 532
 
 type rig struct {
-	ctl    *Controller
-	store  *deviceapi.Store
-	clock  time.Time
-	log    *bytes.Buffer
-	offset int // added to roomCount, to move the readings
+	ctl     *Controller
+	store   *deviceapi.Store
+	clock   time.Time
+	log     *bytes.Buffer
+	offset  int   // added to roomCount, to move the readings
+	readErr error // every ADC read fails with it
 }
 
 func (r *rig) read(port int) (int, error) {
+	if r.readErr != nil {
+		return 0, r.readErr
+	}
 	if port == 3 {
 		return 0, nil
 	}
@@ -171,5 +175,26 @@ func TestController_DisplayGoneMidRun(t *testing.T) {
 	}
 	if n := strings.Count(log, "probe window"); n != 7 {
 		t.Errorf("%d probe windows logged; want 7 (the loop kept running)", n)
+	}
+}
+
+// main.go's schedule: a window of windowSize samples spans 1 s, and a Window
+// evaluates every 5 s.
+func TestController_Schedule(t *testing.T) {
+	if SampleEvery != 10*time.Millisecond || WindowEvery != 5*time.Second {
+		t.Errorf("SampleEvery %v, WindowEvery %v; want 10ms, 5s", SampleEvery, WindowEvery)
+	}
+}
+
+// A failed ADC read is logged at ERROR, and the Port has no reading.
+func TestController_ADCReadFailureIsLogged(t *testing.T) {
+	r := newRig(&fakeOLED{}, &fakeLCD{})
+	r.readErr = errors.New("spi: transfer failed")
+	r.window()
+	if n := strings.Count(r.log.String(), "ADC read failed"); n != windowSize*rtd.Ports {
+		t.Errorf("%d 'ADC read failed' lines; want %d (every read)", n, windowSize*rtd.Ports)
+	}
+	if !math.IsNaN(r.store.Status().Temps.SmokerTemp) {
+		t.Errorf("smoker = %v after failed reads; want no reading", r.store.Status().Temps.SmokerTemp)
 	}
 }

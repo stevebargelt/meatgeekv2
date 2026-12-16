@@ -4,8 +4,8 @@ package display
 // rtd.Format and rtd.FormatCell with the titles "S" and "1" to "4" give
 // digits, '-', ' ', 'F', 'S' and "unplg". Each glyph is seven rows of five
 // columns, '#' lit. A character outside the font draws as a lit box, so a
-// missing glyph shows on the panel instead of vanishing (font_test.go checks
-// every character the text can hold is here).
+// missing glyph shows on the panel instead of vanishing (TestFont_CoversOLEDText
+// in display_test.go checks every character the text can hold is here).
 const (
 	glyphW = 5
 	glyphH = 7

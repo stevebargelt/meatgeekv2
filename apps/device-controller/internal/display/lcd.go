@@ -13,10 +13,10 @@ const LCDAddress = 0x27
 // LCDColumns is the LCD's width in characters.
 const LCDColumns = 20
 
-// LCDDevice is the LCD's hardware: main.go's adapter over davecheney/i2c, a
-// fake in tests. Open initialises the LCD and fails when nothing answers at
-// LCDAddress; WriteLine writes one row (1 to 4) and fails when it stopped
-// answering.
+// LCDDevice is the LCD's hardware: a Backpack over davecheney/i2c in
+// main.go, a fake in tests. Open initialises the LCD and fails when nothing
+// answers at LCDAddress; WriteLine writes one row (1 to 4) and fails when it
+// stopped answering.
 type LCDDevice interface {
 	Open() error
 	WriteLine(row int, text string) error

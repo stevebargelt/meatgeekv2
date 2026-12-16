@@ -19,7 +19,13 @@ import (
 	"github.com/stevebargelt/meatgeekv2/apps/device-controller/internal/rtd"
 )
 
-// windowSize is how many samples a Port's window holds (1 s at 10 ms).
+// main.go runs Sample every SampleEvery and Window every WindowEvery.
+const (
+	SampleEvery = 10 * time.Millisecond
+	WindowEvery = 5 * time.Second
+)
+
+// windowSize is how many samples a Port's window holds (1 s at SampleEvery).
 const windowSize = 100
 
 // Config is what the loop needs.

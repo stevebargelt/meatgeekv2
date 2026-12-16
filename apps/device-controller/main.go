@@ -120,7 +120,7 @@ func main() {
 		// 0x3D), the LCD (0x27), both or neither; none is ever fatal (#1006).
 		displays := display.Open(slog.Default(), time.Now,
 			&display.OLED{Candidates: oledCandidates(a)},
-			&display.LCD{Device: &lcdDevice{}})
+			&display.LCD{Device: newLCDDevice()})
 		probes := controller.New(controller.Config{
 			Divider: divider,
 			Read: func(port int) (int, error) {
@@ -131,8 +131,8 @@ func main() {
 			Log:      slog.Default(),
 			Now:      time.Now,
 		})
-		gobot.Every(10*time.Millisecond, probes.Sample)
-		gobot.Every(5000*time.Millisecond, probes.Window)
+		gobot.Every(controller.SampleEvery, probes.Sample)
+		gobot.Every(controller.WindowEvery, probes.Window)
 	}
 	robot := deviceapi.NewRobot(smoker,
 		[]gobot.Connection{a},
@@ -175,47 +175,31 @@ func oledCandidates(a *raspi.Adaptor) []display.OLEDCandidate {
 	return out
 }
 
-// lcdDevice is the 20 × 4 LCD behind its PCF8574 backpack, through
-// davecheney/i2c. That library drops write errors, so Open and WriteLine
-// first write the backlight byte themselves: it fails when nothing answers.
-type lcdDevice struct {
-	bus *dc_i2c.I2C
-	lcd *dc_i2c.Lcd
+// newLCDDevice is the 20 × 4 LCD through davecheney/i2c on the Pi's I2C bus
+// 1; display.Backpack holds the error handling.
+func newLCDDevice() *display.Backpack {
+	return &display.Backpack{
+		Dial: func() (display.LCDBus, error) { return dc_i2c.New(display.LCDAddress, 1) },
+		Start: func(bus display.LCDBus) (display.LCDPanel, error) {
+			lcd, err := dc_i2c.NewLcd(bus.(*dc_i2c.I2C), 2, 1, 0, 4, 5, 6, 7, 3)
+			return dcLCD{lcd}, err
+		},
+	}
 }
 
-// lcdBacklight is the PCF8574 byte with only the backlight pin (P3) high.
-const lcdBacklight = 0x08
+// dcLCD is davecheney/i2c's Lcd as a display.LCDPanel.
+type dcLCD struct{ lcd *dc_i2c.Lcd }
 
-func (d *lcdDevice) Open() error {
-	if d.bus == nil {
-		bus, err := dc_i2c.New(display.LCDAddress, 1)
-		if err != nil {
-			return err
-		}
-		d.bus = bus
-	}
-	if _, err := d.bus.WriteByte(lcdBacklight); err != nil {
-		return err
-	}
-	lcd, err := dc_i2c.NewLcd(d.bus, 2, 1, 0, 4, 5, 6, 7, 3)
-	if err != nil {
-		return err
-	}
-	lcd.BacklightOn()
-	lcd.Clear()
-	lcd.Home()
-	d.lcd = lcd
-	return nil
+func (p dcLCD) Reset() {
+	p.lcd.BacklightOn()
+	p.lcd.Clear()
+	p.lcd.Home()
 }
 
-func (d *lcdDevice) WriteLine(row int, text string) error {
-	if _, err := d.bus.WriteByte(lcdBacklight); err != nil {
-		return err
-	}
-	if err := SetPosition(*d.lcd, row, 0); err != nil {
-		return err
-	}
-	_, err := fmt.Fprint(d.lcd, text)
+func (p dcLCD) SetRow(row int) error { return SetPosition(*p.lcd, row, 0) }
+
+func (p dcLCD) Print(text string) error {
+	_, err := fmt.Fprint(p.lcd, text)
 	return err
 }
 
