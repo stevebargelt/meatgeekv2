@@ -2,6 +2,7 @@ import { join } from 'path';
 
 import { poll } from '../poll';
 import { type DriverClock, realDriverClock } from './clock';
+import { DeviceDriverError } from './error';
 import type { SimDeviceRun } from './run';
 
 /**
@@ -56,12 +57,6 @@ export type RunSimDevice = (
   args: readonly string[],
   timeoutMs: number | undefined
 ) => Promise<SimDeviceRun>;
-
-/** A driver step that failed: it names the step, the Device and the last
- *  thing simdevice said. */
-class DeviceDriverError extends Error {
-  override name = 'DeviceDriverError';
-}
 
 /** How a run ended, and the last thing simdevice said. */
 function describeRun(run: SimDeviceRun): string {

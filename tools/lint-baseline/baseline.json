@@ -196,10 +196,10 @@
   "apps/api/src/functions/devices/device-connection.ts": {
     "@typescript-eslint/consistent-type-assertions": 3
   },
-  "apps/api/src/functions/devices/device-requests.ts": {
+  "apps/api/src/functions/devices/device-quiet.spec.ts": {
     "@typescript-eslint/consistent-type-assertions": 4
   },
-  "apps/api/src/functions/devices/device-quiet.spec.ts": {
+  "apps/api/src/functions/devices/device-requests.ts": {
     "@typescript-eslint/consistent-type-assertions": 4
   },
   "apps/api/src/functions/devices/device-state.ts": {
@@ -423,17 +423,14 @@
     "@typescript-eslint/consistent-type-assertions": 15
   },
   "apps/web-e2e/live/helpers.test.ts": {
-    "@typescript-eslint/consistent-type-assertions": 12
+    "@typescript-eslint/consistent-type-assertions": 3
   },
   "apps/web-e2e/live/helpers.ts": {
-    "@typescript-eslint/consistent-type-assertions": 7,
+    "@typescript-eslint/consistent-type-assertions": 3,
     "@typescript-eslint/no-non-null-assertion": 1
   },
   "apps/web-e2e/live/microsoft-sign-in.ts": {
     "@typescript-eslint/consistent-type-assertions": 1
-  },
-  "apps/web-e2e/live/simdevice.ts": {
-    "@typescript-eslint/consistent-type-assertions": 2
   },
   "apps/web-e2e/live/step-reporter.test.ts": {
     "@typescript-eslint/consistent-type-assertions": 6
