@@ -98,3 +98,39 @@ func TestPath(t *testing.T) {
 		t.Errorf("Path = %q, %q", Path(""), Path("/var/lib/meatgeek-controller"))
 	}
 }
+
+// A unit told after a restart that differs from the saved one replaces it.
+func TestStore_ChangedUnitIsSaved(t *testing.T) {
+	path := filepath.Join(t.TempDir(), FileName)
+	if err := os.WriteFile(path, []byte("celsius\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	log, _ := newLog()
+	if err := Load(path, log).Set(tempunit.Fahrenheit); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(path)
+	if err != nil || string(b) != "fahrenheit\n" {
+		t.Errorf("file = %q, %v; want fahrenheit", b, err)
+	}
+	if got := Load(path, log).Current(); got != (display.UnitState{Unit: tempunit.Fahrenheit, Source: display.UnitLastKnown}) {
+		t.Errorf("Current after restart = %+v; want °F last known", got)
+	}
+}
+
+// A rename that fails returns its error and leaves no temporary file behind.
+func TestStore_RenameFailsReturnsErrorAndCleansUp(t *testing.T) {
+	path := filepath.Join(t.TempDir(), FileName)
+	// A non-empty directory where the file goes: writing the .tmp works, the
+	// rename onto it does not.
+	if err := os.MkdirAll(filepath.Join(path, "x"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	log, _ := newLog()
+	if err := Load(path, log).Set(tempunit.Celsius); err == nil {
+		t.Error("Set over a directory returned nil; want the rename error")
+	}
+	if _, err := os.Stat(path + ".tmp"); !os.IsNotExist(err) {
+		t.Errorf("temporary file left behind: stat = %v", err)
+	}
+}

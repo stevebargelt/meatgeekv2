@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"math"
 	"time"
 
 	"github.com/stevebargelt/meatgeekv2/apps/device-controller/internal/rtd"
@@ -71,7 +72,8 @@ func (o *OLED) Open() error {
 
 // Text is the OLED's lines: the Smoker first ("S 225 F", drawn large), then
 // Food 1 to 4 ("1 225", "2 ---"), with rtd's text rules, then the unit's
-// status line (unitNote: empty when the unit was told this run).
+// status line (unitNote: empty when the unit was told this run, or just the
+// unit letter when the Smoker has no reading).
 func (o *OLED) Text(r Readings, u UnitState, _ time.Time) []string {
 	return OLEDText(r, u)
 }
@@ -82,7 +84,13 @@ func OLEDText(r Readings, u UnitState) []string {
 	for port := 1; port < len(r); port++ {
 		lines = append(lines, rtd.FormatCell(fmt.Sprint(port), r[port], u.Unit))
 	}
-	return append(lines, unitNote(u))
+	note := unitNote(u)
+	if note == "" && (math.IsNaN(r[0]) || math.IsInf(r[0], 0)) {
+		// No Smoker reading to carry the unit: the status line says what
+		// the Food Ports are in.
+		note = u.Unit.Symbol()
+	}
+	return append(lines, note)
 }
 
 // Draw renders the lines and sends the frame.

@@ -26,3 +26,15 @@ func TestUnit_Symbol(t *testing.T) {
 		t.Errorf("symbols = %q, %q; want F, C", Fahrenheit.Symbol(), Celsius.Symbol())
 	}
 }
+
+// Convert is what a display shows: °F unchanged, °C by (F - 32) × 5 / 9.
+func TestUnit_Convert(t *testing.T) {
+	for _, c := range []struct{ f, wantC float64 }{{32, 0}, {212, 100}, {-40, -40}, {225, 107.22222222222223}} {
+		if got := Celsius.Convert(c.f); got != c.wantC {
+			t.Errorf("Celsius.Convert(%v) = %v; want %v", c.f, got, c.wantC)
+		}
+		if got := Fahrenheit.Convert(c.f); got != c.f {
+			t.Errorf("Fahrenheit.Convert(%v) = %v; want it unchanged", c.f, got)
+		}
+	}
+}

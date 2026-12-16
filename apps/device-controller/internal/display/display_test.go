@@ -129,9 +129,13 @@ func TestOLEDText_KnownReadings(t *testing.T) {
 
 func TestOLEDText_NoReading(t *testing.T) {
 	got := OLEDText(Readings{nan, nan, 150, nan, math.Inf(1)}, told(tempunit.Fahrenheit))
-	want := []string{"S unplg", "1 ---", "2 150", "3 ---", "4 ---", ""}
+	// No Smoker reading to carry the unit: the status line names it.
+	want := []string{"S unplg", "1 ---", "2 150", "3 ---", "4 ---", "F"}
 	if !slices.Equal(got, want) {
 		t.Errorf("OLEDText = %q; want %q", got, want)
+	}
+	if got := OLEDText(Readings{nan, 70, nan, nan, nan}, told(tempunit.Celsius)); got[5] != "C" {
+		t.Errorf("°C status line with no Smoker reading = %q; want C", got[5])
 	}
 }
 
@@ -186,8 +190,12 @@ func TestLCDText_Rows(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Errorf("LCDText =\n%q\nwant\n%q", got, want)
 	}
-	if got := LCDText(Readings{nan, nan, nan, nan, nan}, told(tempunit.Fahrenheit), t0)[2]; got != "Smoker unplg        " {
+	// No Smoker reading: the row still names the unit the Food cells are in.
+	if got := LCDText(Readings{nan, nan, nan, nan, nan}, told(tempunit.Fahrenheit), t0)[2]; got != "Smoker unplg F      " {
 		t.Errorf("Smoker row with no reading = %q", got)
+	}
+	if got := LCDText(Readings{nan, 21, nan, nan, nan}, told(tempunit.Celsius), t0)[2]; got != "Smoker unplg C      " {
+		t.Errorf("°C Smoker row with no reading = %q", got)
 	}
 }
 
@@ -446,4 +454,15 @@ func TestShow_UnitChangeRedraws(t *testing.T) {
 		t.Fatalf("frames = %d; want 2 (the unit changed)", len(dev.frames))
 	}
 	golden(t, "unit-change", dev.frames[1])
+}
+
+// Lines with no status line (the Smoker and four Food Ports only) draw the
+// same frame as an empty status line, not a panic.
+func TestRender_NoStatusLine(t *testing.T) {
+	lines := OLEDText(Readings{225.4, 160.6, 99, -40, 800}, fahrenheit)
+	want := Render(lines)
+	got := Render(lines[:1+foodLines])
+	if !bytes.Equal(got.Pix, want.Pix) {
+		t.Error("Render without the status line differs from Render with an empty one")
+	}
 }

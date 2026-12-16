@@ -55,25 +55,22 @@ func LCDText(r Readings, u UnitState, now time.Time) []string {
 	return rows
 }
 
-// lcdSmokerRow is "Smoker 225 F". A unit not told this run adds a short note,
-// "Smoker 107 C last" or "Smoker 225 F dflt", and with no Smoker reading the
-// unit letter too, "Smoker unplg C last", so the row still says what the Food
-// cells are in. The widest, "Smoker unplg F dflt", is 19 characters.
+// lcdSmokerRow is "Smoker 225 F". With no Smoker reading it adds the unit
+// letter, "Smoker unplg C", so the row still says what the Food cells are in.
+// A unit not told this run adds a short note, "Smoker 107 C last" or
+// "Smoker unplg F dflt"; that one, the widest, is 19 characters.
 func lcdSmokerRow(tempF float64, u UnitState) string {
 	row := rtd.Format("Smoker", tempF, u.Unit)
-	var note string
-	switch u.Source {
-	case UnitLastKnown:
-		note = "last"
-	case UnitDefault:
-		note = "dflt"
-	default:
-		return row
-	}
 	if math.IsNaN(tempF) || math.IsInf(tempF, 0) {
 		row += " " + u.Unit.Symbol()
 	}
-	return row + " " + note
+	switch u.Source {
+	case UnitLastKnown:
+		return row + " last"
+	case UnitDefault:
+		return row + " dflt"
+	}
+	return row
 }
 
 // Draw writes the four rows.

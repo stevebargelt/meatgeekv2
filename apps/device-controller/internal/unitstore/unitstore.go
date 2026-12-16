@@ -99,11 +99,13 @@ func (s *Store) Set(u tempunit.Unit) error {
 	return nil
 }
 
-// writeFile replaces path through a temporary file and a rename, so a power
-// cut leaves the old unit or the new one, never half a file.
+// writeFile replaces path through a synced temporary file and a rename, so a
+// power cut leaves the old unit or the new one, never half a file. A failed
+// write leaves no temporary file behind.
 func writeFile(path, content string) error {
 	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, []byte(content), 0o600); err != nil {
+	if err := writeSynced(tmp, content); err != nil {
+		_ = os.Remove(tmp)
 		return err
 	}
 	if err := os.Rename(tmp, path); err != nil {
@@ -111,4 +113,16 @@ func writeFile(path, content string) error {
 		return err
 	}
 	return nil
+}
+
+// writeSynced writes content to path and syncs it to disk before closing.
+func writeSynced(path, content string) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	_, werr := f.WriteString(content)
+	// Sync, then Close, run whatever the write did; the first error is the one
+	// that matters, and any of them fails the save.
+	return errors.Join(werr, f.Sync(), f.Close())
 }
