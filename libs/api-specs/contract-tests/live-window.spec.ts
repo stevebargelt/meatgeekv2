@@ -1,3 +1,4 @@
+import * as fs from 'fs';
 import * as path from 'path';
 
 import { LIVE_WINDOW_INTERVALS } from '../src';
@@ -46,5 +47,33 @@ describe('the Live window in the contract (#955)', () => {
 
   it('is the value the package exports to the API', () => {
     expect(field(schema, 'enum')).toEqual([LIVE_WINDOW_INTERVALS]);
+  });
+});
+
+// #957: the iOS live panel reads the window from its bundled spec, where the
+// generator makes LiveWindowIntervals a one-case enum, and keeps no copy.
+describe('the iOS live panel reads the Live window from the contract (#957)', () => {
+  const IOS_MODEL = path.resolve(
+    __dirname,
+    '..',
+    '..',
+    '..',
+    'apps',
+    'ios',
+    'MeatGeekKit',
+    'Sources',
+    'MeatGeekKit',
+    'LivePanelModel.swift'
+  );
+  const source = fs.readFileSync(IOS_MODEL, 'utf8');
+
+  it('takes LivePanelModel.liveWindowIntervals from Components.Schemas.LiveWindowIntervals', () => {
+    expect(source).toMatch(
+      /static let liveWindowIntervals: Int = \{[^}]*Components\.Schemas\.LiveWindowIntervals\.allCases/
+    );
+  });
+
+  it('assigns no number to a Live-window constant', () => {
+    expect(source).not.toMatch(/(liveAfter|liveWindow)\w*\s*(:\s*\w+\s*)?=\s*\d/i);
   });
 });

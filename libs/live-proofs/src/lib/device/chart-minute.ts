@@ -67,9 +67,9 @@ export async function waitForFirstChartMinute(options: {
     throw new Error(`the claim's time is ${ahead} ms ahead of the clock it is waited on`);
   }
   const firstMinute = firstSafeChartMinute(options.claimedAt);
-  const waitMs = firstMinute - started;
-  if (waitMs <= 0) return { waitedMs: 0, firstMinute };
-  for (let left = waitMs; left > 0; left = firstMinute - clock.now()) {
+  // No wait when the clock is already at or past the first minute: the loop's
+  // guard is the only check (#1005; an early return here was the same check).
+  for (let left = firstMinute - started; left > 0; left = firstMinute - clock.now()) {
     await clock.sleep(left);
   }
   return { waitedMs: clock.now() - started, firstMinute };
