@@ -5,10 +5,13 @@
  * enrolled for. The child gets `MEATGEEK_DPS_ID_SCOPE`, `MEATGEEK_DEVICE_ID`,
  * `MEATGEEK_STATE_DIR` and, when given, `MEATGEEK_DPS_ENDPOINT`.
  *
- * {@link deviceCredential} reads one device's inputs; {@link simDeviceEnv} is
- * the one place a child's environment is built. Error messages name
- * variables, never their values.
+ * {@link deviceCredential} reads one device's inputs. #952: the child's
+ * environment is built by the Device driver (`simDeviceEnv` in
+ * `@meatgeekv2/live-proofs`). Error messages name variables, never their
+ * values.
  */
+
+import type { DeviceCredential } from '@meatgeekv2/live-proofs';
 
 /** The DPS ID scope every device uses. */
 export const DPS_ID_SCOPE_ENV = 'ACCEPTANCE_DPS_ID_SCOPE';
@@ -20,22 +23,6 @@ export const DPS_ENDPOINT_ENV = 'ACCEPTANCE_DPS_ENDPOINT';
  *  holds data-plane roles only, so the scripts cannot look either up in ARM. */
 export const DPS_HOST_ENV = 'ACCEPTANCE_DPS_HOST';
 export const IOT_HUB_HOST_ENV = 'ACCEPTANCE_IOT_HUB_HOST';
-
-/** The four variables simdevice reads. */
-const MEATGEEK_DPS_ENV = [
-  'MEATGEEK_DPS_ID_SCOPE',
-  'MEATGEEK_DPS_ENDPOINT',
-  'MEATGEEK_DEVICE_ID',
-  'MEATGEEK_STATE_DIR',
-] as const;
-
-/** A device simdevice runs as: its DPS identity. */
-export interface DeviceCredential {
-  readonly idScope: string;
-  readonly endpoint: string | undefined;
-  readonly deviceId: string;
-  readonly stateDir: string;
-}
 
 /** The runner inputs that name one device. */
 export interface DeviceInputs {
@@ -76,32 +63,4 @@ export function deviceCredential(env: Env, inputs: DeviceInputs): DeviceCredenti
     deviceId: valueOf(env, inputs.idVariable),
     stateDir,
   };
-}
-
-/**
- * The environment a simdevice child runs with: `base` (already stripped of
- * what no child may inherit), without any SIMDEVICE_* or MEATGEEK_* variable
- * of its own, plus the one device's DPS variables.
- */
-export function simDeviceEnv(
-  base: Readonly<NodeJS.ProcessEnv>,
-  credential: DeviceCredential
-): NodeJS.ProcessEnv {
-  const env = withoutDeviceInputs(base);
-  env['MEATGEEK_DPS_ID_SCOPE'] = credential.idScope;
-  env['MEATGEEK_DEVICE_ID'] = credential.deviceId;
-  env['MEATGEEK_STATE_DIR'] = credential.stateDir;
-  if (credential.endpoint !== undefined) env['MEATGEEK_DPS_ENDPOINT'] = credential.endpoint;
-  return env;
-}
-
-/** A copy of `base` without any SIMDEVICE_* variable or the MEATGEEK_* DPS
- *  variables: no child inherits a device input it was not handed. */
-export function withoutDeviceInputs(base: Readonly<NodeJS.ProcessEnv>): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = { ...base };
-  for (const name of Object.keys(env)) {
-    if (name.startsWith('SIMDEVICE_')) delete env[name];
-  }
-  for (const name of MEATGEEK_DPS_ENV) delete env[name];
-  return env;
 }
