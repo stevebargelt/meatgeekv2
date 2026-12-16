@@ -33,7 +33,7 @@ project lists its tsconfigs in `parserOptions.project`).
 
 In `api` and `web` the `lint` target then runs knip on the project's workspace in `knip.json`
 (`npx knip --no-config-hints --workspace <root>`), which fails on an export no other file imports. In
-`api-interfaces` and `api-specs` it runs knip over the whole repository (`npx knip --no-config-hints`), because the
+`api-interfaces`, `api-specs` and `live-proofs` it runs knip over the whole repository (`npx knip --no-config-hints`), because the
 apps import the libraries through tsconfig paths, not a `package.json` dependency, and a `--workspace` run does not
 see those imports. Their `src/index.ts` exports count (`includeEntryExports`), so a library type no app, spec or
 `web-e2e` file imports fails. `web-e2e` is in `knip.json` only as a consumer: every file is an entry, so its own
