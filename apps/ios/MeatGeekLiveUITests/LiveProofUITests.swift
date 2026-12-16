@@ -452,31 +452,35 @@ final class Proof {
         // #899: each poll logs the state; the wait turns the run loop, or
         // `state` never changes from `.runningForeground` (`turningRunLoop`).
         let home = Date()
-        var states: [String] = []
-        var reached = ""
-        // #978: a Home press once did nothing. Halfway through the bound, with
-        // the app still in the foreground, bring Springboard forward instead.
-        let (away, retriedAfter) = LivePoll.holds(
-            by: home.addingTimeInterval(LiveBound.background),
-            retryingOnceAt: home.addingTimeInterval(LiveBound.background / 2), from: home,
-            sleep: LivePoll.turningRunLoop,
-            retry: { after in
-                guard Self.stillForeground(reached) else { return false }
-                log("6b. Home again after \(String(format: "%.1f", after)) s: activating Springboard")
-                XCUIApplication(bundleIdentifier: "com.apple.springboard").activate()
+        var attempts = [Attempt(how: "Home", state: "")]
+        // #978, #1003: a Home press at times does nothing on CI's simulator,
+        // and once bringing Springboard forward did nothing either. Each
+        // third of the bound with the app still in the foreground, try the
+        // next escape: Springboard, then another app (Settings).
+        let bound = LiveBound.background
+        let (away, _) = LivePoll.holds(
+            by: home.addingTimeInterval(bound),
+            escalatingAt: Escape.allCases.indices.map { home.addingTimeInterval(bound * Double($0 + 1) / 3) },
+            from: home, sleep: LivePoll.turningRunLoop,
+            escalate: { index, after in
+                guard Self.stillForeground(attempts[attempts.count - 1].state) else { return false }
+                let escape = Escape.allCases[index]
+                let how = escape.attempt(after: after)
+                log("6b. still in the foreground: \(how)")
+                XCUIApplication(bundleIdentifier: escape.bundleID).activate()
+                attempts.append(Attempt(how: how, state: ""))
                 return true
             }
         ) {
             let state = self.app.state
             log("6b. \(LiveSteps.seconds(since: home)) s after Home, the app's state is \(Self.name(state))")
-            states.append(Self.name(state))
-            reached = Self.name(state)
+            attempts[attempts.count - 1].state = Self.name(state)
             return [.runningBackground, .runningBackgroundSuspended].contains(state)
         }
         guard away else {
-            throw LiveFailure(Self.notInBackground(states: states, retriedAfter: retriedAfter))
+            throw LiveFailure(Self.notInBackground(attempts))
         }
-        log(Self.homeAttempt(retriedAfter: retriedAfter, reached: reached))
+        log(Self.reachedBackground(attempts))
         try handshake.sayBackgrounded(at: Date())
         log("The app is in the background; the runner sends the burst")
 
@@ -602,26 +606,57 @@ final class Proof {
         Live.screenshot(app, "2c-panel-left-live")
     }
 
-    /// #978: step 6b's failure, after Home and, when it ran, Springboard's
-    /// activation halfway through the bound.
-    nonisolated static func notInBackground(states: [String], retriedAfter: TimeInterval?) -> String {
-        let attempts = retriedAfter.map { "Home, then Springboard activated after \(String(format: "%.1f", $0)) s" }
-            ?? "Home only"
-        return "6b. the app is not in the background \(Int(LiveBound.background)) s after Home "
-            + "(states: \(Set(states).sorted().joined(separator: ", ")); attempts: \(attempts))"
+    /// #1003: what step 6b tries after Home while the app stays in the
+    /// foreground, in order, each a third of `LiveBound.background` after
+    /// the last: bring Springboard forward, then open another installed app.
+    /// Bringing MeatGeek back is unchanged (`app.activate()`).
+    enum Escape: CaseIterable {
+        case springboard, settings
+
+        var bundleID: String {
+            switch self {
+            case .springboard: "com.apple.springboard"
+            case .settings: "com.apple.Preferences"
+            }
+        }
+
+        func attempt(after: TimeInterval) -> String {
+            let seconds = String(format: "%.1f", after)
+            return switch self {
+            case .springboard: "Springboard activated after \(seconds) s"
+            case .settings: "Settings opened after \(seconds) s"
+            }
+        }
     }
 
-    /// #978: step 6b brings Springboard forward only while the app's last
-    /// read state is `runningForeground` (a Home press that did nothing), not
-    /// for a state on its way out or `notRunning`.
+    /// #1003: one try of step 6b (Home, or an `Escape`) and the app's last
+    /// state read after it ("" when none was read before the next try).
+    struct Attempt: Equatable {
+        let how: String
+        var state: String
+    }
+
+    /// #978, #1003: step 6b's failure names each try and the state the app
+    /// was in after it.
+    nonisolated static func notInBackground(_ attempts: [Attempt]) -> String {
+        "6b. the app is not in the background \(Int(LiveBound.background)) s after Home (attempts: "
+            + attempts.map { "\($0.how) → \($0.state.isEmpty ? "no state read" : $0.state)" }
+            .joined(separator: "; ") + ")"
+    }
+
+    /// #978: step 6b escapes only while the app's last read state is
+    /// `runningForeground` (a try that did nothing), not for a state on its
+    /// way out or `notRunning`.
     nonisolated static func stillForeground(_ state: String) -> Bool {
         state == name(.runningForeground)
     }
 
-    /// #978: which attempt of step 6b moved the app, and the state it reached.
-    nonisolated static func homeAttempt(retriedAfter: TimeInterval?, reached: String) -> String {
-        let attempt = retriedAfter.map { "Home again after \(String(format: "%.1f", $0)) s" } ?? "the first Home"
-        return "6b. \(attempt) moved the app to \(reached)"
+    /// #978, #1003: step 6b's PASS line, which the run summary copies: which
+    /// try moved the app, and the state it reached.
+    nonisolated static func reachedBackground(_ attempts: [Attempt]) -> String {
+        guard let last = attempts.last else { return "PASS 6b. no try moved the app" }
+        let how = attempts.count == 1 ? "the first Home" : last.how
+        return "PASS 6b. the app reached the background: \(how) moved it to \(last.state)"
     }
 
     /// An app state as step 6b logs it.

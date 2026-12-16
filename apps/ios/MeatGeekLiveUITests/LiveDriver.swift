@@ -48,8 +48,9 @@ enum LiveBound {
     static let alert: TimeInterval = 5
     /// #879: from the Home press to the app's state reading background.
     /// The system moves it within a second; this is room for a slow CI
-    /// simulator.
-    static let background: TimeInterval = 10
+    /// simulator. #1003: a third of it each for Home, Springboard and
+    /// Settings (`LiveProofUITests.Escape`).
+    static let background: TimeInterval = 15
     /// #879: from writing `backgrounded` to the runner's `sent`: it notices
     /// within a second, waits until 2 s past the next whole minute (#891: the
     /// stored chart leaves out the claim's own minute; at most 62 s), stops
@@ -219,32 +220,36 @@ enum LivePoll {
         RunLoop.current.run(until: Date().addingTimeInterval(interval))
     }
 
-    /// #978: `holds`, and after each look that started at or after `retryAt`
-    /// found it false (before `deadline`), `retry` is offered the seconds
-    /// since `from`, until it once answers that it acted. The deadline does
-    /// not move. Returns whether it held and, when `retry` acted, those
-    /// seconds. Step 6b's Home press once did nothing: the app stayed
-    /// `runningForeground` the whole bound. `sleep` has no default: its one
-    /// caller reads `app.state`, which behind `Thread.sleep` never changes
-    /// (#899), so it must pass `turningRunLoop`.
+    /// #978, #1003: `holds`, escalating in order. Escalation `i` is offered
+    /// after each look that started at or after `escalateAt[i]` found it
+    /// false (before `deadline`), once escalations before it acted: `escalate`
+    /// gets `i` and the seconds since `from`, and answers whether it acted. A
+    /// declined escalation is offered again at the next look. The deadline
+    /// does not move. Returns whether it held and the seconds after `from` at
+    /// which each escalation acted. Step 6b's Home press does nothing on CI's
+    /// simulator at times, and so, once, did bringing Springboard forward
+    /// (#1003). `sleep` has no default: its one caller reads `app.state`,
+    /// which behind `Thread.sleep` never changes (#899), so it must pass
+    /// `turningRunLoop`.
     static func holds(
-        by deadline: Date, retryingOnceAt retryAt: Date, from: Date, every: TimeInterval = LiveBound.poll,
+        by deadline: Date, escalatingAt escalateAt: [Date], from: Date, every: TimeInterval = LiveBound.poll,
         now: () -> Date = { Date() }, sleep: (TimeInterval) -> Void,
-        retry: (TimeInterval) -> Bool,
+        escalate: (Int, TimeInterval) -> Bool,
         _ holds: () throws -> Bool
-    ) rethrows -> (held: Bool, retriedAfter: TimeInterval?) {
-        var retriedAfter: TimeInterval?
+    ) rethrows -> (held: Bool, escalatedAfter: [TimeInterval]) {
+        var escalatedAfter: [TimeInterval] = []
         var started = now()
         let held = try find(by: deadline, every: every, now: now, sleep: sleep, clearing: {
-            if retriedAfter == nil && started >= retryAt {
+            let next = escalatedAfter.count
+            if next < escalateAt.count && started >= escalateAt[next] {
                 let after = now().timeIntervalSince(from)
-                if retry(after) { retriedAfter = after }
+                if escalate(next, after) { escalatedAfter.append(after) }
             }
         }) { () -> Bool? in
             started = now()
             return try holds() ? true : nil
         } ?? false
-        return (held, retriedAfter)
+        return (held, escalatedAfter)
     }
 
     /// `find` for a condition: whether `holds` became true by `deadline`.
