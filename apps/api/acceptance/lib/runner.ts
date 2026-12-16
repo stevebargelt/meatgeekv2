@@ -3,8 +3,19 @@ import { readdirSync } from 'fs';
 import { join } from 'path';
 
 import { REQUEST_CHARGE_HEADER } from '../../src/shared/cosmos/request-charge';
-import { ClaimCodeLine, maskClaimCodes, NoClaimYet, readClaimCode } from './claim-code';
-import { clock } from './clock';
+import {
+  type ClaimCodeLine,
+  type DeviceCredential,
+  maskClaimCodes,
+  type NoClaimYet,
+  readClaimCode,
+  runProcess,
+  runSimDevice,
+  simDeviceEnv,
+  withoutDeviceInputs,
+} from '@meatgeekv2/live-proofs';
+
+import { clock, driverClock } from './clock';
 import { Contract, SPEC_PATH } from './contract';
 import {
   AcceptanceApi,
@@ -23,17 +34,13 @@ import {
 } from './proof';
 import {
   CHART_DEVICE_INPUTS,
-  DeviceCredential,
   deviceCredential,
   DPS_ENDPOINT_ENV,
   DPS_HOST_ENV,
   DPS_ID_SCOPE_ENV,
   IOT_HUB_HOST_ENV,
   SIM_DEVICE_INPUTS,
-  simDeviceEnv,
-  withoutDeviceInputs,
 } from './simdevice-env';
-import { spawnProcess } from './spawn';
 
 /**
  * HAR-11 — the live acceptance runner. Runs every proof group found in
@@ -214,106 +221,12 @@ export function makeRedactor(tokens: readonly string[]): (line: string) => strin
     maskClaimCodes(secrets.reduce((masked, secret) => masked.split(secret).join(REDACTED), line));
 }
 
-/** What a child process left behind: its exit, raw stdout and stderr (never
- *  logged as they are), and whether the time limit killed it. */
-interface ChildOutcome {
-  readonly exitCode: number | null;
-  readonly stdout: string;
-  readonly stderr: string;
-  readonly killedAfterMs?: number;
-  readonly durationMs: number;
-}
-
-/** Run `bin` with `args`. A run still going after `timeoutMs` (on the
- *  {@link clock}) is killed with SIGKILL and reports `killedAfterMs`.
- *  `what` names it if it cannot be started. */
-function spawnChild(
-  what: string,
-  bin: string,
-  args: readonly string[],
-  env: NodeJS.ProcessEnv,
-  timeoutMs: number
-): Promise<ChildOutcome> {
-  return new Promise((resolve, reject) => {
-    const started = clock().monotonic();
-    // stdio is piped, never inherited: nothing the child prints reaches the log raw.
-    const child = spawnProcess(bin, args, env);
-    const stdout: Buffer[] = [];
-    const stderr: Buffer[] = [];
-    child.stdout.on('data', (chunk: Buffer) => stdout.push(chunk));
-    child.stderr.on('data', (chunk: Buffer) => stderr.push(chunk));
-    let killed = false;
-    const cancelKill = clock().after(timeoutMs, () => {
-      killed = true;
-      child.kill('SIGKILL');
-    });
-    child.on('error', error => {
-      cancelKill();
-      const code = (error as NodeJS.ErrnoException).code;
-      reject(new Error(`${what} could not be started${code ? ` (${code})` : ''}`));
-    });
-    child.on('close', exitCode => {
-      cancelKill();
-      resolve({
-        exitCode,
-        stdout: Buffer.concat(stdout).toString('utf8'),
-        stderr: Buffer.concat(stderr).toString('utf8'),
-        ...(killed && exitCode === null ? { killedAfterMs: timeoutMs } : {}),
-        durationMs: Math.round(clock().monotonic() - started),
-      });
-    });
-  });
-}
-
 /** The first non-empty line of `text`, trimmed. */
 function firstLine(text: string): string | undefined {
   return text
     .split('\n')
     .find(line => line.trim() !== '')
     ?.trim();
-}
-
-/** The last non-empty line of `text`, trimmed. */
-function lastLine(text: string): string | undefined {
-  return text
-    .split('\n')
-    .filter(line => line.trim() !== '')
-    .pop()
-    ?.trim();
-}
-
-/** Run `bin` with `args`, reducing its output to a {@link SimDeviceRun}. */
-async function runChild(
-  bin: string,
-  args: readonly string[],
-  env: NodeJS.ProcessEnv,
-  redact: (line: string) => string,
-  timeoutMs: number
-): Promise<{ readonly run: SimDeviceRun; readonly durationMs: number }> {
-  const outcome = await spawnChild('simdevice', bin, args, env, timeoutMs);
-  const messages: unknown[] = [];
-  let unparsedLines = 0;
-  for (const line of outcome.stdout.split('\n')) {
-    if (line.trim() === '') continue;
-    try {
-      messages.push(JSON.parse(line));
-    } catch {
-      unparsedLines += 1;
-    }
-  }
-  const first = firstLine(outcome.stderr);
-  const last = lastLine(outcome.stderr);
-  return {
-    run: {
-      exitCode: outcome.exitCode,
-      messages,
-      unparsedLines,
-      stderrFirstLine: first === undefined ? undefined : redact(first),
-      ...(last === undefined ? {} : { stderrLastLine: redact(last) }),
-      ...(outcome.killedAfterMs !== undefined ? { killedAfterMs: outcome.killedAfterMs } : {}),
-    },
-    durationMs: outcome.durationMs,
-  };
 }
 
 export async function runAcceptance(options: RunOptions): Promise<RunResult> {
@@ -457,12 +370,15 @@ export async function runAcceptance(options: RunOptions): Promise<RunResult> {
       const label = deviceLabel(device);
       lastExec = { label };
       const credential = credentialOf(device);
-      const { run, durationMs } = await runChild(
+      const { run, durationMs } = await runSimDevice(
         simdeviceBin,
         args,
         simDeviceEnv(baseChildEnv, credential),
-        redact,
-        simOptions?.timeoutMs ?? SIMDEVICE_TIMEOUT_MS
+        {
+          redact,
+          timeoutMs: simOptions?.timeoutMs ?? SIMDEVICE_TIMEOUT_MS,
+          clock: driverClock(),
+        }
       );
       // #688: a proof may send requests while the run sends (history-cookid);
       // the run's exit is then the last thing that happened, so a failure
@@ -485,7 +401,7 @@ export async function runAcceptance(options: RunOptions): Promise<RunResult> {
       const started = clock().monotonic();
       let line: ClaimCodeLine | NoClaimYet;
       try {
-        line = await readClaimCode(simdeviceBin, credential.stateDir);
+        line = await readClaimCode(simdeviceBin, credential.stateDir, driverClock());
         lastExec.exitCode = line.state === 'no-claim-yet' ? 3 : 0;
       } catch (error) {
         lastExec.exitCode = (error as { exitCode?: number | null }).exitCode ?? null;
@@ -512,12 +428,13 @@ export async function runAcceptance(options: RunOptions): Promise<RunResult> {
       }
       const scriptEnv = withoutDeviceInputs(baseChildEnv);
       const fullArgs = [...args, '--auth-type', 'login', '--dps', dpsHost, '--hub', hubHost];
-      const outcome = await spawnChild(
+      const outcome = await runProcess(
         script,
         join(options.deviceScriptsDir ?? DEVICE_SCRIPTS_DIR, script),
         fullArgs,
         scriptEnv,
-        DEVICE_SCRIPT_TIMEOUT_MS
+        DEVICE_SCRIPT_TIMEOUT_MS,
+        driverClock()
       );
       lastExec.exitCode = outcome.exitCode;
       const resultLine = firstLine(outcome.stdout);

@@ -710,9 +710,14 @@ describe('ios-live-proof: the app request log (#656)', () => {
     expect(fileName).toBe('meatgeek-requests.log');
     expect(runner).toContain('xcrun simctl get_app_container "$udid" com.meatgeek.ios data');
     expect(runner).toContain(`"$container/Library/Caches/${fileName}"`);
-    expect(runner).toContain("sed 's/^/app-request: /'");
+    // #954: each line masked by the Device driver's redact, then prefixed.
+    expect(runner).toContain('"${driver_cmd[@]}" redact <"$requests"');
+    expect(runner).toContain('print("app-request: " + json.loads(line)["text"])');
     const print = runner.indexOf('if [ "$test_rc" -ne 0 ]; then');
-    expect(print).toBeGreaterThan(runner.indexOf('exec xcodebuild test-without-building'));
+    // After the test run itself (its result bundle line), which must be there.
+    const testRun = runner.indexOf('-resultBundlePath "$RESULT_BUNDLE" 2>&1 | tee "$out"');
+    expect(testRun).toBeGreaterThan(-1);
+    expect(print).toBeGreaterThan(testRun);
     expect(print).toBeLessThan(runner.indexOf('exit "$test_rc"'));
   });
 

@@ -7,6 +7,9 @@
 //   reportFindings(plan, reports)     StrykerJS and Gremlins JSON report(s) + plan
 //                                     -> findings and a summary
 //   renderComment(plan, result)       -> the pull-request comment body
+//   failsCheck(finding)               -> whether a finding fails the check (#975)
+//   parseGoEquivalents(markdown)      -> the Go equivalent-mutant tables of
+//                                        docs/development/mutation-testing.md
 
 /**
  * The projects the mutation check covers, in rollout order (#409). One list.
@@ -234,15 +237,16 @@ export function planFromDiff(diffText, projects = COVERED_PROJECTS) {
  * StrykerJS mutant statuses (mutation-testing-elements schema) and what each
  * counts as here. Killed and Timeout: a test noticed. Survived: no test that
  * ran failed. NoCoverage: no test ran the line. CompileError and RuntimeError:
- * the mutant was invalid and says nothing about the tests. Ignored and Pending
- * are not counted.
+ * the mutant was invalid and says nothing about the tests. Pending is not
+ * counted; Ignored is read by ignoredKind.
  *
  * A Survived mutant the report marks `static: true` counts as `static`, not
  * survived (#965). Its code runs when the module loads (a module-level
  * constant), and with `ignoreStatic` on, StrykerJS runs only the tests it saw
  * load the module inside a test: a spec that imports the module at file load,
  * the usual way, is attributed to no test and never runs against the mutant.
- * So a static survivor says nothing about whether a test pins the line.
+ * So a static survivor says nothing about whether a test pins the line, and
+ * the score leaves it out.
  */
 const STATUS_KIND = {
   Killed: 'killed',
@@ -254,17 +258,126 @@ const STATUS_KIND = {
 };
 
 /**
+ * StrykerJS's reason for a `// Stryker disable` comment that gives none
+ * (@stryker-mutator/instrumenter, directive-bookkeeper.js DEFAULT_REASON).
+ */
+export const NO_REASON = 'Ignored using a comment';
+
+/**
+ * What an Ignored StrykerJS mutant counts as (#975), from its statusReason:
+ * - `ignoreStatic` left it out (`Static mutant (and "ignoreStatic" was
+ *   enabled)`): not counted, as before;
+ * - a disable comment with no reason (NO_REASON, or no statusReason at all):
+ *   `unexplained`, a finding that fails the check;
+ * - any other reason: `suppressed`, listed with its reason, never failing,
+ *   when its comment names the mutator (namesMutator); `unexplained` when not.
+ */
+function ignoredKind(statusReason) {
+  const reason = typeof statusReason === 'string' ? statusReason.trim() : '';
+  if (/^Static mutant\b/.test(reason)) return undefined;
+  if (reason === '' || reason === NO_REASON) return 'unexplained';
+  return 'suppressed';
+}
+
+/** A `Stryker disable` or `restore` comment: its verb, `next-line`, and its mutator list. */
+const DIRECTIVE = /Stryker\s+(disable|restore)\s+(next-line\s+)?([^:*\n]*?)\s*(?::|\*\/|$)/;
+
+/**
+ * Whether the comment that ignores a mutant starting on `line` of `source`
+ * names its mutator, as the standards ask (#975): `Stryker disable next-line
+ * <Mutator>: <reason>` in the comments right above the line (Stryker reads
+ * every leading comment of the node, so blank and other comment lines may sit
+ * between), or a `Stryker disable <Mutator>: <reason>` above it that a
+ * `Stryker restore` below it ends (never file-wide). Names match without case,
+ * as Stryker's do. `all` names no mutator, and a report with no source cannot
+ * show the comment: both fail the check.
+ */
+export function namesMutator(source, line, mutator) {
+  if (typeof source !== 'string' || !Number.isInteger(line) || !mutator) return false;
+  const lines = source.split('\n');
+  const want = mutator.toLowerCase();
+  const names = d => d[3].split(',').map(s => s.trim().toLowerCase());
+  for (let i = line - 2; i >= 0; i--) {
+    const d = DIRECTIVE.exec(lines[i]);
+    if (d?.[1] === 'disable' && d[2] && names(d).includes(want)) return true;
+    if (!/^\s*(\/\/|\/\*|\*|\{\/\*|$)/.test(lines[i])) break;
+  }
+  for (let i = line - 2; i >= 0; i--) {
+    const d = DIRECTIVE.exec(lines[i]);
+    if (!d || d[2]) continue;
+    const listed = names(d);
+    if (listed.includes('all') && !listed.includes(want)) return false;
+    if (!listed.includes(want)) continue;
+    if (d[1] === 'restore') return false;
+    return lines.slice(line).some(l => {
+      const r = DIRECTIVE.exec(l);
+      return r?.[1] === 'restore' && !r[2] && names(r).some(n => n === want || n === 'all');
+    });
+  }
+  return false;
+}
+
+/**
+ * A finding: a mutant on a changed line no test noticed. `status` is
+ * NoCoverage (no test ran the line), Survived (tests ran it, none failed) or
+ * Ignored (a disable comment that gives no reason). `static` marks a
+ * survivor StrykerJS made static: it ran only the tests that load the module
+ * inside a test, not every test file, so it cannot credit the tests that pin
+ * it (#965). Every finding fails the check except a static one (failsCheck).
+ *
  * @typedef {{
- *   project: string, file: string, line: number, status: 'NoCoverage' | 'Survived' | 'Static',
- *   mutator: string, original: string, mutated: string
+ *   project: string, file: string, line: number,
+ *   status: 'NoCoverage' | 'Survived' | 'Ignored',
+ *   mutator: string, original: string, mutated: string, static?: true
  * }} Finding
  * @typedef {{
+ *   project: string, file: string, line: number, mutator: string, reason: string
+ * }} Suppression
+ * @typedef {{
  *   mutants: number, killed: number, timeout: number, survived: number,
- *   uncovered: number, invalid: number, static: number, score: number | null,
- *   runtimeMs: number | null,
- *   missing: string[]
+ *   uncovered: number, invalid: number, score: number | null, runtimeMs: number | null,
+ *   missing: string[], failing: number, static: number, suppressed: number
  * }} Summary
  */
+
+/**
+ * Whether a finding fails the pull request's check (#975): every finding but
+ * a static survivor, which is listed only.
+ * @param {Finding} finding
+ */
+export function failsCheck(finding) {
+  return finding.static !== true;
+}
+
+/**
+ * The Go equivalent-mutant tables of docs/development/mutation-testing.md:
+ * under a `### \`apps/<module>/<package>\`` heading, rows of
+ * `| \`file.go:line\` | \`MUTATOR\`, ... | reason |`. Gremlins has no
+ * suppression comment, so a row there is a Go mutant's suppression (#975).
+ * Any other heading ends a package's table.
+ *
+ * @param {string} markdown
+ * @returns {{ file: string, line: number, mutators: string[], reason: string }[]}
+ */
+export function parseGoEquivalents(markdown) {
+  const out = [];
+  let dir = null;
+  for (const raw of String(markdown).split('\n')) {
+    const line = raw.trim();
+    if (line.startsWith('#')) {
+      dir = /^###\s+`(apps\/[^`]+?)\/?`\s*(\(.*\))?$/.exec(line)?.[1] ?? null;
+      continue;
+    }
+    if (!dir) continue;
+    const row = /^\|\s*`([^`:]+\.go):(\d+)`\s*\|([^|]*)\|(.*)\|$/.exec(line);
+    if (!row) continue;
+    const mutators = [...row[3].matchAll(/`([A-Z][A-Z_]+)`/g)].map(m => m[1]);
+    const reason = row[4].trim();
+    if (mutators.length === 0 || reason === '') continue;
+    out.push({ file: `${dir}/${row[1]}`, line: Number(row[2]), mutators, reason });
+  }
+  return out;
+}
 
 /** The text a mutant's location covers in its file's source. */
 function sliceSource(source, loc) {
@@ -366,8 +479,13 @@ export function gremlinsCode(sourceLine, column, type) {
  * One mutant on a planned file, whichever tool made it.
  * @typedef {{
  *   file: string, line: number, column: number, kind: string | undefined,
- *   status: string, mutator: string, original: string, mutated: string
+ *   status: string, mutator: string, original: string, mutated: string,
+ *   static: boolean, reason: string
  * }} Mutant
+ * `kind` adds two to STATUS_KIND's: `suppressed` (a StrykerJS disable comment
+ * with a reason, or a Go row in the equivalent-mutant tables) and
+ * `unexplained` (a disable comment with no reason, or naming no mutator). `reason` is the
+ * suppression's.
  */
 
 /**
@@ -392,16 +510,24 @@ function strykerMutants(planned, report, rangesOf) {
     if (!rangesOf.has(file)) continue;
     reported.add(file);
     for (const m of entry.mutants ?? []) {
-      const isStatic = m.status === 'Survived' && m.static === true;
+      let kind = m.status === 'Ignored' ? ignoredKind(m.statusReason) : STATUS_KIND[m.status];
+      if (
+        kind === 'suppressed' &&
+        !namesMutator(entry.source, m.location?.start?.line, m.mutatorName)
+      ) {
+        kind = 'unexplained';
+      }
       mutants.push({
         file,
         line: m.location?.start?.line,
         column: m.location?.start?.column ?? 0,
-        kind: isStatic ? 'static' : STATUS_KIND[m.status],
-        status: isStatic ? 'Static' : m.status,
+        kind,
+        status: m.status,
         mutator: m.mutatorName ?? '',
         original: sliceSource(entry.source, m.location),
         mutated: m.replacement ?? '',
+        static: m.static === true,
+        reason: typeof m.statusReason === 'string' ? m.statusReason.trim() : '',
       });
     }
   }
@@ -413,9 +539,11 @@ function strykerMutants(planned, report, rangesOf) {
  * root, so file names are relative to it) as mutants on the planned files.
  * Its findings take StrykerJS's status names (NoCoverage, Survived), so the
  * comment and the review agent read one vocabulary. `sources` (repo-relative
- * path -> text) gives the code each finding shows.
+ * path -> text) gives the code each finding shows. A lived or uncovered
+ * mutant that `equivalents` (parseGoEquivalents) lists by file, line and
+ * mutator is `suppressed`, with the table's reason.
  */
-function gremlinsMutants(planned, report, rangesOf, sources) {
+function gremlinsMutants(planned, report, rangesOf, sources, equivalents) {
   if (!Array.isArray(report.files) || typeof report.go_module !== 'string') {
     throw new Error(
       `the ${planned.project} report has no "go_module" and "files" list: not a Gremlins JSON report`
@@ -433,14 +561,22 @@ function gremlinsMutants(planned, report, rangesOf, sources) {
     for (const m of entry.mutations ?? []) {
       const kind = GREMLINS_STATUS_KIND[m.status];
       const code = gremlinsCode(lines?.[m.line - 1], m.column, m.type);
+      const equivalent =
+        kind === 'survived' || kind === 'uncovered'
+          ? equivalents.find(
+              e => e.file === file && e.line === m.line && e.mutators.includes(m.type)
+            )
+          : undefined;
       mutants.push({
         file,
         line: m.line,
         column: m.column ?? 0,
-        kind,
+        kind: equivalent ? 'suppressed' : kind,
         status: FINDING_STATUS[kind] ?? m.status,
         mutator: m.type ?? '',
         ...code,
+        static: false,
+        reason: equivalent?.reason ?? '',
       });
     }
   }
@@ -455,19 +591,31 @@ function gremlinsMutants(planned, report, rangesOf, sources) {
  * planned project's report: a StrykerJS JSON report, or a Gremlins JSON
  * report for a `gremlins` project. A mutant is on a changed line when the
  * line it starts on is in a planned range of its file. Uncovered findings
- * come first, then survivors, then static survivors (#965); each group by
- * file, line and column.
+ * come first, then suppressions with no reason, survivors and static
+ * survivors; each group by file, line and column. Suppressed mutants are not
+ * counted as mutants; they come back as `suppressions`, so the comment names
+ * each reason.
  *
  * @param {Plan} plan
  * @param {Record<string, any>} reports project name -> parsed report
- * @param {{ projects?: CoveredProject[], sources?: Record<string, string> }} [options]
+ * @param {{
+ *   projects?: CoveredProject[], sources?: Record<string, string>,
+ *   goEquivalents?: ReturnType<typeof parseGoEquivalents>
+ * }} [options]
  *   `sources`: repo-relative path -> file text, for the code a Gremlins
- *   finding shows (a StrykerJS report carries its own).
- * @returns {{ findings: Finding[], summary: Summary }}
+ *   finding shows (a StrykerJS report carries its own). `goEquivalents`: the
+ *   Go equivalent-mutant tables, Gremlins' suppressions.
+ * @returns {{ findings: Finding[], suppressions: Suppression[], summary: Summary }}
  */
-export function reportFindings(plan, reports, { projects = COVERED_PROJECTS, sources = {} } = {}) {
+export function reportFindings(
+  plan,
+  reports,
+  { projects = COVERED_PROJECTS, sources = {}, goEquivalents = [] } = {}
+) {
   /** @type {(Finding & { column: number })[]} */
   const findings = [];
+  /** @type {Suppression[]} */
+  const suppressions = [];
   const counts = {
     mutants: 0,
     killed: 0,
@@ -492,7 +640,7 @@ export function reportFindings(plan, reports, { projects = COVERED_PROJECTS, sou
     const rangesOf = new Map(planned.files.map(f => [f.path, f.ranges]));
     const read =
       covered && toolOf(covered) === 'gremlins'
-        ? gremlinsMutants(planned, report, rangesOf, sources)
+        ? gremlinsMutants(planned, report, rangesOf, sources, goEquivalents)
         : strykerMutants(planned, report, rangesOf);
     if (read.runtimeMs !== null) runtimeMs = (runtimeMs ?? 0) + read.runtimeMs;
     const skipped = [];
@@ -500,9 +648,19 @@ export function reportFindings(plan, reports, { projects = COVERED_PROJECTS, sou
       if (!Number.isInteger(m.line) || !inRanges(m.line, rangesOf.get(m.file))) continue;
       if (m.kind === 'skipped') skipped.push(`${m.file}:${m.line}`);
       if (!m.kind || m.kind === 'skipped') continue;
-      counts.mutants++;
-      counts[m.kind]++;
-      if (m.kind !== 'uncovered' && m.kind !== 'survived' && m.kind !== 'static') continue;
+      if (m.kind === 'suppressed') {
+        const { file, line, mutator, reason } = m;
+        suppressions.push({ project: planned.project, file, line, mutator, reason });
+        continue;
+      }
+      // A static survivor counts as static, not survived (#965), and leaves
+      // the score like an invalid mutant: it says nothing about the tests.
+      const isStatic = m.kind === 'survived' && m.static;
+      if (m.kind !== 'unexplained') {
+        counts.mutants++;
+        counts[isStatic ? 'static' : m.kind]++;
+      }
+      if (m.kind !== 'uncovered' && m.kind !== 'survived' && m.kind !== 'unexplained') continue;
       findings.push({
         project: planned.project,
         file: m.file,
@@ -512,6 +670,7 @@ export function reportFindings(plan, reports, { projects = COVERED_PROJECTS, sou
         mutator: m.mutator,
         original: m.original,
         mutated: m.mutated,
+        ...(isStatic ? { static: /** @type {true} */ (true) } : {}),
       });
     }
     // Gremlins skips a mutant outside the lines its own `git diff` found. One
@@ -525,8 +684,10 @@ export function reportFindings(plan, reports, { projects = COVERED_PROJECTS, sou
     }
     for (const f of planned.files) if (!read.reported.has(f.path)) missing.push(f.path);
   }
-  const RANK = { NoCoverage: 0, Survived: 1, Static: 2 };
-  const rank = f => RANK[f.status];
+  const RANK = { NoCoverage: 0, Ignored: 1, Survived: 2 };
+  const rank = f => (f.static ? 3 : RANK[f.status]);
+  const byPlace = (a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : 0) || a.line - b.line;
+  suppressions.sort((a, b) => byPlace(a, b) || (a.mutator < b.mutator ? -1 : 1));
   findings.sort(
     (a, b) =>
       rank(a) - rank(b) ||
@@ -534,32 +695,30 @@ export function reportFindings(plan, reports, { projects = COVERED_PROJECTS, sou
       a.line - b.line ||
       a.column - b.column
   );
-  // A static survivor is left out, like an invalid mutant: it says nothing
-  // about the tests either way.
   const detected = counts.killed + counts.timeout;
   const valid = detected + counts.survived + counts.uncovered;
   return {
     findings: findings.map(({ column, ...f }) => f),
+    suppressions,
     summary: {
       ...counts,
       score: valid === 0 ? null : Math.round((detected / valid) * 1000) / 10,
       runtimeMs,
       missing,
+      failing: findings.filter(failsCheck).length,
+      suppressed: suppressions.length,
     },
   };
 }
 
 /** Escapes text for an HTML <code> inside a Markdown table cell. */
-function cell(text) {
-  return oneLine(text)
+function cell(text, max = 80) {
+  return oneLine(text, max)
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
     .replace(/\|/g, '&#124;');
 }
-
-/** A finding's status as the comment's Status column shows it. */
-const ROW_STATUS = { NoCoverage: 'uncovered', Survived: 'survived', Static: 'static' };
 
 /** `1m 05s`, `42s`, or `unknown`. */
 export function formatRuntime(ms) {
@@ -569,21 +728,28 @@ export function formatRuntime(ms) {
 }
 
 const HOW_TO =
-  'Each finding is a change no test noticed: add a test that fails on it, or, for an equivalent ' +
-  'mutant (one that behaves exactly like the original), suppress it with a `// Stryker disable next-line` ' +
-  'comment that gives the reason.';
-
-/** What a static row means and how to act on it (#965). */
-const STATIC_NOTE =
-  'Static: the line runs when its module loads (a module-level constant), and StrykerJS ran only ' +
-  'the tests that load the module inside a test, not the spec that imports it at file load, so ' +
-  'it cannot tell whether a test pins the line. Make the change by hand and run the spec: if a ' +
-  'test fails, nothing to do; if none does, add one.';
+  'Each finding is a change no test noticed: add a test that fails on it, or, only for an equivalent ' +
+  'mutant (one that behaves exactly like the original), suppress it with ' +
+  '`// Stryker disable next-line <Mutator>: <why it is equivalent>`. A suppression with no reason, ' +
+  'or whose comment names no mutator (`all`), fails the check too.';
 
 /** Gremlins 0.6 has no suppression comment. */
 const HOW_TO_GO =
-  'Gremlins (Go) has no suppression comment: for an equivalent Go mutant, give the file, line and ' +
-  'reason in the review instead.';
+  'Gremlins (Go) has no suppression comment: an equivalent Go mutant gets a row (file and line, ' +
+  "mutator, reason) in its package's table in `docs/development/mutation-testing.md`, which this " +
+  'check reads.';
+
+const STATIC_NOTE =
+  'A static survivor is a mutant StrykerJS ran only against the tests that load its module inside a ' +
+  'test, not every test file, so it cannot credit a test that pins the value (#965). It is listed and ' +
+  'does not fail the check. Its line runs when its module loads (a module-level constant): make the ' +
+  'change by hand and run the spec: if a test fails, nothing to do; if none does, add one.';
+
+const STATUS_LABEL = {
+  NoCoverage: 'uncovered',
+  Survived: 'survived',
+  Ignored: 'suppressed, no reason or no mutator named',
+};
 
 /** The names of the tools the plan's projects run, in plan order: `StrykerJS and Gremlins`. */
 function toolNames(plan, projects) {
@@ -597,12 +763,15 @@ function toolNames(plan, projects) {
 }
 
 /**
- * The pull-request comment body. Starts with COMMENT_MARKER. Three shapes:
- * nothing to mutate (an empty plan), no findings, and findings (uncovered
- * first, at most `cap`, the rest counted).
+ * The pull-request comment body. Starts with COMMENT_MARKER, then whether the
+ * check passes or fails (#975). Three shapes: nothing to mutate (an empty
+ * plan), no findings, and findings (those that fail first, at most `cap`, the
+ * rest counted), each marked **fails** or listed. Then the suppressions, each
+ * with its reason.
  *
  * @param {Plan} plan
- * @param {{ findings: Finding[], summary: Summary } | null} result null when the plan is empty
+ * @param {{ findings: Finding[], suppressions?: Suppression[], summary: Summary } | null} result
+ *   null when the plan is empty
  * @param {{ cap?: number, projects?: CoveredProject[] }} [options]
  */
 export function renderComment(
@@ -613,13 +782,28 @@ export function renderComment(
   const out = [COMMENT_MARKER, '## Mutation testing: changed lines', ''];
   if (plan.projects.length === 0 || !result) {
     out.push(
-      `Nothing to mutate: this pull request changes no non-test source in a covered project ` +
-        `(${projects.map(p => `\`${p.root}\``).join(', ')}).`
+      `**This check passes.** Nothing to mutate: this pull request changes no non-test source in a ` +
+        `covered project (${projects.map(p => `\`${p.root}\``).join(', ')}).`
     );
     return out.join('\n') + '\n';
   }
   const { findings, summary } = result;
+  const suppressions = result.suppressions ?? [];
   const s = summary;
+  const failing = findings.filter(failsCheck);
+  const statics = findings.length - failing.length;
+  if (failing.length > 0) {
+    out.push(
+      `**This check fails:** ${failing.length} mutant(s) on changed lines, marked **fails** below.`,
+      ''
+    );
+  } else {
+    out.push(
+      '**This check passes.**' +
+        (statics > 0 ? ` ${statics} static survivor(s) are listed and do not fail it.` : ''),
+      ''
+    );
+  }
   const scope = plan.projects.map(p => `\`${p.project}\``).join(', ');
   const missing = s.missing ?? [];
   const tools = toolNames(plan, projects);
@@ -633,7 +817,10 @@ export function renderComment(
     );
   }
   const detected = s.killed + s.timeout;
-  if (s.mutants === 0 && missing.length > 0) {
+  const suppressedOnly = findings.length + suppressions.length > 0;
+  if (s.mutants === 0 && suppressedOnly) {
+    out.push(`No mutants ran on the changed lines in ${scope}: every one is suppressed.`);
+  } else if (s.mutants === 0 && missing.length > 0) {
     out.push(`No mutants on the changed lines in ${scope} that the report has.`);
   } else if (s.mutants === 0) {
     out.push(`No mutants: the changed lines in ${scope} gave ${tools} nothing to mutate.`);
@@ -664,23 +851,43 @@ export function renderComment(
   );
   if (findings.length > 0) {
     const shown = findings.slice(0, cap);
-    out.push('', '| Status | File | Line | Original | Mutated |', '|---|---|---|---|---|');
+    out.push(
+      '',
+      '| Check | Status | File | Line | Mutator | Original | Mutated |',
+      '|---|---|---|---|---|---|---|'
+    );
     for (const f of shown) {
+      const status = f.static ? 'static survivor' : STATUS_LABEL[f.status];
       out.push(
-        `| ${ROW_STATUS[f.status]} | \`${f.file}\` | ${f.line} | ` +
-          `<code>${cell(f.original)}</code> | <code>${cell(f.mutated)}</code> |`
+        `| ${failsCheck(f) ? '**fails**' : 'listed'} | ${status} | \`${f.file}\` | ${f.line} | ` +
+          `${cell(f.mutator)} | <code>${cell(f.original)}</code> | <code>${cell(f.mutated)}</code> |`
       );
     }
     const rest = findings.length - shown.length;
     if (rest > 0)
       out.push('', `…and ${rest} more not shown. The full list is in the run's artifacts.`);
-    // HOW_TO speaks of changes no test noticed: a static row is not one.
-    if (findings.some(f => f.status !== 'Static')) out.push('', HOW_TO);
-    if (findings.some(f => f.status === 'Static')) out.push('', STATIC_NOTE);
+    // HOW_TO speaks of changes no test noticed: a static survivor is not one.
+    if (failing.length > 0) out.push('', HOW_TO);
     const goFinding = findings.some(
       f => toolOf(projects.find(p => p.name === f.project) ?? {}) === 'gremlins'
     );
     if (goFinding) out.push('', HOW_TO_GO);
+    if (statics > 0) out.push('', STATIC_NOTE);
+  }
+  if (suppressions.length > 0) {
+    const shown = suppressions.slice(0, cap);
+    out.push(
+      '',
+      `Suppressed: ${suppressions.length}, each an equivalent mutant with its reason; none fails the check.`,
+      '',
+      '| File | Line | Mutator | Reason |',
+      '|---|---|---|---|'
+    );
+    for (const x of shown) {
+      out.push(`| \`${x.file}\` | ${x.line} | ${cell(x.mutator)} | ${cell(x.reason, 200)} |`);
+    }
+    const rest = suppressions.length - shown.length;
+    if (rest > 0) out.push('', `…and ${rest} more not shown.`);
   }
   return out.join('\n') + '\n';
 }

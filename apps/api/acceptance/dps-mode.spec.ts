@@ -2,7 +2,6 @@
 import { once } from 'events';
 import { chmodSync, writeFileSync } from 'fs';
 import { join } from 'path';
-import { ClaimCodeError, readClaimCode } from './lib/claim-code';
 import type { ProofGroup } from './lib/proof';
 import { makeRedactor } from './lib/runner';
 import { CHART } from './proofs/volume-cook-chart.proof';
@@ -230,110 +229,6 @@ describe('DPS mode (HAR-138)', () => {
       }
       expect(currentStub().requests).toHaveLength(0);
       expect(spawnSpy).not.toHaveBeenCalled();
-    });
-  });
-
-  describe('readClaimCode', () => {
-    const STATE = '/state/claim-dir';
-    /** A fake simdevice that checks its arguments, then prints `out`, writes
-     *  `err` and exits `code`. */
-    const claimBin = (name: string, out: string, err: string, code: number) =>
-      script(
-        `simdevice-claim-${name}`,
-        `const args = process.argv.slice(2);
-if (JSON.stringify(args) !== ${JSON.stringify(JSON.stringify(['claim-code', '--state-dir', STATE]))}) {
-  process.stderr.write('unexpected arguments ' + JSON.stringify(args) + '\\n');
-  process.exit(2);
-}
-process.stdout.write(${JSON.stringify(out)});
-process.stderr.write(${JSON.stringify(err)});
-process.exitCode = ${code};`
-      );
-
-    it.each([
-      [
-        'unclaimed',
-        {
-          deviceId: 'sim-1',
-          state: 'unclaimed',
-          claimCode: CLAIM_CODE,
-          expiresAt: '2026-11-19T18:00:00Z',
-        },
-      ],
-      ['claimed', { deviceId: 'sim-1', state: 'claimed' }],
-      ['expired', { deviceId: 'sim-1', state: 'expired' }],
-    ])('parses the %s line', async (state, line) => {
-      const bin = claimBin(state, `${JSON.stringify(line)}\n`, '', 0);
-      await expect(readClaimCode(bin, STATE)).resolves.toEqual(line);
-    });
-
-    it('gives the child only PATH and HOME', async () => {
-      const bin = claimBin(
-        'env',
-        `${JSON.stringify({ deviceId: 'sim-1', state: 'claimed' })}\n`,
-        '',
-        0
-      );
-      await readClaimCode(bin, STATE);
-      expect(Object.keys(spawnedEnvs()[0]).sort()).toEqual(['HOME', 'PATH']);
-    });
-
-    it('is "no claim yet" on exit 3', async () => {
-      const bin = claimBin('none', '', 'simdevice claim-code: open claim.json: no such file\n', 3);
-      await expect(readClaimCode(bin, STATE)).resolves.toEqual({ state: 'no-claim-yet' });
-    });
-
-    it('throws on another exit with the code and stderr, and never stdout', async () => {
-      const stdout = `{"deviceId":"sim-1","state":"unclaimed","claimCode":"${CLAIM_CODE}"} STDOUT-MARKER\n`;
-      const bin = claimBin('fail', stdout, `boom: read ${CLAIM_CODE} failed\n`, 1);
-
-      const error = await readClaimCode(bin, STATE).catch((e: unknown) => e);
-      expect(error).toBeInstanceOf(ClaimCodeError);
-      const failure = error as ClaimCodeError;
-      expect(failure.exitCode).toBe(1);
-      expect(failure.message).toBe('simdevice claim-code exited 1: boom: read [redacted] failed');
-      expect(failure.stderr).toBe('boom: read [redacted] failed');
-      for (const text of [failure.message, failure.stderr, String(failure.stack)]) {
-        expect(text).not.toContain(CLAIM_CODE);
-        expect(text).not.toContain('STDOUT-MARKER');
-      }
-    });
-
-    it('throws, without stdout, when exit 0 prints no claim-code line', async () => {
-      const bin = claimBin('garbled', `claim code ${CLAIM_CODE} STDOUT-MARKER\n`, '', 0);
-      const error = (await readClaimCode(bin, STATE).catch((e: unknown) => e)) as ClaimCodeError;
-      expect(error).toBeInstanceOf(ClaimCodeError);
-      expect(error.exitCode).toBe(0);
-      expect(error.message).toContain('did not print one claim-code JSON line');
-      expect(error.message).not.toContain(CLAIM_CODE);
-      expect(error.message).not.toContain('STDOUT-MARKER');
-    });
-
-    it('throws when the binary cannot be started', async () => {
-      await expect(readClaimCode(join(fakeDir, 'no-such-simdevice'), STATE)).rejects.toThrow(
-        'simdevice claim-code could not be started (ENOENT)'
-      );
-    });
-
-    it('kills a run still going when the fake time reaches 30 s, not before', async () => {
-      const bin = script(
-        'simdevice-claim-hang',
-        "process.stdout.write('" + CLAIM_CODE + "'); setInterval(() => undefined, 1 << 30);"
-      );
-      let outcome: unknown;
-      const reading = readClaimCode(bin, STATE).then(
-        () => (outcome = 'resolved'),
-        (error: unknown) => (outcome = error)
-      );
-      await fakeClock.armed(30_000);
-      fakeClock.advance(29_999);
-      await drainEvents();
-      expect(outcome).toBeUndefined();
-
-      fakeClock.advance(1);
-      await reading;
-      expect(outcome).toBeInstanceOf(ClaimCodeError);
-      expect((outcome as Error).message).toBe('simdevice claim-code did not finish in 30000 ms');
     });
   });
 

@@ -85,59 +85,18 @@ jobs:
       # Runner: MACOS_RUNNER for work that touches MACOS_PATHS, else ubuntu-latest; empty MACOS_RUNNER means always Linux (the Kit's docs/adr/0002).
       MACOS_RUNNER: 'macos-26'
       MACOS_PATHS: '^apps/ios/|^libs/api-specs/spec/'
+      # true: all of this app's agent work runs on macOS (AGENT_RUNNER=macos).
+      MACOS_ALWAYS: ''
       DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
     steps:
+      # The runner's scripts, from the default branch.
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          sparse-checkout: .github/agent-runner
+          persist-credentials: false
       - id: find
-        run: |
-          set -euo pipefail
-          if [[ -n "${ONE:-}" ]]; then
-            [[ "$ONE" =~ ^[0-9]+$ ]] || { echo "::error::pr must be a number"; exit 1; }
-            echo "prs=[$ONE]" >> "$GITHUB_OUTPUT"
-            PR=$ONE
-            # The runner: macOS only when the pull request changes the iOS app's paths.
-            runner=ubuntu-latest
-            if [[ -n "$MACOS_RUNNER" ]]; then
-              if files=$(gh pr diff "$PR" --repo "$REPO" --name-only 2>/dev/null); then
-                # Only source changes there: a generated spec or config file (yaml, json, md) under
-              # the iOS paths needs no Xcode (meatgeekv2 #739, #722: an hour of macOS, no xcodebuild).
-              grep -E "$MACOS_PATHS" <<<"$files" | grep -vE '\.(ya?ml|json|md)$' | grep -q . && runner=$MACOS_RUNNER || true
-              else
-                runner=$MACOS_RUNNER   # the diff is too large to list: assume iOS
-              fi
-            fi
-            echo "runner=$runner" >> "$GITHUB_OUTPUT"
-            echo "Runner for #$PR: $runner" | tee -a "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
-          # GitHub computes mergeability lazily after a push; ask until it answers.
-          for _ in $(seq 1 12); do
-            list=$(gh pr list --repo "$REPO" --state open --author "app/claude" --limit 100 --json number,mergeable,mergeStateStatus)
-            jq -e 'all(.mergeable != "UNKNOWN" and .mergeStateStatus != "UNKNOWN")' <<<"$list" >/dev/null && break
-            sleep 15
-          done
-          # Still not computed after 3 minutes: say which, so a pull request left behind is not skipped
-          # silently. The next push to the default branch asks again.
-          unknown=$(jq -c '[.[] | select(.mergeable == "UNKNOWN" or .mergeStateStatus == "UNKNOWN") | .number]' <<<"$list")
-          [[ "$unknown" == "[]" ]] || echo "::warning::GitHub had not computed the merge state of $unknown after 3 minutes, so they are neither resolved nor updated this time" | tee -a "$GITHUB_STEP_SUMMARY"
-          # Conflicting: the agent resolves it. Behind (merges cleanly, but the branch rules want it
-          # up to date): a plain update, no agent. A draft reads DRAFT, never BEHIND, so a pull
-          # request an agent is still working on is left alone.
-          prs=$(jq -c '[.[] | select(.mergeable == "CONFLICTING") | .number]' <<<"$list")
-          behind=$(jq -c '[.[] | select(.mergeable != "CONFLICTING" and .mergeStateStatus == "BEHIND") | .number]' <<<"$list")
-          echo "Conflicting agent pull requests: $prs" | tee -a "$GITHUB_STEP_SUMMARY"
-          echo "Behind agent pull requests: $behind" | tee -a "$GITHUB_STEP_SUMMARY"
-          # claude-code-action refuses a push event ("Unsupported event type: push"), so a
-          # push only finds the pull requests and starts one dispatched run for each. A behind one's
-          # run is dispatched too, so it waits its turn on the pull request's lock.
-          for n in $(jq -r '.[]' <<<"$prs"); do
-            gh workflow run agent-update-branch.yml --repo "$REPO" --ref "$DEFAULT_BRANCH" -f pr="$n"
-            echo "Dispatched a run for #$n" | tee -a "$GITHUB_STEP_SUMMARY"
-          done
-          for n in $(jq -r '.[]' <<<"$behind"); do
-            gh workflow run agent-update-branch.yml --repo "$REPO" --ref "$DEFAULT_BRANCH" -f pr="$n" -f update=true
-            echo "Dispatched an update for #$n" | tee -a "$GITHUB_STEP_SUMMARY"
-          done
-          echo "prs=[]" >> "$GITHUB_OUTPUT"
+        run: .github/agent-runner/update-find.sh
 
   # A behind pull request, in a repository that regenerates files from its sources: merge the
   # default branch in on a runner that holds no secret and no write token, run the repository's
@@ -173,31 +132,21 @@ jobs:
           ref: ${{ steps.pr.outputs.branch }}
           fetch-depth: 0
           persist-credentials: false
+      # The runner's scripts, from the default branch: the branch checked out may predate them, and
+      # the refresh runs the branch's hook. The remote branch by its full name (a tag named
+      # origin/<branch> would win over the short one), and pipefail so a failed archive fails here.
+      - name: The runner's scripts
+        if: steps.pr.outputs.state == 'OPEN'
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/agent-runner"
+          git archive "refs/remotes/origin/$DEFAULT_BRANCH" .github/agent-runner | tar -x -C "$RUNNER_TEMP/agent-runner" --strip-components=2
 
       - name: Merge the default branch in and refresh the generated files
         if: steps.pr.outputs.state == 'OPEN'
-        run: |
-          set -euo pipefail
-          : > "$RUNNER_TEMP/refresh.patch"
-          if ! git cat-file -e "origin/$DEFAULT_BRANCH:$HOOK" 2>/dev/null; then
-            echo "No $HOOK on $DEFAULT_BRANCH: nothing to refresh"; exit 0
-          fi
-          # The commit the refresh is made against: the update merges this one, not a newer one,
-          # so a default branch that moved in between cannot leave the refresh stale.
-          git rev-parse "origin/$DEFAULT_BRANCH" > "$RUNNER_TEMP/refresh.main"
-          if ! git -c user.name=agent-update-branch -c user.email=agent-update-branch@users.noreply.github.com \
-               merge -q --no-edit "origin/$DEFAULT_BRANCH"; then
-            echo "::warning::#$PR does not merge cleanly with $DEFAULT_BRANCH, so nothing is refreshed"; exit 0
-          fi
-          if ! "./$HOOK"; then
-            # Only a flag: the update writes the comment itself, so the pull request's code, which
-            # runs here, cannot choose its words.
-            : > "$RUNNER_TEMP/refresh.failed"
-            echo "::warning::$HOOK failed after the merge, so nothing is refreshed and the update is plain"; exit 0
-          fi
-          git add -A
-          git diff --cached --no-color --no-ext-diff --binary > "$RUNNER_TEMP/refresh.patch"
-          echo "The refresh changed: $(git diff --cached --name-only | tr '\n' ' ')" | tee -a "$GITHUB_STEP_SUMMARY"
+        run: bash "$RUNNER_TEMP/agent-runner/update-refresh.sh"
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: steps.pr.outputs.state == 'OPEN'
@@ -234,6 +183,13 @@ jobs:
           name: refresh-${{ github.run_id }}
           path: ${{ runner.temp }}/refresh
 
+      # The runner's scripts, from the default branch.
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          sparse-checkout: .github/agent-runner
+          persist-credentials: false
+
       # The only step given the owner's token. Its comments are posted with the built-in token
       # (COMMENT_TOKEN), whose comments start no workflow: a refused line holding @claude cannot
       # start an agent run.
@@ -242,67 +198,7 @@ jobs:
           GH_TOKEN: ${{ secrets.WORKFLOW_INSTALL_TOKEN }}
           COMMENT_TOKEN: ${{ github.token }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: |
-          set -euo pipefail
-          if [[ -z "${GH_TOKEN:-}" ]]; then
-            echo "::warning::the WORKFLOW_INSTALL_TOKEN secret is not set, so #$PR is left behind: an update made with the built-in token would start none of its checks"
-            exit 0
-          fi
-          state=$(gh pr view "$PR" --repo "$REPO" --json state --jq .state)
-          [[ "$state" == OPEN ]] || { echo "#$PR is $state: nothing to update"; exit 0; }
-          patch="$RUNNER_TEMP/refresh/refresh.patch"
-          if [[ ! -s "$patch" ]]; then
-            if ! gh pr update-branch "$PR" --repo "$REPO"; then
-              echo "::error::GitHub refused to update #$PR's branch; the next push to the default branch finds it again (conflicting, it goes to the agent)"
-              exit 1
-            fi
-            echo "Merged the default branch into #$PR; its checks run on the new head" | tee -a "$GITHUB_STEP_SUMMARY"
-            if [[ -e "$RUNNER_TEMP/refresh/refresh.failed" ]]; then
-              echo ".github/agent-runner/refresh-generated failed after merging $DEFAULT_BRANCH in, so nothing was refreshed. Its output is in the refresh job of $RUN_URL" > "$RUNNER_TEMP/comment.md"
-              GH_TOKEN="$COMMENT_TOKEN" gh pr comment "$PR" --repo "$REPO" --body-file "$RUNNER_TEMP/comment.md"
-            fi
-            exit 0
-          fi
-          # The refresh changed generated files: merge here, so the merge and the refresh go up together.
-          branch=$(gh pr view "$PR" --repo "$REPO" --json headRefName --jq .headRefName)
-          gh auth setup-git
-          git clone -q --no-tags "$GITHUB_SERVER_URL/$REPO.git" "$RUNNER_TEMP/pr"
-          cd "$RUNNER_TEMP/pr"
-          git checkout -q "$branch"
-          export GIT_AUTHOR_NAME="github-actions[bot]" GIT_AUTHOR_EMAIL="41898282+github-actions[bot]@users.noreply.github.com"
-          export GIT_COMMITTER_NAME="$GIT_AUTHOR_NAME" GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL"
-          # Merge the commit the refresh merged. When the default branch has moved on since, the pull
-          # request is still behind afterwards, and the run that move dispatched updates it again.
-          # refresh.main comes from the pull request's runner too, so it must be on the default branch.
-          why="The refresh no longer applies to the branch, which moved after it ran."
-          onto=$(cat "$RUNNER_TEMP/refresh/refresh.main" 2>/dev/null || true)
-          if [[ "$onto" =~ ^[0-9a-f]{40}$ ]] && git merge-base --is-ancestor "$onto" "origin/$DEFAULT_BRANCH" 2>/dev/null; then
-            take=yes
-          else
-            onto="origin/$DEFAULT_BRANCH" take=no why="The refresh did not name a commit of $DEFAULT_BRANCH that it merged."
-          fi
-          head=$(git rev-parse HEAD)
-          base=$(git merge-base HEAD "$onto")
-          if ! git merge -q --no-edit "$onto"; then
-            echo "::error::#$PR no longer merges cleanly with $DEFAULT_BRANCH; the next push to the default branch sends it to the agent"
-            exit 1
-          fi
-          git show "origin/$DEFAULT_BRANCH:.github/agent-runner/generated-merge.py" > "$RUNNER_TEMP/generated-merge.py"
-          # Apply first, then judge what git staged, never the patch's text: the patch comes from a
-          # runner that ran the pull request's code (generated-merge.py --help).
-          if [[ "$take" == yes ]] && git apply --index "$patch" && why=$(python3 "$RUNNER_TEMP/generated-merge.py" "$base" "$head" 2>&1); then
-            git commit -q -m "chore: refresh the generated files after merging $DEFAULT_BRANCH"
-            git push -q origin "HEAD:$branch"
-            echo "Merged the default branch into #$PR and refreshed its generated files; its checks run on the new head" | tee -a "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
-          git reset -q --hard HEAD
-          git push -q origin "HEAD:$branch"
-          # The lines come from the pull request's runner: no backtick may close the fence.
-          printf 'Merged %s in, but left its generated files as the merge made them, so the checks may fail. The refresh (%s) was not taken:\n\n```\n%s\n```\n\nRun the refresh here, read what it changes, and commit it if it is meant. %s\n' \
-            "$DEFAULT_BRANCH" '.github/agent-runner/refresh-generated' "${why//\`/\'}" "$RUN_URL" > "$RUNNER_TEMP/comment.md"
-          GH_TOKEN="$COMMENT_TOKEN" gh pr comment "$PR" --repo "$REPO" --body-file "$RUNNER_TEMP/comment.md"
-          echo "::warning::Merged the default branch into #$PR without the refresh: ${why%%$'\n'*}" | tee -a "$GITHUB_STEP_SUMMARY"
+        run: .github/agent-runner/update-merge.sh
 
   resolve:
     needs: find
@@ -546,6 +442,25 @@ jobs:
           { echo "VERIFY_TOKEN_COMMAND=$RUNNER_TEMP/bin/agent-verify-token"; echo "AGENT_VERIFY_KIT_DIR=$d/kit"; } >> "$GITHUB_ENV"
           "$RUNNER_TEMP/bin/agent-verify-token" >/dev/null && echo "agent verify identity: token OK"
 
+      # The Protection Bypass for Automation of the Vercel preview (#159 in the Kit): it lets a
+      # request past the Vercel login to view a preview, never deploy. In mode-600 files under
+      # RUNNER_TEMP.
+      - name: Vercel preview bypass
+        continue-on-error: true
+        env:
+          SECRET: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
+        run: |
+          set -euo pipefail
+          # A secret set with a trailing newline would break the header and the transcript scrub.
+          SECRET="$(printf '%s' "$SECRET" | tr -d '\r\n')"
+          [[ -n "$SECRET" ]] || { echo "::warning::VERCEL_AUTOMATION_BYPASS_SECRET is not set, so Vercel previews behind Deployment Protection cannot be opened (agent-vercel-bootstrap.yml sets it)"; exit 0; }
+          d="$RUNNER_TEMP/vercel-bypass"; mkdir -p "$d" "$RUNNER_TEMP/bin"; chmod 700 "$d"
+          (umask 077; printf '%s' "$SECRET" > "$d/secret"; printf 'x-vercel-protection-bypass: %s' "$SECRET" > "$d/header")
+          printf '#!/usr/bin/env bash\nVERCEL_AUTOMATION_BYPASS_SECRET="$(cat %q)"\nexport VERCEL_AUTOMATION_BYPASS_SECRET\nexec "$@"\n' "$d/secret" > "$RUNNER_TEMP/bin/with-vercel-bypass"
+          chmod +x "$RUNNER_TEMP/bin/with-vercel-bypass"
+          { echo "VERCEL_BYPASS_HEADER=$d/header"; echo "VERCEL_BYPASS_COMMAND=$RUNNER_TEMP/bin/with-vercel-bypass"; } >> "$GITHUB_ENV"
+          echo "Vercel preview bypass: curl -H @$d/header <url>, or $RUNNER_TEMP/bin/with-vercel-bypass <command>"
+
       # The agent's GitHub token is minted when the action starts; the rules tell it this time.
       - id: start
         run: echo "at=$(date -u +%H:%M) UTC" >> "$GITHUB_OUTPUT"
@@ -564,7 +479,7 @@ jobs:
           claude_args: |
             --model opus
             --allowedTools "Read,Edit,Write,Glob,Grep,Task,Skill,TodoWrite,WebFetch,Bash"
-            --append-system-prompt "No one is watching this run, and it ends the moment you end your turn: keep your turn open until every command, test and sub-agent you started has finished. A command that may run past 10 minutes runs with run_in_background and writes to a log; wait for it in the foreground with an until loop on that log's last line (Bash timeout 600000), and run the wait again if it times out. Wait for a pull request's checks with .github/agent-runner/wait-checks.sh <n> (Bash timeout 1800000): it waits for the required checks only, including an aggregate check that does not exist until the jobs it gathers finish, and exits 0 when they passed, 1 when one failed (it lists the failing checks), 2 when its 45 minutes ran out or at once when it cannot read the checks (it prints why). A required check that passes in seconds is normal when it only gathers the other jobs' results. Stop waiting once the required checks are green: never wait on an optional workflow (an iOS build, a deploy preview) and never wait after a merge. Your own local build and test runs are the evidence for what only an optional workflow builds; say so in the pull request. Your GitHub access (gh, git push) expires 60 minutes after ${{ steps.start.outputs.at }}, when this run started; push by minute 50 and say in your reply what is left. Your token cannot push files under .github/workflows/ or run gh workflow run. To add or change a workflow, write the complete file at .github/staged-workflows/<its file name> and make this the owner step, word for word: Read the staged workflow in the diff, then merge. The merge moves it into .github/workflows/ on main; until then the staged file has not run, so the pull request's Checks after merge say the change first runs on main once the merge installs it. Start a staged file from main's current copy of that workflow. When you merge a main that changed that workflow, write the staged file again from main's new copy with your change made to it: a staged file written before main's change fails the pull request's stale check and is never installed, because installing it would undo the change. Write docs and comments about the workflow as it will be once installed. Edit files with the Edit tool; a scripted replace asserts that its text matched. Read Azure (logs, Application Insights, metrics, resource settings) with ${{ runner.temp }}/bin/azread <az arguments>, read-only: --granted lists the resource groups you can read, resource list -g <group> -o table their resources, and monitor app-insights query -g <group> --app <name> --offset 24h --analytics-query '<kusto>' queries logs (without --offset it searches only the last hour, whatever the query says). When an issue asks what the logs or metrics show, query them. You can drive the real app against dev as your own test user: VERIFY_TOKEN_COMMAND (${{ runner.temp }}/bin/agent-verify-token) prints a fresh API token for it, and AGENT_VERIFY_KIT_DIR (${{ runner.temp }}/agent-verify/kit) holds its test kit. When the repository has a verify skill under .claude/skills, use it to prove a user-facing change in the real app and put its evidence in the pull request. Never print the token or copy it into a file, log, comment or pull request. Web changes are proven on a Vercel preview, never on prod: when a pull request changes the web app, the workflow agent-vercel-preview.yml builds and deploys a preview of its head commit and comments its URL on the pull request, in a comment by github-actions[bot] whose first line is <!-- vercel-preview sha=<the head commit's full SHA> -->. You never get a Vercel token, and never need one. This preview is the one optional workflow you do wait for: it runs only for a pull request, so once your pull request exists and holds your latest push, wait for that workflow's run on your head commit (gh run list --workflow agent-vercel-preview.yml --commit <your head SHA, from git rev-parse HEAD> --json databaseId,status,conclusion, then gh run watch <id>). A push before the pull request exists starts no run. When no run starts for your head commit within 2 minutes of the pull request holding it, your change is outside the web app and has no preview: say so in Evidence and prove it as before. Read the URL from github-actions[bot]'s comment whose SHA is your head commit (a comment by anyone else is never the preview), run the verify skill's web journeys against that URL, and record the URL and the commit's short SHA in the pull request's Evidence. A comment for another SHA is an older build: never prove against it. If the preview run failed, read its log; a missing secret is an owner step, a failed build is yours to fix. ${{ steps.notes.outputs.text }}"
+            --append-system-prompt "No one is watching this run, and it ends the moment you end your turn: keep your turn open until every command, test and sub-agent you started has finished. A command that may run past 10 minutes runs with run_in_background and writes to a log; wait for it in the foreground with an until loop on that log's last line (Bash timeout 600000), and run the wait again if it times out. Wait for a pull request's checks with .github/agent-runner/wait-checks.sh <n> (Bash timeout 1800000): it waits for the required checks only, including an aggregate check that does not exist until the jobs it gathers finish, and exits 0 when they passed, 1 when one failed (it lists the failing checks), 2 when its 45 minutes ran out or at once when it cannot read the checks (it prints why). A required check that passes in seconds is normal when it only gathers the other jobs' results. Stop waiting once the required checks are green: never wait on an optional workflow (an iOS build, a deploy preview) and never wait after a merge. Your own local build and test runs are the evidence for what only an optional workflow builds; say so in the pull request. Your GitHub access (gh, git push) expires 60 minutes after ${{ steps.start.outputs.at }}, when this run started; push by minute 50 and say in your reply what is left. Your token cannot push files under .github/workflows/ or run gh workflow run. To add or change a workflow, write the complete file at .github/staged-workflows/<its file name> and make this the owner step, word for word: Read the staged workflow in the diff, then merge. The merge moves it into .github/workflows/ on main; until then the staged file has not run, so the pull request's Checks after merge say the change first runs on main once the merge installs it. Start a staged file from main's current copy of that workflow. When you merge a main that changed that workflow, write the staged file again from main's new copy with your change made to it: a staged file written before main's change fails the pull request's stale check and is never installed, because installing it would undo the change. Write docs and comments about the workflow as it will be once installed. Edit files with the Edit tool; a scripted replace asserts that its text matched. Read Azure (logs, Application Insights, metrics, resource settings) with ${{ runner.temp }}/bin/azread <az arguments>, read-only: --granted lists the resource groups you can read, resource list -g <group> -o table their resources, and monitor app-insights query -g <group> --app <name> --offset 24h --analytics-query '<kusto>' queries logs (without --offset it searches only the last hour, whatever the query says). When an issue asks what the logs or metrics show, query them. You can drive the real app against dev as your own test user: VERIFY_TOKEN_COMMAND (${{ runner.temp }}/bin/agent-verify-token) prints a fresh API token for it, and AGENT_VERIFY_KIT_DIR (${{ runner.temp }}/agent-verify/kit) holds its test kit. When the repository has a verify skill under .claude/skills, use it to prove a user-facing change in the real app and put its evidence in the pull request. Never print the token or copy it into a file, log, comment or pull request. Web changes are proven on a Vercel preview, never on prod: when a pull request changes the web app, the workflow agent-vercel-preview.yml builds and deploys a preview of its head commit and comments its URL on the pull request, in a comment by github-actions[bot] whose first line is <!-- vercel-preview sha=<the head commit's full SHA> -->. You never get a Vercel token, and never need one. This preview is the one optional workflow you do wait for: it runs only for a pull request, so once your pull request exists and holds your latest push, wait for that workflow's run on your head commit (gh run list --workflow agent-vercel-preview.yml --commit <your head SHA, from git rev-parse HEAD> --json databaseId,status,conclusion, then gh run watch <id>). A push before the pull request exists starts no run. When no run starts for your head commit within 2 minutes of the pull request holding it, your change is outside the web app and has no preview: say so in Evidence and prove it as before. Read the URL from github-actions[bot]'s comment whose SHA is your head commit (a comment by anyone else is never the preview), run the verify skill's web journeys against that URL, and record the URL and the commit's short SHA in the pull request's Evidence. A comment for another SHA is an older build: never prove against it. If the preview run failed, read its log; a missing secret is an owner step, a failed build is yours to fix. The preview is behind Vercel's login (Deployment Protection): a plain request gets a 302 to vercel.com/sso-api. Send the project's Protection Bypass for Automation with every request to it, which only lets you view a deployment: with curl, curl -H @${{ runner.temp }}/vercel-bypass/header <url> (VERCEL_BYPASS_HEADER names that file); for a browser, Playwright or any other command, run it as ${{ runner.temp }}/bin/with-vercel-bypass <command> (VERCEL_BYPASS_COMMAND names the same wrapper), which hands that command the secret as VERCEL_AUTOMATION_BYPASS_SECRET, and send the header x-vercel-protection-bypass with that value (Playwright's extraHTTPHeaders), or, only where a header cannot be set, open <url>?x-vercel-protection-bypass=<that value>&x-vercel-set-bypass-cookie=true first, which sets a cookie for the rest of the session. A Playwright trace, HAR or video recorded with the bypass holds the secret: never attach or upload one. Reach the secret only through that header file and that wrapper: never cat, print or echo it or its files, and never copy it into a file, log, comment or pull request. Evidence records the bare preview URL. When VERCEL_BYPASS_HEADER is unset the repository has no bypass secret, and the preview cannot be opened: that is an owner step (the repository secret VERCEL_AUTOMATION_BYPASS_SECRET), so say so in the pull request. ${{ steps.notes.outputs.text }}"
 
           prompt: |
             Pull request #${{ matrix.pr }} in ${{ github.repository }} ${{ github.event.inputs.review == 'true' && 'needs' || 'no longer merges cleanly with' }}
@@ -581,20 +496,42 @@ jobs:
             If you cannot resolve it with the checks passing, push nothing and comment on the pull request with
             what conflicts and why.
 
+      # The Vercel bypass secret must not leave the runner: it is replaced with *** in the
+      # transcript before the result check reads it or it is saved (#159 in the Kit).
+      - name: Keep the Vercel bypass secret out of the transcript
+        if: always() && steps.claude.outputs.execution_file != ''
+        env:
+          EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
+        run: |
+          set -euo pipefail
+          f="$RUNNER_TEMP/vercel-bypass/secret"
+          [[ -s "$f" && -f "$EXECUTION_FILE" ]] || exit 0
+          if grep -qF -f "$f" "$EXECUTION_FILE"; then
+            python3 -c 'import sys; t = open(sys.argv[1]).read(); p = sys.argv[2]; s = open(p).read(); open(p, "w").write(s.replace(t, "***"))' "$f" "$EXECUTION_FILE"
+            echo "::warning::The transcript held the Vercel bypass secret; it is replaced with *** before it is read or saved."
+          else
+            echo "Vercel bypass secret: not in the transcript"
+          fi
+      # The result check's script, read from the default branch on GitHub once the agent has run, into
+      # a folder of its own: the branch checked out may predate it, and the agent can change the
+      # checkout, its .git and anything written before it ran. Needs no checkout, so it runs when the
+      # checkout failed too.
+      - name: The runner's scripts after the agent
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          rm -rf "$RUNNER_TEMP/after-agent"; mkdir "$RUNNER_TEMP/after-agent"
+          gh api -H "Accept: application/vnd.github.raw" "repos/$REPO/contents/.github/agent-runner/update-result.sh?ref=refs/heads/$DEFAULT_BRANCH" \
+            > "$RUNNER_TEMP/after-agent/update-result.sh"
       - name: Check the result
         if: always()
         env:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: |
-          set -euo pipefail
-          for _ in $(seq 1 12); do
-            m=$(gh pr view "$PR" --repo "$REPO" --json mergeable --jq .mergeable)
-            [[ "$m" != UNKNOWN ]] && break; sleep 10
-          done
-          echo "#$PR mergeable: $m" | tee -a "$GITHUB_STEP_SUMMARY"
-          if [[ "$m" == CONFLICTING ]]; then
-            gh pr comment "$PR" --repo "$REPO" --body "This pull request still conflicts with the default branch after the agent's attempt: $RUN_URL. Resolve it by hand, or run \"Agent update branch\" with this number again."
-          fi
+        run: bash "$RUNNER_TEMP/after-agent/update-result.sh"
 
       # What the run cost, as an agent-usage annotation on the job; the Kit's pulse reads it.
       - name: Report the usage

@@ -7,8 +7,9 @@ import type {
   UpdateSmokerRangeRequest,
   UpdateSmokerTargetRequest,
 } from '@meatgeekv2/api-interfaces';
+import { poll } from '@meatgeekv2/live-proofs';
 
-import { clock } from '../lib/clock';
+import { clock, pollClock } from '../lib/clock';
 import {
   activeCooks,
   MADE_UP_PHONE_TOKEN,
@@ -217,26 +218,24 @@ async function pollCook(
   done: (response: AcceptanceResponse<Cook>) => boolean,
   what: string
 ): Promise<AcceptanceResponse<Cook>> {
-  const deadline = clock().now() + ALARM_POLL.capMs;
-  for (;;) {
-    const response = await api.request<Cook>({
-      method: 'GET',
-      path: `/cooks/${encodeURIComponent(id)}`,
-      route: '/cooks/{cookId}',
-    });
-    api.expectStatus(response, 200);
-    if (done(response)) {
+  return poll({
+    awaiting: what,
+    capMs: ALARM_POLL.capMs,
+    paceMs: ALARM_POLL.intervalMs,
+    clock: pollClock(),
+    look: async () => {
+      const response = await api.request<Cook>({
+        method: 'GET',
+        path: `/cooks/${encodeURIComponent(id)}`,
+        route: '/cooks/{cookId}',
+      });
+      api.expectStatus(response, 200);
       return response;
-    }
-    if (clock().now() + ALARM_POLL.intervalMs > deadline) {
-      throw new ProofFailure(
-        `${what} within the ${ALARM_POLL.capMs / 1000} s cap; last alarms ` +
-          show(response.body?.alarms),
-        response
-      );
-    }
-    await clock().sleep(ALARM_POLL.intervalMs);
-  }
+    },
+    done,
+    render: response => `alarms ${show(response.body?.alarms)}`,
+    fail: (message, response) => new ProofFailure(message, response),
+  });
 }
 
 /** The cook's only Alarm, or `undefined` while it has none; fails on more
@@ -427,33 +426,29 @@ export default defineProofs('smoker ready', () => {
         if (!second || sentAt === undefined) {
           throw new Error('no readings were sent by an earlier proof');
         }
-        const deadline = clock().now() + SMOKER_READY_POLL.capMs;
-        let last: AcceptanceResponse<Cook> | undefined;
-        for (;;) {
-          const response = await api.request<Cook>({
-            method: 'GET',
-            path: `/cooks/${encodeURIComponent(id)}`,
-            route: '/cooks/{cookId}',
-          });
-          api.expectStatus(response, 200);
-          last = response;
-          if (readyAtSecondReading(api, response, second)) {
-            expectHistory(api, response, [FIRST_SMOKER_TARGET, NEW_SMOKER_TARGET]);
-            ready = response.body.smokerReady;
-            readyReadableAt = clock().now();
-            api.metric('smoker-ready-ms', readyReadableAt - sentAt);
-            return;
-          }
-          if (clock().now() + SMOKER_READY_POLL.intervalMs > deadline) {
-            break;
-          }
-          await clock().sleep(SMOKER_READY_POLL.intervalMs);
-        }
-        throw new ProofFailure(
-          `Smoker Ready was not ready within the ${SMOKER_READY_POLL.capMs / 1000} s cap; last ` +
-            `smokerReady ${show(last.body?.smokerReady)}`,
-          last
-        );
+        const secondReading = second;
+        const response = await poll({
+          awaiting: 'Smoker Ready was not ready',
+          capMs: SMOKER_READY_POLL.capMs,
+          paceMs: SMOKER_READY_POLL.intervalMs,
+          clock: pollClock(),
+          look: async () => {
+            const response = await api.request<Cook>({
+              method: 'GET',
+              path: `/cooks/${encodeURIComponent(id)}`,
+              route: '/cooks/{cookId}',
+            });
+            api.expectStatus(response, 200);
+            return response;
+          },
+          done: response => readyAtSecondReading(api, response, secondReading),
+          render: response => `smokerReady ${show(response.body?.smokerReady)}`,
+          fail: (message, response) => new ProofFailure(message, response),
+        });
+        expectHistory(api, response, [FIRST_SMOKER_TARGET, NEW_SMOKER_TARGET]);
+        ready = response.body.smokerReady;
+        readyReadableAt = clock().now();
+        api.metric('smoker-ready-ms', readyReadableAt - sentAt);
       },
     },
     {
@@ -464,23 +459,19 @@ export default defineProofs('smoker ready', () => {
             'no phone was registered, or Smoker Ready did not fire, in an earlier proof'
           );
         }
-        const deadline = clock().now() + TOKEN_GONE_POLL.capMs;
-        for (;;) {
-          const { ids, response } = await phoneIds(api);
-          if (!ids.includes(MADE_UP_PHONE_TOKEN_ID)) {
-            api.metric('smoker-ready-token-gone-ms', clock().now() - readyReadableAt);
-            return;
-          }
-          if (clock().now() + TOKEN_GONE_POLL.intervalMs > deadline) {
-            throw new ProofFailure(
-              `the made-up token was still registered ${TOKEN_GONE_POLL.capMs / 1000} s after ` +
-                'Smoker Ready: the Notification did not reach Apple, or Apple did not answer ' +
-                'BadDeviceToken',
-              response
-            );
-          }
-          await clock().sleep(TOKEN_GONE_POLL.intervalMs);
-        }
+        await poll({
+          awaiting:
+            'the made-up token was still registered after Smoker Ready: the Notification did ' +
+            'not reach Apple, or Apple did not answer BadDeviceToken',
+          capMs: TOKEN_GONE_POLL.capMs,
+          paceMs: TOKEN_GONE_POLL.intervalMs,
+          clock: pollClock(),
+          look: () => phoneIds(api),
+          done: ({ ids }) => !ids.includes(MADE_UP_PHONE_TOKEN_ID),
+          render: ({ ids }) => `push token ids ${show(ids)}`,
+          fail: (message, { response }) => new ProofFailure(message, response),
+        });
+        api.metric('smoker-ready-token-gone-ms', clock().now() - readyReadableAt);
       },
     },
     {

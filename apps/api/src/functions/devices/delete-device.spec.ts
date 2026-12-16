@@ -394,6 +394,7 @@ describe('a claim after a release (HAR-136)', () => {
     expect(twins.desired(DEVICE_ID)).toEqual({
       claimConsumedCodeHash: CODE_HASH,
       claimClaimantHash: MY_HASH,
+      temperatureUnit: 'fahrenheit', // #1009: the claim copies the Device unit
     });
 
     const released = await release(deps);
@@ -402,6 +403,7 @@ describe('a claim after a release (HAR-136)', () => {
     expect(twins.desired(DEVICE_ID)).toEqual({
       claimGeneration: '1',
       claimConsumedCodeHash: CODE_HASH,
+      temperatureUnit: 'fahrenheit',
     });
 
     const sameOwner = await claim(claimDeps, CODE);

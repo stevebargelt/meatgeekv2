@@ -41,8 +41,9 @@ public final class OpenTelemetryAppMetrics: AppMetrics, @unchecked Sendable {
 
     /// Starts exporting to `apiBaseURL`'s `/otlp/v1/metrics`. `resource` goes
     /// on every metric (`TelemetryResource.attributes`). `accessToken` is
-    /// asked before each export; a signed-out export is held, up to a limit,
-    /// for the first export once signed in (`SignedOutHoldingExporter`).
+    /// asked before each export; a signed-out export, or one that failed in a
+    /// way a resend can fix, is held, up to a limit, for the next export
+    /// (`HoldingMetricExporter`).
     public convenience init(
         apiBaseURL: URL,
         resource: [String: String],
@@ -91,9 +92,9 @@ public final class OpenTelemetryAppMetrics: AppMetrics, @unchecked Sendable {
     }
 
     /// The OTLP/HTTP exporter to `apiBaseURL`'s `/otlp/v1/metrics`, holding
-    /// what a signed-out export could not send (#766).
-    static func exporter(apiBaseURL: URL, httpClient: any HTTPClient) -> SignedOutHoldingExporter {
-        let refusals = SignInRefusals(client: httpClient)
+    /// what a signed-out or failed export could not send (#766, #974).
+    static func exporter(apiBaseURL: URL, httpClient: any HTTPClient) -> HoldingMetricExporter {
+        let failures = ExportFailures(client: httpClient)
         let exporter = OtlpHttpMetricExporter(
             endpoint: TelemetryEndpoints.metrics(apiBaseURL: apiBaseURL),
             // The API takes protobuf only (JSON is a 415).
@@ -102,14 +103,15 @@ public final class OpenTelemetryAppMetrics: AppMetrics, @unchecked Sendable {
             // temporality, and the workspace's alert rules (PromQL) sum each
             // export's own counts. The SDK's default is cumulative.
             aggregationTemporalitySelector: AggregationTemporality.alwaysDelta(),
-            httpClient: refusals,
+            httpClient: failures,
             // Never headers from the process environment.
             envVarHeaders: nil,
             // The SDK's requeue keeps every failed batch, for any failure,
-            // with no limit; SignedOutHoldingExporter holds instead.
+            // with no limit, the API's rejections too; HoldingMetricExporter
+            // holds instead.
             requeueOnFailure: false
         )
-        return SignedOutHoldingExporter(exporter: exporter, refusals: refusals)
+        return HoldingMetricExporter(exporter: exporter, failures: failures)
     }
 
     /// Collects and exports what was recorded now, without waiting for the
@@ -137,39 +139,46 @@ public final class OpenTelemetryAppMetrics: AppMetrics, @unchecked Sendable {
     }
 }
 
-/// #766: the metrics exporter, holding what an export refused because the
-/// User is signed out could not send. Delta temporality resets each
-/// instrument when the reader collects, so a batch the exporter drops is
-/// gone; on a cold start that needs an interactive sign-in, the first exports
-/// run before there is a token, and `app_launch_ms` was lost with them.
+/// #766, #974: the metrics exporter, holding a batch whose export failed in
+/// a way a resend can fix. Delta temporality resets each instrument when the
+/// reader collects, so a batch the exporter drops is gone: on a cold start
+/// that needs an interactive sign-in, the first exports run before there is
+/// a token, and `app_launch_ms` was lost with them (#766); the first export
+/// after a sign-in, carrying `sign_in_success`, can time out on a Function
+/// App instance that is starting (#974).
 ///
-/// - Refused for having no token (`TokenProviderError.signInRequired`, so
-///   nothing was sent): the batch is held, and goes out ahead of the next
-///   one, in the same request, each point with the time window it was
-///   measured in. The reader exports only when something was recorded; the
-///   interactive sign-in that ends a signed-out spell records
-///   `sign_in_success`, so the held batch is in the first export after it.
-/// - Bounded: only the first `heldLimit` metrics of a signed-out spell are
-///   held (the launch among them); later ones are dropped. A User who never
-///   signs in holds no more than that. Held only in memory: a relaunch
-///   starts with nothing held.
-/// - Refused for any other reason (a 4xx, a 5xx, no network, a timeout): the
-///   batch is dropped, and what was held with it. A batch the API rejected
-///   would fail every export it rode in again.
-final class SignedOutHoldingExporter: MetricExporter, @unchecked Sendable {
+/// - Held (`ExportFailure.signedOut` or `.resendable`: refused for having no
+///   token, a timeout, a dropped connection, no network, a 408, 429, 499 or
+///   5xx): the batch goes out ahead of the next one, in the same request,
+///   each point with the time window it was measured in. The reader exports
+///   only when something was recorded; the interactive sign-in that ends a
+///   signed-out spell records `sign_in_success`, so a batch held then is in
+///   the first export after it.
+/// - An export the SDK gave up waiting for (its `OtlpConfiguration.timeout`
+///   passed before the client answered) noted no failure, and is held too:
+///   it is a timeout. If that request reaches the API after all, its points
+///   are counted twice; losing a sign-in is worse.
+/// - Bounded: only the first `heldLimit` metrics are held (the launch or the
+///   sign-in among them); later ones are dropped. A User who never signs in,
+///   or a long outage, holds no more than that. Held only in memory: a
+///   relaunch starts with nothing held.
+/// - Rejected by the API (`ExportFailure.rejected`, a 4xx other than 408,
+///   429 and 499): the batch is dropped, and what was held with it. A batch
+///   the API rejected would fail every export it rode in again.
+final class HoldingMetricExporter: MetricExporter, @unchecked Sendable {
     // @unchecked: `held` is guarded by `lock`; the SDK's exporter is a
     // thread-safe class OpenTelemetry Swift does not mark Sendable.
     /// The most metrics held; each export has at most one per instrument.
     static let heldLimit = 20
 
     private let exporter: OtlpHttpMetricExporter
-    private let refusals: SignInRefusals
+    private let failures: ExportFailures
     private let lock = NSLock()
     private var held: [MetricData] = []
 
-    init(exporter: OtlpHttpMetricExporter, refusals: SignInRefusals) {
+    init(exporter: OtlpHttpMetricExporter, failures: ExportFailures) {
         self.exporter = exporter
-        self.refusals = refusals
+        self.failures = failures
     }
 
     func export(metrics: [MetricData]) -> ExportResult {
@@ -178,10 +187,10 @@ final class SignedOutHoldingExporter: MetricExporter, @unchecked Sendable {
             held = []
             return sending
         }
-        // Forget a refusal noted after an earlier export gave up waiting.
-        _ = refusals.take()
+        // Forget a failure noted after an earlier export gave up waiting.
+        _ = failures.take()
         let result = exporter.export(metrics: sending)
-        if result == .failure, refusals.take() {
+        if result == .failure, failures.take() != .rejected {
             lock.withLock { held = Array(sending.prefix(Self.heldLimit)) }
         }
         return result
@@ -204,25 +213,50 @@ final class SignedOutHoldingExporter: MetricExporter, @unchecked Sendable {
     }
 }
 
+/// Why an export failed, from the error its HTTP client reported.
+enum ExportFailure: Equatable, Sendable {
+    /// Refused before sending because the User is signed out
+    /// (`TokenProviderError.signInRequired`).
+    case signedOut
+    /// The API answered a 4xx other than 408, 429 and 499: sending the same
+    /// batch again fails again.
+    case rejected
+    /// Anything else (a timeout, a dropped connection, no network, a 408,
+    /// 429, 499 or 5xx, a token the provider could not get): a resend can
+    /// succeed.
+    case resendable
+
+    init(_ error: any Error) {
+        if error as? TokenProviderError == .signInRequired {
+            self = .signedOut
+        } else if let status = BearerHTTPClient.status(of: error),
+                  (400..<500).contains(status),
+                  ![408, 429, 499].contains(status) {
+            self = .rejected
+        } else {
+            self = .resendable
+        }
+    }
+}
+
 /// The metrics exporter's HTTP client: passes each request to `client`, and
-/// notes when one is refused because the User is signed out
-/// (`TokenProviderError.signInRequired`, which `BearerHTTPClient` reports
-/// before sending anything). The SDK's exporter reports every failure alike.
-final class SignInRefusals: HTTPClient, @unchecked Sendable {
-    // @unchecked: `refused` is guarded by `lock`; HTTPClient is not Sendable.
+/// notes why the last one failed (`ExportFailure`). The SDK's exporter
+/// reports every failure alike.
+final class ExportFailures: HTTPClient, @unchecked Sendable {
+    // @unchecked: `failure` is guarded by `lock`; HTTPClient is not Sendable.
     private let client: any HTTPClient
     private let lock = NSLock()
-    private var refused = false
+    private var failure: ExportFailure?
 
     init(client: any HTTPClient) {
         self.client = client
     }
 
-    /// Whether a request was refused for sign-in since the last call.
-    func take() -> Bool {
+    /// Why a request failed since the last call, or nil when none did.
+    func take() -> ExportFailure? {
         lock.withLock {
-            defer { refused = false }
-            return refused
+            defer { failure = nil }
+            return failure
         }
     }
 
@@ -245,8 +279,6 @@ final class SignInRefusals: HTTPClient, @unchecked Sendable {
     }
 
     private func note(_ error: any Error) {
-        if error as? TokenProviderError == .signInRequired {
-            lock.withLock { refused = true }
-        }
+        lock.withLock { failure = ExportFailure(error) }
     }
 }

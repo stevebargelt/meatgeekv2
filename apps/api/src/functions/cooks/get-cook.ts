@@ -14,7 +14,7 @@ import {
   jsonResponse,
   serverError,
   validationError,
-} from '../devices/devices-http';
+} from './cooks-http';
 
 /**
  * HAR-75 — GET /cooks/{cookId}: one of the caller's cooks, as a bare Cook.

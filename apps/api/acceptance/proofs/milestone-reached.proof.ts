@@ -1,8 +1,9 @@
 import { randomUUID } from 'crypto';
 
 import type { Alarm, Cook, Milestone, StartCookRequest } from '@meatgeekv2/api-interfaces';
+import { poll } from '@meatgeekv2/live-proofs';
 
-import { clock } from '../lib/clock';
+import { clock, pollClock } from '../lib/clock';
 import {
   activeCooks,
   MADE_UP_PHONE_TOKEN,
@@ -248,26 +249,24 @@ async function pollCook(
   done: (response: AcceptanceResponse<Cook>) => boolean,
   what: string
 ): Promise<AcceptanceResponse<Cook>> {
-  const deadline = clock().now() + FOOD_PROBE_POLL.capMs;
-  for (;;) {
-    const response = await api.request<Cook>({
-      method: 'GET',
-      path: `/cooks/${encodeURIComponent(id)}`,
-      route: '/cooks/{cookId}',
-    });
-    api.expectStatus(response, 200);
-    if (done(response)) {
+  return poll({
+    awaiting: what,
+    capMs: FOOD_PROBE_POLL.capMs,
+    paceMs: FOOD_PROBE_POLL.intervalMs,
+    clock: pollClock(),
+    look: async () => {
+      const response = await api.request<Cook>({
+        method: 'GET',
+        path: `/cooks/${encodeURIComponent(id)}`,
+        route: '/cooks/{cookId}',
+      });
+      api.expectStatus(response, 200);
       return response;
-    }
-    if (clock().now() + FOOD_PROBE_POLL.intervalMs > deadline) {
-      throw new ProofFailure(
-        `${what} within the ${FOOD_PROBE_POLL.capMs / 1000} s cap; last alarms ` +
-          show(response.body?.alarms),
-        response
-      );
-    }
-    await clock().sleep(FOOD_PROBE_POLL.intervalMs);
-  }
+    },
+    done,
+    render: response => `alarms ${show(response.body?.alarms)}`,
+    fail: (message, response) => new ProofFailure(message, response),
+  });
 }
 
 export default defineProofs('milestone reached', () => {
@@ -424,32 +423,28 @@ export default defineProofs('milestone reached', () => {
         if (!second || sentAt === undefined) {
           throw new Error('no readings were sent by an earlier proof');
         }
-        const deadline = clock().now() + MILESTONE_POLL.capMs;
-        let last: AcceptanceResponse<Cook> | undefined;
-        for (;;) {
-          const response = await api.request<Cook>({
-            method: 'GET',
-            path: `/cooks/${encodeURIComponent(id)}`,
-            route: '/cooks/{cookId}',
-          });
-          api.expectStatus(response, 200);
-          last = response;
-          if (reachedAtSecondReading(api, response, milestone, second)) {
-            reached = theMilestone(api, response, milestone);
-            reachedReadableAt = clock().now();
-            api.metric('milestone-reached-ms', reachedReadableAt - sentAt);
-            return;
-          }
-          if (clock().now() + MILESTONE_POLL.intervalMs > deadline) {
-            break;
-          }
-          await clock().sleep(MILESTONE_POLL.intervalMs);
-        }
-        throw new ProofFailure(
-          `the Milestone was not reached within the ${MILESTONE_POLL.capMs / 1000} s cap; last ` +
-            `cuts ${show(last.body?.cuts)}`,
-          last
-        );
+        const secondReading = second;
+        const response = await poll({
+          awaiting: 'the Milestone was not reached',
+          capMs: MILESTONE_POLL.capMs,
+          paceMs: MILESTONE_POLL.intervalMs,
+          clock: pollClock(),
+          look: async () => {
+            const response = await api.request<Cook>({
+              method: 'GET',
+              path: `/cooks/${encodeURIComponent(id)}`,
+              route: '/cooks/{cookId}',
+            });
+            api.expectStatus(response, 200);
+            return response;
+          },
+          done: response => reachedAtSecondReading(api, response, milestone, secondReading),
+          render: response => `cuts ${show(response.body?.cuts)}`,
+          fail: (message, response) => new ProofFailure(message, response),
+        });
+        reached = theMilestone(api, response, milestone);
+        reachedReadableAt = clock().now();
+        api.metric('milestone-reached-ms', reachedReadableAt - sentAt);
       },
     },
     {
@@ -460,23 +455,19 @@ export default defineProofs('milestone reached', () => {
             'no phone was registered, or the Milestone was not reached, in an earlier proof'
           );
         }
-        const deadline = clock().now() + TOKEN_GONE_POLL.capMs;
-        for (;;) {
-          const { ids, response } = await phoneIds(api);
-          if (!ids.includes(MADE_UP_PHONE_TOKEN_ID)) {
-            api.metric('alert-token-gone-ms', clock().now() - reachedReadableAt);
-            return;
-          }
-          if (clock().now() + TOKEN_GONE_POLL.intervalMs > deadline) {
-            throw new ProofFailure(
-              `the made-up token was still registered ${TOKEN_GONE_POLL.capMs / 1000} s after the ` +
-                'Milestone was reached: the Notification did not reach Apple, or Apple did not answer ' +
-                'BadDeviceToken',
-              response
-            );
-          }
-          await clock().sleep(TOKEN_GONE_POLL.intervalMs);
-        }
+        await poll({
+          awaiting:
+            'the made-up token was still registered after the Milestone was reached: the ' +
+            'Notification did not reach Apple, or Apple did not answer BadDeviceToken',
+          capMs: TOKEN_GONE_POLL.capMs,
+          paceMs: TOKEN_GONE_POLL.intervalMs,
+          clock: pollClock(),
+          look: () => phoneIds(api),
+          done: ({ ids }) => !ids.includes(MADE_UP_PHONE_TOKEN_ID),
+          render: ({ ids }) => `push token ids ${show(ids)}`,
+          fail: (message, { response }) => new ProofFailure(message, response),
+        });
+        api.metric('alert-token-gone-ms', clock().now() - reachedReadableAt);
       },
     },
     {

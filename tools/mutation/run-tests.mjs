@@ -9,10 +9,10 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'test');
-// Honest counts at the time of writing: 5 files, 59 tests (#411, #413, #417, #965).
+// Honest counts at the time of writing: 6 files, 72 tests (#411, #413, #417, #965, #975).
 // Raise them when the suite grows; never lower them to get a rename through.
-const MIN_FILES = 5;
-const MIN_TESTS = 59;
+const MIN_FILES = 6;
+const MIN_TESTS = 72;
 
 const files = readdirSync(DIR)
   .filter(f => f.endsWith('.test.mjs'))

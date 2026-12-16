@@ -13,6 +13,8 @@ package rtd
 import (
 	"fmt"
 	"math"
+
+	"github.com/stevebargelt/meatgeekv2/apps/device-controller/internal/tempunit"
 )
 
 // Callendar–Van Dusen coefficients for a Pt1000 (IEC 60751). Only A and B are
@@ -104,31 +106,31 @@ func Samples(values []interface{}) []float64 {
 	return out
 }
 
-// Format is the LCD and console text for one probe: "Food3 225 F", or
-// "Food3 unplg" when the probe has no reading (NaN). A real reading at or below
-// 0 °F is shown as a number.
-func Format(title string, tempF float64) string {
+// Format is the LCD and console text for one probe in the Device's unit:
+// "Food3 225 F" or "Food3 107 C", or "Food3 unplg" when the probe has no
+// reading (NaN). A real reading at or below zero is shown as a number.
+func Format(title string, tempF float64, unit tempunit.Unit) string {
 	if math.IsNaN(tempF) || math.IsInf(tempF, 0) {
 		return fmt.Sprintf("%s unplg", title)
 	}
-	return fmt.Sprintf("%s %.0f F", title, roundF(tempF))
+	return fmt.Sprintf("%s %.0f %s", title, round(unit.Convert(tempF)), unit.Symbol())
 }
 
 // FormatCell is the shorter text for one of the two Food Port cells sharing
 // a 20-character LCD row: "Food1 225", or "Food1 ---" with no reading. It
-// drops the unit (the Smoker row carries " F") so the widest cell, "Food1 800"
+// drops the unit (the Smoker row carries it) so the widest cell, "Food1 800"
 // or "Food1 -40", is 9 characters and two cells always keep a gap between them.
-func FormatCell(title string, tempF float64) string {
+func FormatCell(title string, tempF float64, unit tempunit.Unit) string {
 	if math.IsNaN(tempF) || math.IsInf(tempF, 0) {
 		return fmt.Sprintf("%s ---", title)
 	}
-	return fmt.Sprintf("%s %.0f", title, roundF(tempF))
+	return fmt.Sprintf("%s %.0f", title, round(unit.Convert(tempF)))
 }
 
-// roundF rounds to whole degrees, with a reading between -0.5 and 0 shown as
+// round rounds to whole degrees, with a reading between -0.5 and 0 shown as
 // 0 rather than "-0".
-func roundF(tempF float64) float64 {
-	r := math.Round(tempF)
+func round(temp float64) float64 {
+	r := math.Round(temp)
 	if r == 0 {
 		return 0
 	}

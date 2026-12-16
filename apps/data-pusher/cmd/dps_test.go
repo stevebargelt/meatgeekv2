@@ -146,7 +146,7 @@ func TestDPSMode_NotAuthorisedReregistersExactlyOnce(t *testing.T) {
 	if _, err := cfg.iotMode(); err != nil {
 		t.Fatal(err)
 	}
-	client, err := newIoTHubClient(cfg, cooksession.NewMemory(), clk, testMetrics(t),
+	client, err := newIoTHubClient(cfg, cooksession.NewMemory(), nil, clk, testMetrics(t),
 		[]provision.Option{provision.WithRootCAs(dps.RootCAs())},
 		iothub.WithBrokerURL(broker.URL()))
 	if err != nil {

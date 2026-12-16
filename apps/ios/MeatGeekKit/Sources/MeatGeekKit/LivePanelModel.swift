@@ -153,8 +153,15 @@ public final class LivePanelModel {
     /// A device with no `pollingInterval` is polled every 30 s (the API's default).
     public nonisolated static let defaultPollingInterval = 30
     /// A Device is Live while its latest reading is at most this many polling
-    /// intervals old (the API's `LIVE_AFTER_INTERVALS`).
-    public nonisolated static let liveAfterIntervals = 3
+    /// intervals old. #957: read from the bundled contract, whose
+    /// `LiveWindowIntervals` (#955) is an integer schema with one allowed
+    /// value, the window; the generator makes it a one-case enum. No copy of
+    /// the number lives here (libs/api-specs/contract-tests/live-window.spec.ts).
+    public nonisolated static let liveWindowIntervals: Int = {
+        let values = Components.Schemas.LiveWindowIntervals.allCases
+        precondition(values.count == 1, "the contract's LiveWindowIntervals has one allowed value, the window")
+        return values[0].rawValue
+    }()
     /// While connected and not Live, the Device is re-read this often for its
     /// Online or Offline (#297).
     public nonisolated static let deviceRereadInterval: Duration = .seconds(30)
@@ -395,9 +402,9 @@ public final class LivePanelModel {
     /// The device's polling interval in seconds, or the default.
     public var pollingInterval: Int { device()?.configuration?.pollingInterval ?? Self.defaultPollingInterval }
 
-    /// How old the reading may be for the Device to be Live: 3 × the polling
-    /// interval.
-    public var liveWindow: TimeInterval { TimeInterval(Self.liveAfterIntervals * pollingInterval) }
+    /// How old the reading may be for the Device to be Live: the contract's
+    /// `liveWindowIntervals` × the polling interval.
+    public var liveWindow: TimeInterval { TimeInterval(Self.liveWindowIntervals * pollingInterval) }
 
     /// The shown reading is at most `liveWindow` old at `now`.
     private func isLive(at now: Date) -> Bool {

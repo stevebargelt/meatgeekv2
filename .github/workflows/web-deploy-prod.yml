@@ -11,7 +11,17 @@ name: Deploy Web Production
 # the web build reads (tools/vercel/web-inputs.txt):
 # tools/vercel/should-deploy.sh decides, and logs both commits when it skips. Comparing with what production serves means
 # a deploy that failed or was skipped is caught up by the next one.
-# workflow_dispatch deploys main's tip whatever changed.
+# workflow_dispatch deploys main's tip whatever changed (with WEB_PROMOTION,
+# stages it: see below).
+#
+# Prod by promotion (#917): with the repository variable WEB_PROMOTION set to
+# 'true', this workflow stages instead of deploying. Every green main commit
+# (the CI'd commit itself, with no skip) is built with production settings and
+# deployed with --skip-domain, so the production domain does not move, and the
+# deployment's URL is recorded as the commit status `web-staged`. Production
+# moves only when agent-promote.yml promotes a dev-proven commit:
+# tools/vercel/promote-web.sh runs `vercel promote` on that commit's
+# web-staged deployment, the same build. Off (unset), it deploys as above.
 #
 # Owner setup: the secrets VERCEL_TOKEN, VERCEL_ORG_ID and VERCEL_PROJECT_ID in
 # the vercel-production environment. See docs/development/ci-cd.md#web-deploy.
@@ -24,15 +34,20 @@ on:
 permissions:
   contents: read
   actions: read # the newest green CI/CD Pipeline run on main
+  statuses: write # web-staged, with WEB_PROMOTION
 
 env:
   NODE_VERSION: '24'
   COREPACK_ENABLE_DOWNLOAD_PROMPT: '0'
   VERCEL_CLI_VERSION: '68.2.0'
   VERSION_URL: https://meatgeekv2-web.vercel.app/version.json
+  PROMOTION: ${{ vars.WEB_PROMOTION == 'true' }}
 
+# Staging builds each commit, so each gets its own group: one shared group
+# keeps a single pending run and would cancel a commit's staging, leaving it
+# nothing to promote. Off, the group stays the one shared web-deploy-prod.
 concurrency:
-  group: web-deploy-prod
+  group: ${{ vars.WEB_PROMOTION == 'true' && format('web-deploy-prod-{0}', github.event.workflow_run.head_sha || 'main') || 'web-deploy-prod' }}
   cancel-in-progress: false
 
 jobs:
@@ -76,6 +91,9 @@ jobs:
             sha=$(git rev-parse HEAD)
             echo "Run by hand: main's tip $sha."
             echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          elif [ "$PROMOTION" = true ]; then
+            echo "Staging the CI'd commit $CI_SHA (WEB_PROMOTION)."
+            echo "sha=$CI_SHA" >> "$GITHUB_OUTPUT"
           else
             # One page is enough: CI_SHA is always a candidate, so the listing
             # only matters for a newer commit, and a newer commit's run was
@@ -103,6 +121,10 @@ jobs:
         run: |
           if [ "$EVENT" = workflow_dispatch ]; then
             echo "Run by hand: deploy $HEAD_SHA."
+            echo "deploy=true" >> "$GITHUB_OUTPUT"
+          elif [ "$PROMOTION" = true ]; then
+            # Every commit dev may prove needs a staged build to promote.
+            echo "WEB_PROMOTION: stage $HEAD_SHA."
             echo "deploy=true" >> "$GITHUB_OUTPUT"
           else
             bash tools/vercel/should-deploy.sh "$VERSION_URL" "$HEAD_SHA"
@@ -153,7 +175,7 @@ jobs:
           [ "$built" = "$HEAD_SHA" ] || { echo "::error::the build reports $built, not $HEAD_SHA"; exit 1; }
 
       - name: Deploy the build to production
-        if: steps.decide.outputs.deploy == 'true'
+        if: steps.decide.outputs.deploy == 'true' && env.PROMOTION != 'true'
         env:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
           VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
@@ -163,3 +185,25 @@ jobs:
           url=$(vercel deploy --prebuilt --prod --token="$VERCEL_TOKEN")
           echo "Deployed $HEAD_SHA: $url"
           echo "Deployed \`$HEAD_SHA\` to production: $url" >> "$GITHUB_STEP_SUMMARY"
+
+      # --skip-domain: a production deployment the production domain does not
+      # point at until tools/vercel/promote-web.sh promotes it.
+      - name: Stage the build (production, domain not moved)
+        if: steps.decide.outputs.deploy == 'true' && env.PROMOTION == 'true'
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+          HEAD_SHA: ${{ steps.head.outputs.sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # No pipe: a deploy that prints its URL and then fails (the build
+          # went to ERROR) must fail this step, not record web-staged.
+          url=$(vercel deploy --prebuilt --prod --skip-domain --token="$VERCEL_TOKEN")
+          # The same pattern tools/vercel/promote-web.sh accepts, so no staged
+          # URL is recorded that promotion would refuse.
+          [[ "$url" =~ ^https://[a-z0-9-]+\.vercel\.app/?$ ]] || { echo "::error::vercel deploy printed no deployment URL: $url"; exit 1; }
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$HEAD_SHA" -f state=success -f context=web-staged \
+            -f target_url="$url" -f description="Web build staged for promotion" >/dev/null
+          echo "Staged $HEAD_SHA: $url"
+          echo "Staged \`$HEAD_SHA\` for promotion (web-staged): $url" >> "$GITHUB_STEP_SUMMARY"

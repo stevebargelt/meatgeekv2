@@ -107,6 +107,7 @@ type AzureClient struct {
 	reconnectMax   time.Duration
 	twinState      CookState
 	claimState     ClaimState
+	unitSink       UnitSink
 	clock          clock.Clock
 	newMQTT        func(*mqtt.ClientOptions) mqtt.Client
 	metrics        *telemetry.Metrics // optional
@@ -170,6 +171,15 @@ func WithCookTwin(state CookState) Option {
 func WithClaim(state ClaimState) Option {
 	return func(c *AzureClient) {
 		c.claimState = state
+	}
+}
+
+// WithUnitTwin hands the twin's desired temperatureUnit to units on every
+// full twin read that names one and every desired patch that does (#1009). It
+// does nothing without WithCookTwin.
+func WithUnitTwin(units UnitSink) Option {
+	return func(c *AzureClient) {
+		c.unitSink = units
 	}
 }
 
@@ -282,6 +292,7 @@ func newAzureClient(hostName, deviceID string, opts []Option) *AzureClient {
 		c.twin = newTwin(c.twinState, c.twinTimeout, c.clock)
 		c.twin.claims = c.claimState
 		c.twin.metrics = c.metrics
+		c.twin.units = c.unitSink
 	}
 	if !c.brokerFixed && hostName != "" {
 		c.brokerURL = hubBrokerURL(hostName)

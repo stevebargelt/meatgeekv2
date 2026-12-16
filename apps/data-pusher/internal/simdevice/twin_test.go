@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
 	"strings"
 	"sync"
 	"testing"
@@ -31,15 +33,26 @@ func runTwinMain(t *testing.T, b *iothubtest.Broker, args ...string) runResult {
 // twinMain is runTwinMain on clk.
 func twinMain(t *testing.T, b *iothubtest.Broker, clk clock.Clock, args ...string) runResult {
 	t.Helper()
-	var stdout, stderr bytes.Buffer
+	var stdout bytes.Buffer
+	res := twinMainTo(t, b, clk, &stdout, args...)
+	res.stdout = stdout.String()
+	return res
+}
+
+// twinMainTo is twinMain writing stdout to w, so a test can read it while
+// Main runs. The result's stdout is empty.
+func twinMainTo(t *testing.T, b *iothubtest.Broker, clk clock.Clock, w io.Writer, args ...string) runResult {
+	t.Helper()
+	var stderr bytes.Buffer
 	code := Main(context.Background(), Env{
 		Args:   args,
 		Getenv: func(k string) string { return validEnv[k] },
-		Stdout: &stdout,
+		Stdout: w,
 		Stderr: &stderr,
 		NewClient: func(dpsmode.Config, clock.Clock, ...iothub.Option) (Client, error) {
-			t.Fatal("--twin must use NewTwinClient")
-			return nil, nil
+			// t.Error, not t.Fatal: Main may run on a goroutine of its own.
+			t.Error("--twin must use NewTwinClient")
+			return nil, errors.New("--twin must use NewTwinClient")
 		},
 		// The Pi's X.509 client and twin code against the fake hub. It
 		// carries no claim (dpsmode.NewClient adds one; claim_test covers it),
@@ -54,7 +67,7 @@ func twinMain(t *testing.T, b *iothubtest.Broker, clk clock.Clock, args ...strin
 		Tracer: otel.Tracer("simdevice-twin-test"),
 		Clock:  clk,
 	})
-	return runResult{code: code, stdout: stdout.String(), stderr: stderr.String()}
+	return runResult{code: code, stderr: stderr.String()}
 }
 
 func stdoutLines(s string) []string {

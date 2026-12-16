@@ -123,6 +123,8 @@ export const suites = [
     id: 'api',
     ...JEST_LOAD,
     command: jest('apps/api/jest.config.ts'),
+    // #955: imports LIVE_WINDOW_INTERVALS, typed by the generated OpenAPI types.
+    prepare: [['npx', 'nx', 'run', 'api-specs:generate-types']],
     // api imports api-interfaces and the api-specs spec, and one test reads
     // the cosmos-db Terraform module.
     paths: ['apps/api/**', 'libs/**', 'apps/infrastructure/modules/cosmos-db/**', ...JS_ROOT],
@@ -136,6 +138,8 @@ export const suites = [
   {
     id: 'api-emulator',
     command: jest('apps/api/jest.emulator.config.ts', '--runInBand'),
+    // #955: imports LIVE_WINDOW_INTERVALS, typed by the generated OpenAPI types.
+    prepare: [['npx', 'nx', 'run', 'api-specs:generate-types']],
     paths: ['apps/api/**', 'libs/**', ...JS_ROOT],
     needs: ['npm', 'cosmos-emulator'],
     env: { COSMOS_EMULATOR_ENDPOINT: 'https://localhost:8081' },
@@ -160,7 +164,7 @@ export const suites = [
     id: 'web-e2e',
     ...JEST_LOAD,
     command: jest('apps/web-e2e/jest.config.ts'),
-    paths: ['apps/web-e2e/**', 'libs/api-specs/**', ...JS_ROOT],
+    paths: ['apps/web-e2e/**', 'libs/api-specs/**', 'libs/live-proofs/**', ...JS_ROOT],
     needs: ['npm'],
     timeoutSec: 600,
   },
@@ -188,9 +192,20 @@ export const suites = [
     timeoutSec: 1200,
   },
   {
+    id: 'live-proofs',
+    ...JEST_LOAD,
+    command: jest('libs/live-proofs/jest.config.ts'),
+    // #949: the bounded poll every TypeScript live proof waits through.
+    paths: ['libs/live-proofs/**', ...JS_ROOT],
+    needs: ['npm'],
+    timeoutSec: 600,
+  },
+  {
     id: 'api-specs',
     ...JEST_LOAD,
     command: jest('libs/api-specs/jest.config.ts'),
+    // #955: imports LIVE_WINDOW_INTERVALS, typed by the generated OpenAPI types.
+    prepare: [['npx', 'nx', 'run', 'api-specs:generate-types']],
     paths: ['libs/api-specs/**', ...JS_ROOT],
     needs: ['npm'],
     timeoutSec: 600,
@@ -356,6 +371,16 @@ export const suites = [
     timeoutSec: 300,
   },
 
+  // --- The live iOS proof's API warm-up (#932) --------------------------------
+  {
+    id: 'ios-api-warm',
+    command: ['node', '--test', 'apps/ios/scripts/test/api-warm.test.mjs'],
+    // A fake fetch and clock: no live API.
+    paths: ['apps/ios/scripts/api-warm.mjs', 'apps/ios/scripts/test/api-warm.test.mjs'],
+    needs: [],
+    timeoutSec: 300,
+  },
+
   // --- The live iOS proof's metrics check (#881) ------------------------------
   {
     id: 'ios-sign-in-metrics',
@@ -390,9 +415,18 @@ export const suites = [
  * source for such reads and fails on one that is in none of the three; add it
  * to a suite's passEnv if a run needs it, or here, with the reason, if not.
  */
+/** #966: what the Device driver hands the fake simdevice; no run reads it from the runner. */
+const FAKE_SIMDEVICE_ENV =
+  "read only by libs/live-proofs/src/cli/fake-simdevice.cjs, from the environment the Device driver builds for it from commands.spec.ts's flags (#966); never the runner's";
+
 export const droppedEnv = {
   // An entry looks like
   //   NAME: 'why no run needs it, e.g. "a deployed app setting; the specs set their own"',
   STRYKER_MUTATOR_WORKER:
     "set only by Stryker's own workers under `nx run api:mutate`; a repeat run is plain Jest, where it is unset and contract.spec.ts runs its source-text scan",
+  STATE_DIRECTORY:
+    "set only by systemd (StateDirectory= in meatgeek-controller.service) for the Device controller's main.go; no test reads it, internal/unitstore's tests pass their own path (#1009)",
+  MEATGEEK_STATE_DIR: FAKE_SIMDEVICE_ENV,
+  MEATGEEK_DEVICE_ID: FAKE_SIMDEVICE_ENV,
+  MEATGEEK_DPS_ID_SCOPE: FAKE_SIMDEVICE_ENV,
 };

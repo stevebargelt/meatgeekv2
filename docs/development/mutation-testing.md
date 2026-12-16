@@ -6,27 +6,45 @@ pass on is a change no test notices, and on a line the pull request changed it i
 
 - **uncovered** (`NoCoverage`): no test runs the line at all;
 - **survived** (`Survived`): tests run the line, but none fails when it changes;
-- **static** (`Static`, #965): a survivor on code that runs when its module loads, such as a module-level constant.
+- **static survivor** (`Survived` with `static: true`, #965): a survivor on code that runs when its module loads, such as a module-level constant.
   StrykerJS ran it only against tests that load the module inside a test, not the spec that imports it at file load,
   so it cannot tell whether a test pins the line.
 
-It covers `api` and `web` (`COVERED_PROJECTS` in [`tools/mutation/lib.mjs`](../../tools/mutation/lib.mjs)). It is a
-review signal, never a merge gate: the review agent acts on each finding (see
-[Changed lines kill their mutants](../../CODING_STANDARDS.md#changed-lines-kill-their-mutants)). How the workflow runs
-is in [CI/CD](ci-cd.md#mutation-testing-413) and [tools/mutation](../../tools/mutation/README.md).
+It covers `api`, `web` and the Go modules `data-pusher` and `device-controller` (`COVERED_PROJECTS` in
+[`tools/mutation/lib.mjs`](../../tools/mutation/lib.mjs)). On a pull request it is a gate on the changed lines (#975):
+the check `mutation pull request` fails while a changed line has a finding that is not suppressed with its reason, and
+the builder fixes each before the review starts (see
+[Changed lines kill their mutants](../../CODING_STANDARDS.md#changed-lines-kill-their-mutants)). It runs on every pull
+request; one with nothing to mutate passes. The nightly whole-project run is a report and fails nothing. How the
+workflow runs is in [CI/CD](ci-cd.md#mutation-testing-413-417-975) and [tools/mutation](../../tools/mutation/README.md).
+
+What fails the check, on a changed line:
+
+| Mutant                                                                         | Fails the check?                     |
+| ------------------------------------------------------------------------------ | ------------------------------------ |
+| uncovered or survived                                                          | yes                                  |
+| suppressed by a `// Stryker disable` comment that gives no reason              | yes                                  |
+| suppressed by a comment that does not name the mutator (`all`) or is file-wide | yes                                  |
+| suppressed with its reason (StrykerJS comment, or a row in a Go table below)   | no; the comment lists it with reason |
+| a static survivor (#965)                                                       | no; the comment lists it             |
+| killed, timed out, invalid (did not compile or run)                            | no                                   |
+
+The check also fails when the run cannot finish (a tool crashes, a planned project has no report): it never passes
+because it found nothing to read.
 
 ## Run it locally
 
 From the repository root, after `corepack npm ci`.
 
 The changed lines of your branch, as the pull request workflow runs them (writes `comment.md`, the same comment the
-pull request gets, and `findings.json`, every finding, to the out directory):
+pull request gets, and `findings.json`, every finding, to the out directory), then the check itself:
 
 ```sh
 git fetch origin main
 git diff -U0 origin/main...HEAD > /tmp/pr.diff
 node tools/mutation/ci.mjs pr --diff /tmp/pr.diff --out /tmp/mutation
 cat /tmp/mutation/comment.md
+node tools/mutation/ci.mjs gate --out /tmp/mutation   # exits 1, naming each mutant, when the check would fail
 ```
 
 Some lines of one file, after you add a test, to see the mutant killed (60 lines: about a minute):
@@ -49,18 +67,25 @@ tests that covered it, and the mutator's name) and `mutation.json`.
 ## Read a finding
 
 The pull request gets one comment from `github-actions[bot]` that starts with `<!-- meatgeek-mutation-report -->`
-and is titled "Mutation testing: changed lines". Each push rewrites it; a run that failed says so instead of
-showing findings. Each row is one finding (this one is made up):
+and is titled "Mutation testing: changed lines". Its first line says whether the check passes or fails. Each push
+rewrites it; a run that failed says so instead of showing findings. Each row is one finding (this one is made up):
 
-| Status   | File                                    | Line | Original                | Mutated                  |
-| -------- | --------------------------------------- | ---- | ----------------------- | ------------------------ |
-| survived | `apps/api/src/functions/cooks/range.ts` | 42   | <code>t &lt; low</code> | <code>t &lt;= low</code> |
+| Check     | Status   | File                                    | Line | Mutator          | Original                | Mutated                  |
+| --------- | -------- | --------------------------------------- | ---- | ---------------- | ----------------------- | ------------------------ |
+| **fails** | survived | `apps/api/src/functions/cooks/range.ts` | 42   | EqualityOperator | <code>t &lt; low</code> | <code>t &lt;= low</code> |
 
 Read it as: "if line 42 said `t <= low`, every test would still pass." Here no test puts a temperature exactly on
-`low`, so nothing pins whether the boundary is in range.
+`low`, so nothing pins whether the boundary is in range. The `mutation pull request` job's log names the same mutant
+(`fails the check: apps/api/src/functions/cooks/range.ts:42 EqualityOperator (Survived)`).
 
-The comment shows at most 20 findings. All of them, with each mutator's name, are in `findings.json` in the run's
-`mutation-comment` artifact:
+A row marked `listed` is a **static survivor**: a mutant in code that runs when its module loads (a module-level
+constant), which StrykerJS ran only against the tests that load the module inside a test, not every test file, so it
+cannot credit the spec that pins the value (#965). It does not fail the check, the counts give it as `static`, not
+`survived`, and the score leaves it out; check it by hand (step 3 below). Below the findings, the comment lists every
+suppression with its reason.
+
+The comment shows at most 20 findings, those that fail first. All of them, with `fails` on each, are in
+`findings.json` in the run's `mutation-comment` artifact:
 
 ```sh
 run=$(gh run list --workflow mutation.yml --branch <branch> --limit 1 --json databaseId --jq '.[0].databaseId')
@@ -99,18 +124,21 @@ not a pass for that file.
 
    `next-line` and one named mutator, never `all` or a file-wide `// Stryker disable` without a
    `// Stryker restore`: those hide the next real finding too. A suppressed mutant is reported as `Ignored` and
-   not counted. "Hard to test" is not equivalent: write the test.
+   not counted. A comment with no reason after the colon, or one that does not name the mutator (`all`) or has no `// Stryker restore` below it, still fails the check. "Hard to test" is not equivalent:
+   write the test.
 
-The review agent treats each finding the same way and lists every suppression it added or found in its review, so the
-owner reads each reason.
+The comment lists every suppression on a changed line with its reason, so the owner reads each one.
 
 ## Go modules: record an equivalent mutant
 
 Gremlins (the Go modules' tool; see [tools/mutation](../../tools/mutation/README.md#go-modules-gremlins)) has no
 comment that suppresses one line's mutant. An equivalent Go mutant is recorded here instead, in the table for its
-package: file and line, the mutator (as `gremlins unleash` prints it), and a one-line reason. A finding on a line
-listed here with the same mutator is already handled, and the review checks it against this table instead of asking
-for a test. When the line moves, update its number in the same pull request. Steps 1 and 2 above still come first:
+package: file and line, the mutator (as `gremlins unleash` prints it), and a one-line reason. The check reads these
+tables (`parseGoEquivalents` in `tools/mutation/lib.mjs`): a lived or not-covered mutant on a row's file, line and
+mutator is suppressed, listed with the row's reason, and does not fail it. A row is read only under a
+`` ### `apps/<module>/<package>` `` heading, with the file and line in backticks in the first cell, each mutator in
+backticks in the second and the reason in the third. When the line moves, update its number in the same pull
+request; a stale number suppresses nothing, and the mutant fails the check again. Steps 1 and 2 above still come first:
 a mutant goes in a table only when no input can tell it apart, or when it is marked _not observable_ (below).
 
 To see one package's mutants, from the module root (`GOTOOLCHAIN=local`, an installed Go at least as new as `go.mod`):

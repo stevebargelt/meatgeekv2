@@ -24,6 +24,7 @@ An Nx 19 monorepo with npm workspaces (`apps/*`, `libs/*`). CI uses Node 24. `pa
 | `apps/infrastructure`                                          | Terraform root and `modules/`, bootstrap, deploy-gate scripts and their fixtures                                                                                                   | Terraform ~1.9, bash, Node   |
 | `libs/api-specs`                                               | OpenAPI 3.0 contract: the only thing API, web and iOS share                                                                                                                        | YAML, TypeScript             |
 | `libs/api-interfaces`                                          | Shared TypeScript types (`@meatgeekv2/api-interfaces`)                                                                                                                             | TypeScript                   |
+| `libs/live-proofs`                                             | The live proofs' bounded poll and Device driver (`@meatgeekv2/live-proofs`): every wait, and how simdevice is driven                                                               | TypeScript                   |
 | `docs/architecture/likec4`                                     | Architecture model; its own npm package, outside the workspaces                                                                                                                    | LikeC4                       |
 | `tools/no-real-time`, `tools/test-repeat`, `tools/bounded-run` | Guard against real time in tests; runner that repeats suites; time limit and retry for a CI step                                                                                   | Node                         |
 | `tools/owner-checks`                                           | The owner's phone checks as one command: `tools/owner-checks/run <id>` sets up simdevice and a Cook in dev, then asks y/n ([owner checks](docs/development/owner-checks.md))       | Node                         |
@@ -38,17 +39,17 @@ the branch changes). Go, Terraform and iOS checks are below. Fix formatting with
 `.prettierignore` lists what Prettier skips. CI's `lint-and-test` (its `api` leg) runs the same Prettier check:
 `bash tools/format-check/check-changed.sh <base>`.
 
-TypeScript projects (`api`, `web`, `web-e2e`, `api-interfaces`, `api-specs`). CI's
-`lint-and-test` job runs these two per project; the third line runs them for all five:
+TypeScript projects (`api`, `web`, `web-e2e`, `api-interfaces`, `api-specs`, `live-proofs`). CI's
+`lint-and-test` job runs these two per project; the third line runs them for all six:
 
 ```sh
 npx nx lint <project>
 npx nx test <project> --coverage
-npx nx run-many -t lint test -p api web web-e2e api-interfaces api-specs
+npx nx run-many -t lint test -p api web web-e2e api-interfaces api-specs live-proofs
 ```
 
 - `nx lint` runs `tools/lint-baseline/check.mjs` for the project: ESLint plus the type-aware rules held to
-  `tools/lint-baseline/baseline.json`, which only shrinks. In `api`, `web`, `api-interfaces` and `api-specs` it then
+  `tools/lint-baseline/baseline.json`, which only shrinks. In `api`, `web`, `api-interfaces`, `api-specs` and `live-proofs` it then
   runs knip (`knip.json`), which fails on an unused export (in the two libraries, also one their index re-exports and no
   app imports; their `lint` runs knip over the whole repository to see those imports). See [lint baseline](tools/lint-baseline/README.md).
 - Build: `npx nx build api` and `npx nx build web` (CI's `build-typescript` job builds these two).
@@ -154,7 +155,8 @@ Review rules (stored shapes, clear-then-set, claims, fakes, units): [CODING_STAN
   - After any change under `libs/api-specs/spec/`, run `npx nx run api-specs:bundle-ios` and commit
     `apps/ios/MeatGeekKit/Sources/MeatGeekAPI/openapi.yaml`. `nx test api-specs` fails while it is stale.
   - `libs/api-specs/src/generated/` is not committed. `npx nx generate-types api-specs` writes it, and `web`'s
-    build, lint, typecheck and test run it first.
+    build, lint, typecheck and test run it first; so do `api`'s and `api-specs`' targets, since the API reads the
+    contract's `LIVE_WINDOW_INTERVALS` (`libs/api-specs/src/index.ts`, typed by the generated schema).
 - Lockfiles: write `package-lock.json` with the pinned npm (`corepack npm install ...`); see
   [npm and the lockfile](docs/development/ci-cd.md#npm-and-the-lockfile).
   Terraform providers are locked by committed `.terraform.lock.hcl` files (root and each tested module), and CI inits
@@ -172,13 +174,15 @@ Review rules (stored shapes, clear-then-set, claims, fakes, units): [CODING_STAN
   changed, the macOS jobs skip when none did, and `ios` (always runs) passes then, and otherwise only when every iOS
   job passed (`libs/api-interfaces/src/lib/ios-workflow-gate.spec.ts`). When a pull request from a branch of this
   repository changes the live iOS proof (`apps/ios/MeatGeekLiveUITests/`, `apps/ios/scripts/run-live-proof.sh`,
-  `ios-live-proof.yml`), `ios` also waits for its `live-proof` job, which runs that proof on the branch against dev and
+  `apps/ios/scripts/api-warm.mjs`, the Device driver `libs/live-proofs/` (#1015), `ios-live-proof.yml`), `ios` also waits for its `live-proof` job, which runs that proof on the branch against dev and
   can take over an hour while it queues; `wait-checks.sh` gives up at 45 minutes (exit 2), so wait again
   (`libs/api-interfaces/src/lib/ios-live-proof-check.spec.ts`; #907). A newer push cancels the older run. A pull
   request that touches those paths waits on both checks: `.github/agent-runner/wait-checks.sh <pr> --check check
 --check ios` (the script cannot read branch protection with the runner's token, so without `--check` it waits on
-  `check` alone). `mutation.yml` (a comment of surviving mutants) gates nothing; it runs on changes to
-  `apps/api/src`, `apps/web/src`, or a `.go` file of `apps/data-pusher` or `apps/device-controller` only.
+  `check` alone). `mutation.yml`'s `mutation pull request` runs on every pull request and fails when a changed line
+  in `apps/api/src`, `apps/web/src`, or a `.go` file of `apps/data-pusher` or `apps/device-controller` has a
+  surviving or uncovered mutant with no suppression that gives its reason (#975); a pull request with nothing to
+  mutate passes it. It joins the required checks once it has reported green on three pull requests (#975).
   `security-scan`'s `npm audit` and Snyk steps are `continue-on-error`; Snyk
   runs only on push to `main`, so `SNYK_TOKEN` never reaches a pull request run.
 
@@ -197,6 +201,7 @@ with a check in the same change.
 | Every API timer or trigger, SignalR message and workflow file is named in the model   | `architecture-model` job (`check-complete.mjs`)                                                                        | #756, #296, #252; #867 workflows |
 | Every contract operation is named on the API, every client call on its client's edge  | `architecture-model` job (`check-operations.mjs`)                                                                      | #777 (cook routes, client calls) |
 | A pull request doing part of an issue never puts a close word before its number       | review (agent.yml reads `Part of`)                                                                                     | #354                             |
+| A mutant on a changed line is killed, or suppressed with its reason                   | `mutation.yml`'s `mutation pull request` (`tools/mutation/ci.mjs gate`)                                                | #975 (22% of review findings)    |
 | A change to the iOS live proof passes a run on its branch                             | `ios.yml`'s `live-proof` job dispatches it, and the required `ios` fails until it passes (#907); also the merge's push | #889 (failed first run #899)     |
 
 ## What a merge to `main` starts
@@ -217,7 +222,7 @@ with a check in the same change.
 
 Also on a merge that touches `apps/ios/**` or `libs/api-specs/spec/**`: `ios.yml` builds the iOS app and runs every
 test target, the stub UI tests included. Nothing waits on it. On a merge that touches the live iOS proof
-(`apps/ios/MeatGeekLiveUITests/**`, `apps/ios/scripts/run-live-proof.sh`, `ios-live-proof.yml`): `ios-live-proof.yml`
+(`apps/ios/MeatGeekLiveUITests/**`, `apps/ios/scripts/run-live-proof.sh`, `apps/ios/scripts/api-warm.mjs`, `libs/live-proofs/**`, `ios-live-proof.yml`): `ios-live-proof.yml`
 runs it against dev, never alongside Deploy Dev App's `web-acceptance`; a failure opens or updates its `needs-triage`
 issue. On a merge that touches `apps/collector/**`:
 `collector.yml` checks and builds the Device's collector and publishes the GitHub release `collector-v<version>`

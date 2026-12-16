@@ -35,7 +35,7 @@ describe('trigger metrics registration (main.ts)', () => {
   it('measures each non-HTTP trigger under its registered name', () => {
     const triggers = mockRegistrations.filter(r => r.kind !== 'http');
     expect(triggers.map(r => r.name)).toEqual(
-      expect.arrayContaining(['broadcastTemperature', 'rollupTemperatures', 'deviceSilence'])
+      expect.arrayContaining(['broadcastTemperature', 'rollupTemperatures', 'deviceQuiet'])
     );
     for (const { name, handler } of triggers) {
       expect({ name, trigger: triggerMetricsOf(handler)?.trigger }).toEqual({

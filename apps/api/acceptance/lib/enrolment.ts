@@ -3,6 +3,9 @@ import { tmpdir } from 'os';
 import { join } from 'path';
 
 import type { ClaimDeviceRequest, Device } from '@meatgeekv2/api-interfaces';
+import { certificatePath, enrolDevice, syncTwin as driverSyncTwin } from '@meatgeekv2/live-proofs';
+
+import { driverClock } from './clock';
 
 import { deleteDevice, stopActiveCooks } from './devices';
 import type {
@@ -13,7 +16,6 @@ import type {
   DeviceScriptRun,
   FreshDeviceRef,
   Proof,
-  SimDeviceRun,
 } from './proof';
 import { ProofFailure } from './proof';
 
@@ -34,10 +36,12 @@ import { ProofFailure } from './proof';
  * that line nor any request body, and no message here quotes either. The
  * state dir holds the device's private key: only its path is ever passed on.
  *
- * Two of the steps are real-time waits, each bounded by simdevice's own
- * `--timeout 6m` and the runner's kill just after it (live-acceptance.md,
- * "Real-time waits"): the DPS registration in {@link enrolFreshDevice}, and
- * the twin sync in {@link prepareClaim}.
+ * #952: enrolling and the twin sync are the Device driver's
+ * (`@meatgeekv2/live-proofs`): each twin sync is one simdevice run bounded by
+ * its own `--timeout 6m` and the runner's kill just after it, and the driver
+ * waits by time through the bounded poll, up to 5 min (#925), for one to
+ * succeed (live-acceptance.md, "Real-time waits"): the DPS registration in
+ * {@link enrolFreshDevice}, and the twin sync in {@link prepareClaim}.
  */
 
 /** The prefix of every fresh device id, and delete-device.sh's `--only-prefix`. */
@@ -46,27 +50,9 @@ export const FRESH_DEVICE_PREFIX = 'acceptance-';
 /** The device id rule (apps/api's DEVICE_ID_PATTERN, the same as the device's own). */
 const DEVICE_ID_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/;
 
-/** simdevice's own limit on registering and syncing its twin. */
-const TWIN_SYNC_TIMEOUT = '6m';
-
-/** The runner kills the twin sync this long after it starts: simdevice's own
- *  6 min, plus 30 s for it to give up and exit. */
-const TWIN_SYNC_KILL_MS = 390_000;
-
-/**
- * Where `simdevice identity init` writes the device's certificate, relative to
- * its state dir: `<state dir>/identity/device.crt`. These are the data-pusher's
- * `identity.DirName` and `identity.CertFile`
- * (apps/data-pusher/internal/identity/identity.go); enrolment.spec.ts reads
- * that file and fails if they drift apart.
- */
-export const IDENTITY_DIR = 'identity';
-export const CERT_FILE = 'device.crt';
-
-/** The certificate path of the device whose state dir is `stateDir`. */
-export function certificatePath(stateDir: string): string {
-  return join(stateDir, IDENTITY_DIR, CERT_FILE);
-}
+/** #952: the certificate path is the Device driver's; re-exported for the
+ *  proofs and enrolment.spec.ts. */
+export { CERT_FILE, certificatePath, IDENTITY_DIR } from '@meatgeekv2/live-proofs';
 
 /** A device enrolled by {@link enrolFreshDevice}. `dir` is the temporary
  *  directory holding `stateDir`; cleanup removes it. */
@@ -118,17 +104,6 @@ export function deviceIdOf(api: AcceptanceApi, device: DeviceRef): string {
   return device.deviceId;
 }
 
-function expectRunExit0(what: string, run: SimDeviceRun): void {
-  if (run.exitCode !== 0) {
-    throw new ProofFailure(
-      (run.killedAfterMs !== undefined
-        ? `${what} did not exit within its ${run.killedAfterMs} ms limit and was killed`
-        : `${what} exited ${run.exitCode ?? '(killed)'}, expected 0`) +
-        (run.stderrFirstLine ? `: ${run.stderrFirstLine}` : '')
-    );
-  }
-}
-
 function expectScriptExit0(what: string, run: DeviceScriptRun): void {
   if (run.exitCode !== 0) {
     throw new ProofFailure(
@@ -140,15 +115,14 @@ function expectScriptExit0(what: string, run: DeviceScriptRun): void {
   }
 }
 
-/** `simdevice --twin --count 0 --timeout 6m`: register (through DPS) and sync
- *  the twin, which mints a claim code when the device needs one, and send no
- *  reading. */
+/** The Device driver's twin sync for `device`, run through the runner (so
+ *  each try is an EXEC line), waiting on the suite's clock. */
 async function syncTwin(api: AcceptanceApi, device: DeviceRef): Promise<void> {
-  const run = await api.runSimDevice(['--twin', '--count', '0', '--timeout', TWIN_SYNC_TIMEOUT], {
-    device,
-    timeoutMs: TWIN_SYNC_KILL_MS,
+  await driverSyncTwin({
+    deviceId: deviceIdOf(api, device),
+    run: (args, timeoutMs) => api.runSimDevice(args, { device, timeoutMs }),
+    clock: driverClock(),
   });
-  expectRunExit0(`simdevice --twin --count 0 for ${deviceIdOf(api, device)}`, run);
 }
 
 /**
@@ -177,27 +151,27 @@ export async function enrolFreshDevice(
   const device: FreshDevice = { deviceId, dir, stateDir: join(dir, 'state') };
   track(device);
 
-  const init = await api.runSimDevice(
-    ['identity', 'init', '--device-id', deviceId, '--state-dir', device.stateDir],
-    { device }
-  );
-  expectRunExit0(`simdevice identity init for ${deviceId}`, init);
-
-  const enrolled = await api.runDeviceScript('enrol-device.sh', [
-    '--device-id',
+  await enrolDevice({
     deviceId,
-    '--certificate',
-    certificatePath(device.stateDir),
-  ]);
-  expectScriptExit0(`enrol-device.sh for ${deviceId}`, enrolled);
-  if (enrolled.resultLine !== `enrolled ${deviceId}`) {
-    throw new ProofFailure(
-      `enrol-device.sh printed ${JSON.stringify(enrolled.resultLine)}, not "enrolled ${deviceId}" ` +
-        '(a fresh device id must have no enrollment yet)'
-    );
-  }
-
-  await syncTwin(api, device);
+    stateDir: device.stateDir,
+    run: (args, timeoutMs) => api.runSimDevice(args, { device, timeoutMs }),
+    enrolCertificate: async certificate => {
+      const enrolled = await api.runDeviceScript('enrol-device.sh', [
+        '--device-id',
+        deviceId,
+        '--certificate',
+        certificate,
+      ]);
+      expectScriptExit0(`enrol-device.sh for ${deviceId}`, enrolled);
+      if (enrolled.resultLine !== `enrolled ${deviceId}`) {
+        throw new ProofFailure(
+          `enrol-device.sh printed ${JSON.stringify(enrolled.resultLine)}, not "enrolled ${deviceId}" ` +
+            '(a fresh device id must have no enrollment yet)'
+        );
+      }
+    },
+    clock: driverClock(),
+  });
   return device;
 }
 

@@ -1,18 +1,21 @@
-import { clock } from './clock';
+import { type DriverClock, realDriverClock } from './clock';
+import { errnoCode } from './run';
+import { claimCodeEnv } from './env';
+import { maskClaimCodes } from './redact';
 import { spawnProcess } from './spawn';
 
 /**
- * HAR-138 (goal HAR-130) — reading a DPS-mode device's claim code (HAR-134)
- * with `simdevice claim-code --state-dir <dir>`, for the claim proofs that
- * come next.
+ * HAR-138, moved here by #952: reading a DPS-mode Device's Claim Code with
+ * `simdevice claim-code --state-dir <dir>`. The answer is a Claim Code line,
+ * "not yet" ({@link NoClaimYet}), or a failure ({@link ClaimCodeError})
+ * carrying simdevice's message.
  *
- * The claim code is a secret until it is used: whoever holds it can claim the
- * device. The runner never logs it (its redactor masks anything shaped like
- * one, {@link maskClaimCodes}), and nothing here puts it, or anything simdevice
- * printed on stdout, in an error message.
+ * The Claim Code is a secret until it is used: whoever holds it can claim the
+ * Device. Nothing here puts it, or anything simdevice printed on stdout, in an
+ * error message; stderr is redacted ({@link maskClaimCodes}).
  */
 
-/** simdevice's exit code when the device has not minted a claim code yet
+/** simdevice's exit code when the Device has not minted a Claim Code yet
  *  (dpsmode.ExitNoClaim). */
 const EXIT_NO_CLAIM = 3;
 
@@ -39,7 +42,7 @@ export interface NoClaimYet {
 }
 
 /** A claim-code run that failed. Carries the exit code and stderr (with any
- *  claim code masked); never stdout. */
+ *  Claim Code masked); never stdout. */
 export class ClaimCodeError extends Error {
   override name = 'ClaimCodeError';
   constructor(
@@ -51,18 +54,11 @@ export class ClaimCodeError extends Error {
   }
 }
 
-/** A claim code as simdevice prints it, `XXXX-XXXX-XXXX` in Crockford base32
- *  (no I, L, O or U), not inside a longer dashed or alphanumeric run (so the
- *  middle of a UUID is not one). */
-const CLAIM_CODE =
-  /(?<![0-9A-Za-z-])[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}(?![0-9A-Za-z-])/g;
+const STATES: readonly ClaimState[] = ['unclaimed', 'claimed', 'expired'];
 
-/** `text` with everything shaped like a claim code replaced by `[redacted]`. */
-export function maskClaimCodes(text: string): string {
-  return text.replace(CLAIM_CODE, '[redacted]');
+function isClaimState(value: unknown): value is ClaimState {
+  return STATES.some(state => state === value);
 }
-
-const STATES: readonly string[] = ['unclaimed', 'claimed', 'expired'];
 
 /** The claim-code line in `stdout`, or undefined when it is not one. */
 function parseLine(stdout: string): ClaimCodeLine | undefined {
@@ -74,47 +70,50 @@ function parseLine(stdout: string): ClaimCodeLine | undefined {
   } catch {
     return undefined;
   }
-  const line = parsed as Record<string, unknown> | null;
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return undefined;
+  const line: Record<string, unknown> = Object.fromEntries(Object.entries(parsed));
+  const { deviceId, state, claimCode, expiresAt } = line;
   if (
-    !line ||
-    typeof line !== 'object' ||
-    typeof line['deviceId'] !== 'string' ||
-    typeof line['state'] !== 'string' ||
-    !STATES.includes(line['state']) ||
-    (line['claimCode'] !== undefined && typeof line['claimCode'] !== 'string') ||
-    (line['expiresAt'] !== undefined && typeof line['expiresAt'] !== 'string')
+    typeof deviceId !== 'string' ||
+    !isClaimState(state) ||
+    (claimCode !== undefined && typeof claimCode !== 'string') ||
+    (expiresAt !== undefined && typeof expiresAt !== 'string')
   ) {
     return undefined;
   }
   return {
-    deviceId: line['deviceId'],
-    state: line['state'] as ClaimState,
-    ...(line['claimCode'] !== undefined ? { claimCode: line['claimCode'] as string } : {}),
-    ...(line['expiresAt'] !== undefined ? { expiresAt: line['expiresAt'] as string } : {}),
+    deviceId,
+    state,
+    ...(claimCode !== undefined ? { claimCode } : {}),
+    ...(expiresAt !== undefined ? { expiresAt } : {}),
   };
 }
 
 /**
  * Run `<bin> claim-code --state-dir <stateDir>` and return what it printed.
- * Exit 3 is {@link NoClaimYet}. Any other failure (another exit code, a
- * line that is not a claim-code line, the binary not starting, a run killed
- * after 30 s on the {@link clock}) throws a {@link ClaimCodeError}.
+ * Exit 3 is {@link NoClaimYet}. Any other failure (another exit code, a line
+ * that is not a claim-code line, the binary not starting, a run killed after
+ * 30 s on the clock) throws a {@link ClaimCodeError}.
  *
- * The child gets only PATH and HOME: it reads one file, and needs no
- * credential.
+ * The child gets only PATH and HOME ({@link claimCodeEnv}).
  */
-export function readClaimCode(bin: string, stateDir: string): Promise<ClaimCodeLine | NoClaimYet> {
+export function readClaimCode(
+  bin: string,
+  stateDir: string,
+  clock: DriverClock = realDriverClock
+): Promise<ClaimCodeLine | NoClaimYet> {
   return new Promise((resolve, reject) => {
-    const child = spawnProcess(bin, ['claim-code', '--state-dir', stateDir], {
-      PATH: process.env['PATH'] ?? '',
-      HOME: process.env['HOME'] ?? '',
-    });
+    const child = spawnProcess(
+      bin,
+      ['claim-code', '--state-dir', stateDir],
+      claimCodeEnv(process.env)
+    );
     const stdout: Buffer[] = [];
     const stderr: Buffer[] = [];
     child.stdout.on('data', (chunk: Buffer) => stdout.push(chunk));
     child.stderr.on('data', (chunk: Buffer) => stderr.push(chunk));
     let killed = false;
-    const cancelKill = clock().after(CLAIM_CODE_TIMEOUT_MS, () => {
+    const cancelKill = clock.after(CLAIM_CODE_TIMEOUT_MS, () => {
       killed = true;
       child.kill('SIGKILL');
     });
@@ -122,7 +121,7 @@ export function readClaimCode(bin: string, stateDir: string): Promise<ClaimCodeL
       maskClaimCodes(Buffer.concat(stderr).toString('utf8').trim()).slice(0, STDERR_LIMIT);
     child.on('error', error => {
       cancelKill();
-      const code = (error as NodeJS.ErrnoException).code;
+      const code = errnoCode(error);
       reject(
         new ClaimCodeError(
           `simdevice claim-code could not be started${code ? ` (${code})` : ''}`,

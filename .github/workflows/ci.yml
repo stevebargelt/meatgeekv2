@@ -61,8 +61,9 @@ jobs:
     strategy:
       matrix:
         # Every Jest project in the repo is linted and tested here, web-e2e's
-        # Jest tier (apps/web-e2e/live/*.test.ts) included.
-        project: ['api', 'web', 'api-interfaces', 'api-specs', 'web-e2e']
+        # Jest tier (apps/web-e2e/live/*.test.ts) included, and live-proofs,
+        # the live proofs' shared bounded poll (#949).
+        project: ['api', 'web', 'api-interfaces', 'api-specs', 'web-e2e', 'live-proofs']
     steps:
       - name: Checkout code
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -711,6 +712,11 @@ jobs:
         # deploys when the green-runs listing lags (#663). A throwaway git
         # repository, no network.
         run: bash tools/vercel/pick-head.test.sh
+
+      - name: Web promotion
+        # tools/vercel/promote-web.sh: prod web serves only a dev-proven
+        # commit's staged build (#917). Fake gh and vercel, no network.
+        run: bash tools/vercel/promote-web.test.sh
 
   workflow-lint:
     runs-on: ubuntu-latest

@@ -41,6 +41,7 @@ import { REQUEST_CHARGE_HEADER } from '../../shared/cosmos/request-charge';
 import { DeviceTwinError } from '../../shared/iothub/device-twin';
 import { FakeTwinHub } from '../../shared/iothub/fake-device-twin.testing';
 import { deleteDeviceHandler, type DeleteDeviceDeps } from './delete-device';
+import { DEVICE_UNIT_COPY_MAX_ROUNDS } from './device-unit-step';
 import { defaultDevicesDeps, type GetDevicesDeps } from './devices-http';
 import { getDeviceHandler } from './get-device';
 import { getDevicesHandler } from './get-devices';
@@ -852,6 +853,267 @@ describe('PATCH /devices/{id}', () => {
     expect(response.status).toBe(400);
     expect(response.jsonBody).toMatchObject({ error: 'VALIDATION_ERROR' });
     expect(fake.calls).toEqual([]);
+  });
+});
+
+describe('#1009: PATCH /devices/{id} copies the Device unit into the twin', () => {
+  it('a change to celsius sets desired.temperatureUnit, leaving the cook properties alone', async () => {
+    const { fake, deps, twins } = setup();
+    fake.seed(device());
+    twins.addDevice('smoker-1', { activeCookId: 'cook-1', temperatureUnit: 'fahrenheit' });
+    const { ctx, logs } = context();
+
+    const response = await updateDeviceHandler(
+      request({
+        params: { id: 'smoker-1' },
+        body: { configuration: { temperatureUnit: 'celsius' } },
+      }),
+      ctx,
+      deps
+    );
+
+    expect(response.status).toBe(200);
+    expect(twins.desired('smoker-1')).toEqual({
+      activeCookId: 'cook-1',
+      temperatureUnit: 'celsius',
+    });
+    expect(logs).toContain('deviceUnitTwin patched (celsius)');
+  });
+
+  it('a Device with no configuration sends the fahrenheit default', async () => {
+    const { fake, deps, twins } = setup();
+    fake.seed(device());
+    twins.addDevice('smoker-1');
+
+    const response = await updateDeviceHandler(
+      request({ params: { id: 'smoker-1' }, body: { location: 'Patio' } }),
+      context().ctx,
+      deps
+    );
+
+    expect(response.status).toBe(200);
+    expect(twins.desired('smoker-1')).toEqual({ temperatureUnit: 'fahrenheit' });
+  });
+
+  it('sends no PATCH when the twin already has the unit', async () => {
+    const { fake, deps, twins } = setup();
+    fake.seed(device({ configuration: { temperatureUnit: 'celsius', pollingInterval: 30 } }));
+    twins.addDevice('smoker-1', { temperatureUnit: 'celsius' });
+    const { ctx, logs } = context();
+
+    await updateDeviceHandler(
+      request({ params: { id: 'smoker-1' }, body: { location: 'Patio' } }),
+      ctx,
+      deps
+    );
+
+    expect(twins.patches).toEqual([]);
+    expect(logs).toContain('deviceUnitTwin unchanged (celsius)');
+  });
+
+  it('a Device with no twin still answers 200', async () => {
+    const { fake, deps } = setup();
+    fake.seed(device());
+    const { ctx, logs } = context();
+
+    const response = await updateDeviceHandler(
+      request({ params: { id: 'smoker-1' }, body: { location: 'Patio' } }),
+      ctx,
+      deps
+    );
+
+    expect(response.status).toBe(200);
+    expect(logs).toContain('deviceUnitTwin noTwin (fahrenheit)');
+  });
+
+  it.each([
+    [
+      'a failed twin read',
+      (twins: FakeTwinHub) => twins.failNext('get_twin', 503),
+      'iothub_get_twin_status_503',
+    ],
+    [
+      'a failed twin write',
+      (twins: FakeTwinHub) => twins.failNext('patch_twin'),
+      'iothub_patch_twin_failed',
+    ],
+  ])(
+    '%s still answers 200 with the stored Device and warns with its fixed code',
+    async (_case, fail, code) => {
+      const { fake, deps, twins } = setup();
+      fake.seed(device());
+      twins.addDevice('smoker-1');
+      fail(twins);
+      const { ctx, warnings } = context();
+
+      const response = await updateDeviceHandler(
+        request({
+          params: { id: 'smoker-1' },
+          body: { configuration: { temperatureUnit: 'celsius' } },
+        }),
+        ctx,
+        deps
+      );
+
+      expect(response.status).toBe(200);
+      expect(fake.stored('smoker-1')?.['configuration']).toMatchObject({
+        temperatureUnit: 'celsius',
+      });
+      expect(warnings).toEqual([`deviceUnitTwin failed: ${code}`]);
+    }
+  );
+
+  it('a missing hub setting still answers 200', async () => {
+    const { fake, deps } = setup();
+    fake.seed(device());
+    deps.getDeviceTwin = () => {
+      throw new DeviceTwinError('configuration');
+    };
+    const { ctx, warnings } = context();
+
+    const response = await updateDeviceHandler(
+      request({ params: { id: 'smoker-1' }, body: { location: 'Patio' } }),
+      ctx,
+      deps
+    );
+
+    expect(response.status).toBe(200);
+    expect(warnings).toEqual(['deviceUnitTwin failed: iothub_configuration_failed']);
+  });
+
+  it('no twin call on 404, 409 or 400', async () => {
+    const { fake, deps, twins } = setup();
+    fake.seed(device());
+    fake.seed(device({ id: 'smoker-2', name: 'Patio' }));
+
+    await updateDeviceHandler(
+      request({ params: { id: 'nobody' }, body: { location: 'x' } }),
+      context().ctx,
+      deps
+    );
+    await updateDeviceHandler(
+      request({ params: { id: 'smoker-1' }, body: { name: 'Patio' } }),
+      context().ctx,
+      deps
+    );
+    await updateDeviceHandler(
+      request({ params: { id: 'smoker-1' }, body: {} }),
+      context().ctx,
+      deps
+    );
+
+    expect(twins.gets).toEqual([]);
+  });
+
+  const toCelsius = () =>
+    request({
+      params: { id: 'smoker-1' },
+      body: { configuration: { temperatureUnit: 'celsius' } },
+    });
+
+  it('a newer PATCH stored before this one reaches the twin: the twin ends with the stored unit', async () => {
+    const { fake, deps, twins } = setup();
+    fake.seed(device());
+    twins.addDevice('smoker-1');
+    // Another PATCH stores fahrenheit after this one stored celsius, and its
+    // own twin copy ran before this one's.
+    twins.beforePatch = () =>
+      fake.seed(device({ configuration: { temperatureUnit: 'fahrenheit', pollingInterval: 30 } }));
+    const { ctx, logs, warnings } = context();
+
+    const response = await updateDeviceHandler(toCelsius(), ctx, deps);
+
+    expect(response.status).toBe(200);
+    expect(twins.patches.map(patch => patch.desired)).toEqual([
+      { temperatureUnit: 'celsius' },
+      { temperatureUnit: 'fahrenheit' },
+    ]);
+    expect(twins.desired('smoker-1')).toEqual({ temperatureUnit: 'fahrenheit' });
+    expect(logs.filter(line => line.startsWith('deviceUnitTwin'))).toEqual([
+      'deviceUnitTwin patched (celsius)',
+      'deviceUnitTwin patched (fahrenheit)',
+    ]);
+    expect(warnings).toEqual([]);
+  });
+
+  it(`gives up with a fixed code after ${DEVICE_UNIT_COPY_MAX_ROUNDS} rounds that each lose to a newer change`, async () => {
+    const { fake, deps, twins } = setup();
+    fake.seed(device());
+    twins.addDevice('smoker-1');
+    const flip = (written: unknown) =>
+      fake.seed(
+        device({
+          configuration: {
+            temperatureUnit: written === 'celsius' ? 'fahrenheit' : 'celsius',
+            pollingInterval: 30,
+          },
+        })
+      );
+    const rearm = (): void => {
+      twins.beforePatch = (_id, desired) => {
+        flip(desired['temperatureUnit']);
+        rearm();
+      };
+    };
+    rearm();
+    const { ctx, warnings } = context();
+
+    const response = await updateDeviceHandler(toCelsius(), ctx, deps);
+
+    expect(response.status).toBe(200);
+    expect(twins.patches).toHaveLength(DEVICE_UNIT_COPY_MAX_ROUNDS);
+    expect(DEVICE_UNIT_COPY_MAX_ROUNDS).toBe(3);
+    expect(warnings).toEqual(['deviceUnitTwin failed: device_unit_twin_contended']);
+  });
+
+  it('a failed read-back still answers 200 and warns with a fixed code', async () => {
+    const { fake, deps, twins } = setup();
+    fake.seed(device());
+    twins.addDevice('smoker-1');
+    twins.beforePatch = () => fake.failNext('read');
+    const { ctx, warnings } = context();
+
+    const response = await updateDeviceHandler(toCelsius(), ctx, deps);
+
+    expect(response.status).toBe(200);
+    expect(twins.desired('smoker-1')).toEqual({ temperatureUnit: 'celsius' });
+    expect(warnings).toEqual(['deviceUnitTwin failed: cosmos_device_read_failed']);
+  });
+
+  it('a Device deleted after its twin write stops the copy without a warning', async () => {
+    const { fake, deps, twins } = setup();
+    fake.seed(device());
+    twins.addDevice('smoker-1');
+    twins.beforePatch = () => fake.remove('smoker-1');
+    const { ctx, warnings } = context();
+
+    const response = await updateDeviceHandler(toCelsius(), ctx, deps);
+
+    expect(response.status).toBe(200);
+    expect(twins.patches).toHaveLength(1);
+    expect(warnings).toEqual([]);
+  });
+
+  it('a Device with no twin is not read back', async () => {
+    const { fake, deps } = setup();
+    fake.seed(device());
+
+    await updateDeviceHandler(toCelsius(), context().ctx, deps);
+
+    expect(fake.calls.filter(call => call.operation === 'read')).toHaveLength(1);
+  });
+
+  it('a retry of a PATCH whose twin write failed puts the unit in the twin', async () => {
+    const { fake, deps, twins } = setup();
+    fake.seed(device());
+    twins.addDevice('smoker-1');
+    twins.failNext('patch_twin', 503);
+
+    expect((await updateDeviceHandler(toCelsius(), context().ctx, deps)).status).toBe(200);
+    expect(twins.desired('smoker-1')).toEqual({});
+
+    expect((await updateDeviceHandler(toCelsius(), context().ctx, deps)).status).toBe(200);
+    expect(twins.desired('smoker-1')).toEqual({ temperatureUnit: 'celsius' });
   });
 });
 

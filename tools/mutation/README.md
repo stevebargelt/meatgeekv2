@@ -4,7 +4,9 @@ The diff planner and findings reporter for mutation testing on pull requests
 (#411, part of #409). It decides **which lines to mutate** (the non-test source
 lines a pull request changes, in covered projects) and turns a StrykerJS or
 Gremlins report into **the pull-request comment** (each uncovered or surviving
-mutant on a changed line). `mutation.mjs` runs neither tool; `ci.mjs pr` does.
+mutant on a changed line) and **the check** (#975): `ci.mjs gate` fails the
+pull request while one of them is neither killed nor suppressed with its
+reason. `mutation.mjs` runs neither tool; `ci.mjs pr` does.
 
 Node built-ins only. Nothing to install.
 
@@ -46,7 +48,9 @@ project's `mutate` target runs StrykerJS from there):
 
 `--project NAME` prints only that project's `mutate` list, comma-separated
 (an empty line when the project has nothing to mutate): the value for
-`npx nx run api:mutate --mutate <value>`.
+`npx nx run api:mutate --mutate <value>`. `--tools` prints instead
+`stryker=true|false` and `gremlins=true|false`, whether the plan needs each
+tool: the workflow appends them to `$GITHUB_OUTPUT` and installs only those.
 
 What counts:
 
@@ -71,7 +75,8 @@ What counts:
 ```sh
 node tools/mutation/mutation.mjs report --plan plan.json \
   --report api=reports/stryker/api/mutation.json \
-  --summary summary.json --findings findings.json [--cap 20] [--runtime-ms MS] > comment.md
+  --summary summary.json --findings findings.json [--cap 20] [--runtime-ms MS] \
+  [--go-equivalents docs/development/mutation-testing.md] > comment.md
 ```
 
 `--report PROJECT=FILE` gives each planned project's StrykerJS JSON report
@@ -96,15 +101,36 @@ Only mutants that start on a planned line count. Statuses:
 | `Killed`                       | killed      | no         |
 | `Timeout`                      | timed out   | no         |
 | `CompileError`, `RuntimeError` | invalid     | no         |
-| `Ignored`, `Pending`           | not counted | no         |
+| `Ignored`, `Pending`           | not counted | see below  |
+
+What fails the check (#975): every finding except a static survivor.
+
+- **`Survived` with `static: true`:** a static survivor (#965), a finding
+  that is listed and does not fail the check. StrykerJS ran it only against
+  the tests that load its module inside a test, so it cannot credit the spec
+  that pins the value.
+- **`Ignored`, by its `statusReason`:** a `// Stryker disable` comment that
+  gives a reason is a **suppression**, listed in the comment with that
+  reason, never a finding. One that gives none (StrykerJS's
+  `Ignored using a comment`, or no reason at all) is a finding with status
+  `Ignored` that fails the check, and so is one whose comment does not
+  name the mutator (`all`, another mutator, a range `disable` with no
+  `restore` below it, or a report with no source to
+  read it from: `namesMutator`). One `ignoreStatic` left out
+  (`Static mutant ...`) is not counted, as before.
+- **Go:** `--go-equivalents FILE` reads the equivalent-mutant tables of
+  `docs/development/mutation-testing.md` (`parseGoEquivalents`); a `LIVED`
+  or `NOT COVERED` mutant on a row's file, line and mutator is a suppression
+  with the row's reason. `ci.mjs pr` passes the doc when it is there.
 
 A **static** mutant (#965) changes code that runs when its module loads, such
 as a module-level constant. With `ignoreStatic` on (both configs), StrykerJS
 runs it against only the tests it saw load the module inside a test; a spec
 that imports the module at file load is attributed to no test and never runs.
 So a static survivor says nothing about whether a test pins the line: the
-comment lists it as `static`, not `survived`, after the survivors, with a note
-on checking it by hand, and the score leaves it out.
+comment lists it as `static survivor` (a `Survived` finding with `static:
+true`), after the survivors, with a note on checking it by hand; the counts
+give it as `static`, not `survived`, and the score leaves it out.
 
 The score is (killed + timed out) / (killed + timed out + survived +
 uncovered), or none when that is zero. The runtime is `--runtime-ms`, the
@@ -117,17 +143,24 @@ Outputs:
 
 - **stdout, the comment:** Markdown that starts with
   `<!-- meatgeek-mutation-report -->`, so a workflow finds and updates its one
-  comment. Findings come in a table (status, file, line, original code,
-  mutated code), uncovered first, at most `--cap` (default 20) with the rest
-  counted. A pull request with no findings, one whose mutants all failed to
-  compile or run, one whose changed lines gave no mutants, and one with
-  nothing to mutate each get their own sentence.
+  comment. Its first line says whether the check passes or fails. Findings
+  come in a table (check: **fails** or listed, status, file, line, mutator,
+  original code, mutated code): uncovered first, then suppressions with no
+  reason, survivors and static survivors, at most `--cap` (default 20) with
+  the rest counted. Then the suppressions, each with its reason. A pull
+  request with no findings, one whose mutants all failed to compile or run,
+  one whose changed lines gave no mutants, and one with nothing to mutate
+  each get their own sentence.
 - **`--summary FILE`:** `{ nothingToMutate, mutants, killed, timeout,
-survived, uncovered, invalid, static, score, runtimeMs, missing, findings }` for the
-  job summary (`missing`: planned files the report has no entry for).
-- **`--findings FILE`:** every finding (uncapped) as JSON, for the review agent.
+survived, uncovered, invalid, score, runtimeMs, missing, findings, failing,
+static, suppressed }` for the job summary (`missing`: planned files the
+  report has no entry for; `failing`: findings that fail the check;
+  `static`: static survivors, counted apart from `survived`).
+- **`--findings FILE`:** every finding (uncapped) as JSON, each with `fails`
+  (whether it fails the check), for `ci.mjs gate`.
 
-Exit codes: 0 done (findings are not a failure), 2 a usage or input error.
+Exit codes: 0 done (findings are not a failure here; `ci.mjs gate` fails the
+check), 2 a usage or input error.
 
 ## Go modules: Gremlins
 
@@ -196,8 +229,9 @@ the mutant. Its statuses, under StrykerJS's names in findings:
 | `NOT VIABLE`    | invalid                    | no                   |
 | `SKIPPED`       | an error on a planned line | no                   |
 
-Gremlins has no suppression comment. An equivalent Go mutant is named, with
-the reason, in the review.
+Gremlins has no suppression comment. An equivalent Go mutant gets a row in
+its package's table in `docs/development/mutation-testing.md`, which the
+report reads (`--go-equivalents`).
 
 Baseline, whole module, on a 4-core Linux runner (#417); the counts leave out
 the files excluded above. Efficacy is killed / (killed + lived); mutant coverage is (killed +
@@ -226,19 +260,23 @@ moves it over the installed one (`agent-install-workflows.yml`).
 `libs/api-interfaces/src/lib/mutation-workflow.spec.ts` reads the staged copy
 while it exists, and otherwise the installed one.
 
-It is a review signal, never a gate: not part of the CI/CD Pipeline, and no
-branch-protection check. The repository variable
+Not part of the CI/CD Pipeline. On a pull request it is a gate on the
+changed lines (#975); the nightly run is a report. The repository variable
 `MUTATION_TESTING_DISABLED=true` turns it off.
 
-- **Pull request** that changes `apps/api/src/**/*.ts`,
-  `apps/web/src/**/*.{ts,tsx}` or a `.go` file of a Go module: job
-  `mutation pull request` sets up Go, installs Gremlins 0.6.0, runs
-  `ci.mjs pr --base HEAD^1` on the diff between the merge commit and the base
-  branch (`git diff -U0 HEAD^1 HEAD`), adds the comment to the job summary,
-  and uploads it (`mutation-comment`) and the StrykerJS HTML and JSON and
-  Gremlins JSON reports (`mutation-reports`). It first restores each project's incremental file
-  from the Actions cache (the last nightly run's), so StrykerJS reuses
-  results for mutants on unchanged code and tests. Its token reads only. Job `mutation comment` then runs
+- **Every pull request** to `main`, with no path filter: job
+  `mutation pull request` is meant as a required check, and one that never
+  reports would block the pull request. It first plans the diff between the
+  merge commit and the base branch (`git diff -U0 HEAD^1 HEAD`,
+  `mutation.mjs plan --tools`) on the runner's own Node, then sets up only
+  what the plan needs: `npm ci` and each project's incremental file from the
+  Actions cache (the last nightly run's, so StrykerJS reuses results for
+  mutants on unchanged code and tests) for a StrykerJS project; Go and
+  Gremlins 0.6.0 for a Go module. It runs `ci.mjs pr --base HEAD^1` (with
+  nothing to mutate, no tool), adds the comment to the job summary, uploads
+  it (`mutation-comment`) and the StrykerJS HTML and JSON and Gremlins JSON
+  reports (`mutation-reports`), and last runs `ci.mjs gate`, which fails the
+  job on a finding that fails the check. Its token reads only. Job `mutation comment` then runs
   the base branch's `ci.mjs comment` with `pull-requests: write`, only for a
   pull request from this repository, never a fork's. So a change to
   `ci.mjs comment` takes effect on the pull requests after it merges. It also
@@ -254,8 +292,16 @@ branch-protection check. The repository variable
 
 ```sh
 node tools/mutation/ci.mjs pr --diff /tmp/pr.diff [--base HEAD^1] --out /tmp/mutation
+node tools/mutation/ci.mjs gate --out /tmp/mutation
 node tools/mutation/ci.mjs comment --repo OWNER/NAME --pr 123 --out /tmp/mutation
 ```
+
+`gate` (#975) reads `summary.json` and `findings.json` and exits 1 when a
+finding fails the check (each one without `fails: false`), printing each as
+`file:line mutator (status)`; also when the run failed or left no summary or
+findings file, so it never passes because it found nothing to read. With
+nothing to mutate it passes and says so. A static survivor is printed as
+listed and passes.
 
 `pr` plans the diff, deletes each planned project's old JSON report, runs
 `npx nx run <project>:mutate --mutate <ranges>` for it (the report path is the
@@ -280,7 +326,7 @@ quotes the marker is left alone.
 | --------------- | ------------------------------------------------------------------------- |
 | `mutation.mjs`  | The CLI.                                                                  |
 | `lib.mjs`       | The covered projects, the diff parser and planner, the reporter.          |
-| `ci.mjs`        | The workflow's pull-request steps: run, then comment.                     |
+| `ci.mjs`        | The workflow's pull-request steps: run, gate, then comment.               |
 | `run-tests.mjs` | Runs `test/*.test.mjs` with file and test-count floors.                   |
 | `test/`         | The tool's tests and their fixture diffs, StrykerJS and Gremlins reports. |
 
@@ -300,6 +346,12 @@ mutants, compile errors only, more findings than the cap) against
 tests, helper packages, testdata, `test-main.go`) and reports each Gremlins
 report under `test/fixtures/reports/gremlins-*.json` (mixed statuses, all
 killed, not covered, no mutants on changed lines, skipped on changed lines).
+`test/gate.test.mjs` (#975) runs the reporter and `ci.mjs gate` on each
+recorded report under `test/fixtures/reports/gate-*.json`: a survivor and an
+uncovered mutant fail, the same mutants suppressed with a reason pass, a
+suppression with no reason fails, a static survivor passes and is listed,
+nothing to mutate passes, and a planned project with no report fails; it also
+parses `test/fixtures/go-equivalents.md` and the real doc's Go tables.
 `test/cli.test.mjs` runs the CLI. `test/ci.test.mjs`
 runs `ci.mjs` with fake `npx`, `gremlins` and `gh` on `PATH`: the mutate and
 Gremlins commands it runs, a stale report, a failed target, and creating,

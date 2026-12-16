@@ -73,10 +73,12 @@ test('mixed statuses: only changed lines count; uncovered first, then survived',
     survived: 2,
     uncovered: 2,
     invalid: 2,
-    static: 0,
     score: 33.3,
     runtimeMs: 65000,
     missing: [],
+    failing: 4,
+    static: 0,
+    suppressed: 1,
   });
 });
 
@@ -88,15 +90,22 @@ test('the findings comment: marker first, counts, a table and how to act', () =>
     comment,
     /Mutants: 8 \(killed 1, timed out 1, survived 2, uncovered 2, invalid 2\)\. Score: 33\.3%\. Runtime: 1m 05s\./
   );
-  const rows = comment
-    .split('\n')
-    .filter(l => l.startsWith('| uncovered') || l.startsWith('| survived'));
+  assert.match(comment, /^\*\*This check fails:\*\* 4 mutant\(s\) on changed lines/m);
+  const rows = comment.split('\n').filter(l => l.startsWith('| **fails**'));
   assert.deepEqual(rows, [
-    `| uncovered | \`${FILE}\` | 20 | <code>if (!name) return false; if (name.length &gt; 100) return false; return true; }</code> | <code>{}</code> |`,
-    `| uncovered | \`${FILE}\` | 21 | <code>false</code> | <code>true</code> |`,
-    `| survived | \`${FILE}\` | 12 | <code>t &gt; 0</code> | <code>t &lt;= 0</code> |`,
-    `| survived | \`${FILE}\` | 20 | <code>!name</code> | <code>"a&#124;b&lt;c&gt;"</code> |`,
+    `| **fails** | uncovered | \`${FILE}\` | 20 | BlockStatement | <code>if (!name) return false; if (name.length &gt; 100) return false; return true; }</code> | <code>{}</code> |`,
+    `| **fails** | uncovered | \`${FILE}\` | 21 | BooleanLiteral | <code>false</code> | <code>true</code> |`,
+    `| **fails** | survived | \`${FILE}\` | 12 | EqualityOperator | <code>t &gt; 0</code> | <code>t &lt;= 0</code> |`,
+    `| **fails** | survived | \`${FILE}\` | 20 | StringLiteral | <code>!name</code> | <code>"a&#124;b&lt;c&gt;"</code> |`,
   ]);
+  // The suppressed mutant on line 22 is listed with its reason, not as a finding.
+  assert.match(
+    comment,
+    new RegExp(
+      `^\\| \`${FILE}\` \\| 22 \\| BooleanLiteral \\| fixture: returning false here is the early return above \\|$`,
+      'm'
+    )
+  );
   assert.match(comment, /Stryker disable next-line/);
   assert.doesNotMatch(comment, /more not shown/);
 });
@@ -111,10 +120,12 @@ test('all killed: no findings, and the comment says so', () => {
     survived: 0,
     uncovered: 0,
     invalid: 0,
-    static: 0,
     score: 100,
     runtimeMs: 42000,
     missing: [],
+    failing: 0,
+    static: 0,
+    suppressed: 0,
   });
   const comment = renderComment(plan, result);
   assert.equal(comment.split('\n')[0], COMMENT_MARKER);
@@ -123,6 +134,7 @@ test('all killed: no findings, and the comment says so', () => {
     /No findings: every valid mutant on a changed line in `api` was killed or timed out\./
   );
   assert.match(comment, /Score: 100%\. Runtime: 42s\./);
+  assert.match(comment, /^\*\*This check passes\.\*\*$/m);
   assert.doesNotMatch(comment, /\| Status \|/);
 });
 
@@ -149,10 +161,12 @@ test('compile errors only: counted as invalid, no findings, no score; repo-relat
     survived: 0,
     uncovered: 0,
     invalid: 2,
-    static: 0,
     score: null,
     runtimeMs: null,
     missing: [],
+    failing: 0,
+    static: 0,
+    suppressed: 0,
   });
   const comment = renderComment(plan, result);
   assert.match(comment, /Runtime: unknown\./);
@@ -177,13 +191,13 @@ test('more findings than the cap: the cap is listed, uncovered first, the rest c
     ]
   );
   const comment = renderComment(plan, result);
-  const rows = comment.split('\n').filter(l => /^\| (uncovered|survived) /.test(l));
+  const rows = comment.split('\n').filter(l => /^\| \*\*fails\*\* /.test(l));
   assert.equal(rows.length, 20);
   assert.match(comment, /…and 8 more not shown\./);
   assert.match(comment, /\*\*3 uncovered, 25 survived\*\*/);
 
   const small = renderComment(plan, result, { cap: 5 });
-  assert.equal(small.split('\n').filter(l => /^\| (uncovered|survived) /.test(l)).length, 5);
+  assert.equal(small.split('\n').filter(l => /^\| \*\*fails\*\* /.test(l)).length, 5);
   assert.match(small, /…and 23 more not shown\./);
 });
 
@@ -192,7 +206,7 @@ test('nothing to mutate: an empty plan has its own comment', () => {
   assert.equal(
     comment,
     `${COMMENT_MARKER}\n## Mutation testing: changed lines\n\n` +
-      'Nothing to mutate: this pull request changes no non-test source in a covered project (`apps/api`, `apps/web`, `apps/data-pusher`, `apps/device-controller`).\n'
+      '**This check passes.** Nothing to mutate: this pull request changes no non-test source in a covered project (`apps/api`, `apps/web`, `apps/data-pusher`, `apps/device-controller`).\n'
   );
 });
 
@@ -267,18 +281,19 @@ test('a static survivor is labelled static, not survived, and leaves the score',
   );
   const STATIC_FILE = 'apps/api/src/functions/devices/device-quiet.ts';
   const result = reportFindings(staticPlan, { api: report('static') });
-  const row = (line, mutator, original, mutated, status = 'Static') => ({
+  const row = (line, mutator, original, mutated, isStatic = true) => ({
     project: 'api',
     file: STATIC_FILE,
     line,
-    status,
+    status: 'Survived',
     mutator,
     original,
     mutated,
+    ...(isStatic ? { static: true } : {}),
   });
   assert.deepEqual(result.findings, [
     // The `static: false` survivor stays a survivor, and comes before the static rows.
-    row(45, 'ArithmeticOperator', '10 * 60 * 1000', '10 * 60 + 1000', 'Survived'),
+    row(45, 'ArithmeticOperator', '10 * 60 * 1000', '10 * 60 + 1000', false),
     row(45, 'ArithmeticOperator', '10 * 60 * 1000', '10 * 60 / 1000'),
     row(45, 'ArithmeticOperator', '10 * 60', '10 / 60'),
     row(48, 'StringLiteral', "'0 */5 * * * *'", '""'),
@@ -297,22 +312,25 @@ test('a static survivor is labelled static, not survived, and leaves the score',
     score: 50,
     runtimeMs: null,
     missing: [],
+    failing: 1,
+    suppressed: 0,
   });
 
   const comment = renderComment(staticPlan, result);
   assert.match(comment, /\*\*0 uncovered, 1 survived, 4 static\*\* on changed lines in `api`\./);
-  assert.match(comment, /Static: the line runs when its module loads/);
+  assert.match(comment, /make the change by hand and run the spec/);
   assert.match(
     comment,
     /Mutants: 6 \(killed 1, timed out 0, survived 1, uncovered 0, invalid 0, static 4\)\. Score: 50%\./
   );
-  const rows = comment.split('\n').filter(l => /^\| (uncovered|survived|static) /.test(l));
+  const rows = comment.split('\n').filter(l => /^\| (\*\*fails\*\*|listed) /.test(l));
+  const f = `\`${STATIC_FILE}\``;
   assert.deepEqual(rows, [
-    `| survived | \`${STATIC_FILE}\` | 45 | <code>10 * 60 * 1000</code> | <code>10 * 60 + 1000</code> |`,
-    `| static | \`${STATIC_FILE}\` | 45 | <code>10 * 60 * 1000</code> | <code>10 * 60 / 1000</code> |`,
-    `| static | \`${STATIC_FILE}\` | 45 | <code>10 * 60</code> | <code>10 / 60</code> |`,
-    `| static | \`${STATIC_FILE}\` | 48 | <code>'0 */5 * * * *'</code> | <code>""</code> |`,
-    `| static | \`${STATIC_FILE}\` | 51 | <code>'deviceQuiet'</code> | <code>""</code> |`,
+    `| **fails** | survived | ${f} | 45 | ArithmeticOperator | <code>10 * 60 * 1000</code> | <code>10 * 60 + 1000</code> |`,
+    `| listed | static survivor | ${f} | 45 | ArithmeticOperator | <code>10 * 60 * 1000</code> | <code>10 * 60 / 1000</code> |`,
+    `| listed | static survivor | ${f} | 45 | ArithmeticOperator | <code>10 * 60</code> | <code>10 / 60</code> |`,
+    `| listed | static survivor | ${f} | 48 | StringLiteral | <code>'0 */5 * * * *'</code> | <code>""</code> |`,
+    `| listed | static survivor | ${f} | 51 | StringLiteral | <code>'deviceQuiet'</code> | <code>""</code> |`,
   ]);
 });
 
@@ -328,7 +346,7 @@ test('only static rows: no "change no test noticed" advice, only the static note
   // The headline defines every status it counts, static included.
   assert.match(comment, /Static: it runs at module load; check it by hand/);
   assert.doesNotMatch(comment, /Each finding is a change no test noticed/);
-  assert.match(comment, /Static: the line runs when its module loads/);
+  assert.match(comment, /make the change by hand and run the spec/);
 });
 
 test('a comment with no static row does not mention static', () => {
