@@ -4,7 +4,9 @@
 // (internal/simdevice/simdevice.go) and mirrors what the adapter relies on:
 // one JSON line on stdout per Reading sent ({messageId, deviceId, timestamp,
 // sentAt}, timestamps with milliseconds), logs on stderr prefixed
-// `simdevice: `, exit 2 when a sending run lacks MEATGEEK_DPS_ID_SCOPE or
+// `simdevice: `, exit 2 on the flag checks simdevice makes (--count at least
+// 1 unless --twin, --start and --step together, --start RFC 3339 with its
+// zone, --step at least 1ms), exit 2 when a sending run lacks MEATGEEK_DPS_ID_SCOPE or
 // MEATGEEK_DEVICE_ID (dpsmode.Validate; MEATGEEK_STATE_DIR has a default
 // there), and, on SIGTERM, "interrupted after i of N readings" and exit 1. It reads the state
 // dir (--state-dir, or MEATGEEK_STATE_DIR) for what to do, and appends each
@@ -29,6 +31,14 @@ fs.appendFileSync(
 const device = process.env.MEATGEEK_DEVICE_ID;
 /** A Claim Code in `claim-garbled`'s output, which the adapter must mask. */
 const CLAIM_CODE_IN_GARBLE = '7K3M-9QXR-2HTV';
+/** time.RFC3339Nano as time.Parse takes it: a zone is required. */
+const RFC3339 = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/;
+/** A Go duration in milliseconds; only the `<n>ms` and `<n>s` the adapter writes. */
+const stepMs = text => {
+  const match = /^(\d+(?:\.\d+)?)(ms|s)$/.exec(text ?? '');
+  if (!match) return NaN;
+  return Number(match[1]) * (match[2] === 's' ? 1000 : 1);
+};
 const reading = (n, timestamp) => ({
   messageId: `m${n}`,
   deviceId: device,
@@ -51,6 +61,27 @@ function main() {
       return;
     }
     process.stdout.write(fs.readFileSync(path.join(stateDir, 'claim.json')));
+    return;
+  }
+  // simdevice.go checks its flags before it reads the DPS environment, with
+  // these messages, and exits 2 (ExitUsage).
+  const countText = flag('--count') ?? '1';
+  const usage = !/^-?\d+$/.test(countText)
+    ? `invalid value ${JSON.stringify(countText)} for flag -count`
+    : !args.includes('--twin') && Number(countText) < 1
+      ? `--count must be at least 1, got ${countText}`
+      : args.includes('--start') !== args.includes('--step')
+        ? args.includes('--start')
+          ? '--start needs --step'
+          : '--step needs --start'
+        : args.includes('--start') && !RFC3339.test(flag('--start') ?? '')
+          ? `--start must be an RFC 3339 time, got ${JSON.stringify(flag('--start'))}`
+          : args.includes('--step') && !(stepMs(flag('--step')) >= 1)
+            ? `--step must be at least 1ms, got ${flag('--step')}`
+            : undefined;
+  if (usage) {
+    say(usage);
+    process.exitCode = 2;
     return;
   }
   // Every sending run connects as a DPS device (simdevice.go: "DPS mode: …",
@@ -80,7 +111,7 @@ function main() {
       return;
     }
     const start = Date.parse(flag('--start'));
-    const step = Number(flag('--step').replace('ms', ''));
+    const step = stepMs(flag('--step'));
     for (let i = 0; i < Number(flag('--count')); i += 1) {
       print(reading(i, new Date(start + i * step).toISOString()));
     }
@@ -111,14 +142,18 @@ function main() {
     process.on('SIGUSR2', interrupted);
     fs.writeFileSync(path.join(stateDir, 'steady.stopping'), 'SIGTERM');
   });
-  // Only once the handler is in place: a test that signals on seeing the pid
-  // must never find the fake without it.
-  fs.writeFileSync(path.join(stateDir, 'steady.pid'), String(process.pid));
-  // `steady-silent`: connected, but no Reading is ever acknowledged.
-  if (!silent) {
+  const send = () => {
     print(reading(0, '2026-12-16T10:00:00.000Z'));
     print(reading(1, '2026-12-16T10:00:02.000Z'));
-  }
+  };
+  // `send-on-hup`: the Readings come only when the test sends SIGHUP.
+  const onHup = has('send-on-hup');
+  if (onHup) process.on('SIGHUP', send);
+  // Only once the handlers are in place: a test that signals on seeing the pid
+  // must never find the fake without them.
+  fs.writeFileSync(path.join(stateDir, 'steady.pid'), String(process.pid));
+  // `steady-silent`: connected, but no Reading is ever acknowledged.
+  if (!onHup && !silent) send();
 }
 
 main();

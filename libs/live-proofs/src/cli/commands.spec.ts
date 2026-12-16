@@ -29,6 +29,15 @@ beforeEach(() => {
   stateDir = mkdtempSync(join(tmpdir(), 'device-driver-'));
 });
 afterEach(() => {
+  // A failed test must not leave its fake simdevice running.
+  const pidFile = join(stateDir, 'steady.pid');
+  if (existsSync(pidFile)) {
+    try {
+      process.kill(Number(readFileSync(pidFile, 'utf8')), 'SIGKILL');
+    } catch {
+      // Already gone, as every passing test leaves it.
+    }
+  }
   rmSync(stateDir, { recursive: true, force: true });
 });
 
@@ -261,6 +270,21 @@ describe('device-driver', () => {
     });
   });
 
+  it("burst: a count simdevice refuses exits 1 with simdevice's usage message", async () => {
+    const result = await run([
+      'burst',
+      ...deviceArgs(),
+      ...['--count', '0', '--smoker', '150', '--step-ms', '200', '--start', '2026-12-16T10:01:02Z'],
+    ]);
+    expect(result).toEqual({
+      code: 1,
+      lines: [],
+      stderr:
+        `device-driver: burst: simdevice burst of 0 Readings as ${DEVICE} exited 2, expected 0: ` +
+        'simdevice: --count must be at least 1, got 0',
+    });
+  });
+
   it('exits 2 on a usage error', async () => {
     await expect(run(['burst', ...deviceArgs()])).resolves.toEqual({
       code: 2,
@@ -340,6 +364,25 @@ describe('device-driver', () => {
     expect(result.lines).toContainEqual(
       expect.objectContaining({ op: 'steady', event: 'stopped', pid, count: 2 })
     );
+    expect(() => process.kill(pid, 0)).toThrow(expect.objectContaining({ code: 'ESRCH' }));
+  });
+
+  it('steady: a reader that closes its end of stdout stops simdevice rather than orphaning it', async () => {
+    // EPIPE on the next line the adapter writes must not crash it with
+    // simdevice still sending (#935).
+    writeFileSync(join(stateDir, 'send-on-hup'), '');
+    const driver = start(['steady', ...deviceArgs(), '--interval-ms', '2000', '--count', '900']);
+    driver.stdin.end();
+    const closed = new Promise<number | null>(resolve => driver.on('close', resolve));
+    await new Promise<void>(resolve =>
+      createInterface({ input: driver.stdout }).once('line', () => resolve())
+    );
+    driver.stdout.destroy();
+    await appears('steady.pid');
+    const pid = Number(readFileSync(join(stateDir, 'steady.pid'), 'utf8'));
+    process.kill(pid, 'SIGHUP');
+    await closed;
+    expect(readFileSync(join(stateDir, 'steady.exited'), 'utf8')).toBe('SIGTERM');
     expect(() => process.kill(pid, 0)).toThrow(expect.objectContaining({ code: 'ESRCH' }));
   });
 

@@ -23,6 +23,9 @@ void runCli(process.argv.slice(2), {
   onStopSignal: stop => {
     process.on('SIGTERM', stop);
     process.on('SIGINT', stop);
+    // A reader that closed its end of stdout (EPIPE) would otherwise crash
+    // the adapter with simdevice still sending (#935): stop it instead.
+    process.stdout.on('error', stop);
   },
 }).then(code => {
   process.exitCode = code;

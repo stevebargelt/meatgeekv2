@@ -45,8 +45,9 @@ export interface CliIo {
   err(line: string): void;
   /** All of stdin, for `redact`. */
   readStdin(): Promise<string>;
-  /** Call `stop` on every SIGTERM or SIGINT; a later signal must not end the
-   *  process while a stop waits for simdevice. */
+  /** Call `stop` on every SIGTERM or SIGINT, and when stdout breaks; a later
+   *  signal or write must not end the process while a stop waits for
+   *  simdevice. */
   onStopSignal(stop: () => void): void;
 }
 

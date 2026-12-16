@@ -104,7 +104,8 @@ node libs/live-proofs/bin/device-driver.cjs redact < log    # {"op":"redact","te
 `steady` is long-lived. It prints `{"event":"started","pid":<simdevice's pid>}`, then `{"event":"sending",…}` at the
 first Reading. On SIGTERM or SIGINT it stops simdevice and prints `{"event":"stopped",…,"count","first","last"}`, and
 exits 0 only once simdevice has exited (a second signal while it waits does not cut that short); exit 1 if that is
-not seen within 10 s. If simdevice exits on its own it prints `{"event":"exited","code":…}` and exits 1; with no
+not seen within 10 s. A reader that closes its end of stdout stops it the same way, rather than crashing the adapter
+with simdevice still sending. If simdevice exits on its own it prints `{"event":"exited","code":…}` and exits 1; with no
 Reading by the cap it stops simdevice and exits 1.
 
 `chart-minute` is `waitForFirstChartMinute`: it waits until the first minute the stored chart shows for a Claim that
