@@ -326,8 +326,10 @@ func captureLogs(t *testing.T) *logLines {
 }
 
 // The runbook greps for the confirmation line: it is logged when the
-// controller first confirms a unit, not on every refresh.
-func TestForwarder_LogsTheConfirmationOncePerUnit(t *testing.T) {
+// controller confirms a unit that was not confirmed (a new unit, or one whose
+// refresh failed), not on every refresh. captureLogs swaps logrus's global
+// output, so this test must not run in parallel.
+func TestForwarder_LogsTheConfirmationNotEachRefresh(t *testing.T) {
 	const shown = "unitsync: the controller shows the Device's temperature unit"
 	logs := captureLogs(t)
 	ctrl, url := newFakeController(t)
@@ -344,9 +346,22 @@ func TestForwarder_LogsTheConfirmationOncePerUnit(t *testing.T) {
 		t.Fatalf("%q logged %d times after a confirmation and a refresh, want 1", shown, n)
 	}
 
+	// Run sets Told before it logs, so wait for the line itself (Run
+	// signals after logging).
 	f.Desired("fahrenheit")
-	awaitTold(t, f, "fahrenheit")
-	if n := logs.count(shown); n != 2 {
-		t.Fatalf("%q logged %d times after a second unit, want 2", shown, n)
-	}
+	await.Until(t, "the second unit's confirmation logged", func() bool { return logs.count(shown) == 2 },
+		func() any { return logs.count(shown) }, f)
+
+	// A refresh the controller does not take, then one it does: the
+	// controller may have restarted, so the confirmation is logged again.
+	ctrl.setAnswer(func(string) (int, string) { return http.StatusServiceUnavailable, "starting" })
+	awaitBackoff(t, clk, Refresh)
+	clk.Advance(Refresh)
+	awaitBackoff(t, clk, MinBackoff)
+	ctrl.setAnswer(func(unit string) (int, string) {
+		return http.StatusOK, controllerResult(map[string]any{"temperatureUnit": unit})
+	})
+	clk.Advance(MinBackoff)
+	await.Until(t, "the confirmation logged again after a failed refresh", func() bool { return logs.count(shown) == 3 },
+		func() any { return logs.count(shown) }, f)
 }

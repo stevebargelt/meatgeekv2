@@ -216,7 +216,10 @@ the LCD row says `Smoker unplg C` when told, `Smoker unplg C last` or
 the letter, `C`.
 The data-pusher tells it: it reads the twin's desired `temperatureUnit` (which
 the API writes on a claim and on every change of the Device) on each connect
-and patch, and POSTs it here, retrying until the controller answers; see
+and patch, and POSTs it here, retrying until the controller answers, then
+again every minute so a restarted controller is told. The controller logs
+`set_temperature_unit: the displays show the Device's unit` only when what the
+displays show changes, not for a unit told again; see
 [the data-pusher's temperature unit](../data-pusher/README.md#temperature-unit).
 
 ### The OLED on J8

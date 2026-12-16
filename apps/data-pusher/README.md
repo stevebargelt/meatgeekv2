@@ -248,14 +248,15 @@ POSTs `{"temperatureUnit":"celsius"}` to the controller's
 - A unit the controller has confirmed is not sent again on a reconnect's GET,
   but it is told again every minute (`unitsync.Refresh`): a controller that
   restarted on its own shows its saved unit as `C last known` until told, so
-  within a minute it shows `C` again. A refresh it does not confirm is retried
-  with the backoff above. The controller does not rewrite its saved file for
-  the unit it already holds.
+  it shows `C` again at the next refresh (a minute at most when it is back up
+  by then). A refresh it does not confirm is retried with the backoff above.
+  The controller does not rewrite its saved file, nor log, for the unit it
+  already shows.
 - An absent or `null` unit, or any other value, tells the controller nothing:
   it keeps its last known unit, else °F.
 - Logs: `unitsync: the controller shows the Device's temperature unit` (info)
-  when the controller first confirms a unit (a confirmed refresh logs
-  nothing), `unitsync: the controller did not take the temperature unit;
+  when the controller confirms a unit not confirmed before: a new unit, or one
+  whose refresh failed (a confirmed refresh logs nothing), `unitsync: the controller did not take the temperature unit;
 retrying` (warning, with `retryIn`) on each failed attempt.
 - The unit changes nothing else: readings stay in Fahrenheit, and a patch that
   carries only the unit is applied and reported like any other (its `$version`).

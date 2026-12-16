@@ -84,11 +84,18 @@ func (s *Store) Current() display.UnitState {
 
 // Set is the Device's unit, told now: the displays show it from the next
 // update, and it is saved for the next start when it differs from the file.
-// A failed save is returned; the displays still show u this run.
+// A failed save is returned; the displays still show u this run. It logs
+// only when what the displays show changes: the data-pusher tells the same
+// unit again every minute (unitsync.Refresh), and the Device's collector
+// ships this journal to Azure Monitor.
 func (s *Store) Set(u tempunit.Unit) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.state = display.UnitState{Unit: u, Source: display.UnitTold}
+	told := display.UnitState{Unit: u, Source: display.UnitTold}
+	if s.state != told {
+		s.log.Info("set_temperature_unit: the displays show the Device's unit", "temperatureUnit", u.String())
+	}
+	s.state = told
 	if s.path == "" || (s.saved != nil && *s.saved == u) {
 		return nil
 	}

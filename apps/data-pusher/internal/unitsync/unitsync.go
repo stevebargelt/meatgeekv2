@@ -42,8 +42,8 @@ const (
 )
 
 // Refresh is how often a confirmed unit is told again, so a controller that
-// restarted shows it as told within a minute. The controller does not rewrite
-// its saved file for the unit it already holds.
+// restarted shows it as told at the next refresh. The controller does not
+// rewrite its saved file, nor log, for the unit it already shows.
 const Refresh = time.Minute
 
 // requestTimeout bounds one POST, like the collector's poll.

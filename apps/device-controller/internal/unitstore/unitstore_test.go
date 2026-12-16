@@ -157,3 +157,26 @@ func TestStore_WriteFailsCleansUpForTheNextSave(t *testing.T) {
 		t.Errorf("file = %q, %v; want celsius", b, err)
 	}
 }
+
+// The data-pusher tells the same unit again every minute (#1009): only a
+// change of what the displays show is logged, since the collector ships the
+// journal to Azure Monitor.
+func TestStore_SetLogsOnlyAChange(t *testing.T) {
+	const shown = "the displays show the Device's unit"
+	log, buf := newLog()
+	s := Load(filepath.Join(t.TempDir(), FileName), log)
+	for range 3 {
+		if err := s.Set(tempunit.Celsius); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := strings.Count(buf.String(), shown); n != 1 {
+		t.Fatalf("%q logged %d times for °C told three times, want 1:\n%s", shown, n, buf)
+	}
+	if err := s.Set(tempunit.Fahrenheit); err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(buf.String(), shown); n != 2 {
+		t.Fatalf("%q logged %d times after °F, want 2:\n%s", shown, n, buf)
+	}
+}
