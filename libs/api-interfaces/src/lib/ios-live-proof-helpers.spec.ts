@@ -16,8 +16,9 @@ function fixture(runner: string, workflow: string): string {
     fs.writeFileSync(path.join(scripts, f), '');
   }
   fs.writeFileSync(path.join(scripts, 'run-live-proof.sh'), runner);
-  fs.mkdirSync(path.join(root, '.github/workflows'), { recursive: true });
-  fs.writeFileSync(path.join(root, '.github/workflows/ios-live-proof.yml'), workflow);
+  // The staged copy: readWorkflow reads it first (#908).
+  fs.mkdirSync(path.join(root, '.github/staged-workflows'), { recursive: true });
+  fs.writeFileSync(path.join(root, '.github/staged-workflows/ios-live-proof.yml'), workflow);
   return root;
 }
 
