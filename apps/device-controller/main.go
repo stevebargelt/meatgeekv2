@@ -21,6 +21,7 @@ import (
 	"github.com/stevebargelt/meatgeekv2/apps/device-controller/internal/redmetrics"
 	"github.com/stevebargelt/meatgeekv2/apps/device-controller/internal/rtd"
 	"github.com/stevebargelt/meatgeekv2/apps/device-controller/internal/telemetry"
+	"github.com/stevebargelt/meatgeekv2/apps/device-controller/internal/unitstore"
 
 	"go.opentelemetry.io/otel"
 
@@ -111,6 +112,12 @@ func main() {
 		fatal("API server stopped", server.ListenAndServe())
 	}()
 
+	// The unit the displays show (#1009): the last one the controller was
+	// told, saved in its state directory (StateDirectory= in
+	// meatgeek-controller.service sets STATE_DIRECTORY), else °F marked as
+	// the default.
+	units := unitstore.Load(unitstore.Path(os.Getenv("STATE_DIRECTORY")), slog.Default())
+
 	a := raspi.NewAdaptor()
 	adc := spi.NewMCP3008Driver(a)
 
@@ -128,6 +135,7 @@ func main() {
 			},
 			Store:    smoker,
 			Displays: displays,
+			Unit:     units.Current,
 			Log:      slog.Default(),
 			Now:      time.Now,
 		})
@@ -139,6 +147,7 @@ func main() {
 		[]gobot.Device{adc},
 		work,
 	)
+	deviceapi.AddUnitCommand(robot, units.Set)
 
 	manager.AddRobot(robot)
 	if err := manager.Start(); err != nil {

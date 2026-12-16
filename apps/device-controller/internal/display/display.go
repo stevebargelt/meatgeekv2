@@ -14,18 +14,53 @@ import (
 	"time"
 
 	"github.com/stevebargelt/meatgeekv2/apps/device-controller/internal/logging"
+	"github.com/stevebargelt/meatgeekv2/apps/device-controller/internal/tempunit"
 )
 
-// Readings is the five Ports in Fahrenheit, Smoker first, then Food 1 to 4;
-// NaN is a Port with no reading.
+// Readings is the five Ports in Fahrenheit, as measured and stored, Smoker
+// first, then Food 1 to 4; NaN is a Port with no reading. The displays show
+// them in the Device's unit (UnitState).
 type Readings [5]float64
 
-// A Screen is one display: Text says what it shows for a set of readings, and
-// Draw puts that text on the hardware.
+// UnitSource says where the unit the displays show came from (#1009).
+type UnitSource int
+
+const (
+	// UnitTold is the Device's temperatureUnit, told to the controller
+	// since it started.
+	UnitTold UnitSource = iota
+	// UnitLastKnown is the unit told on an earlier run, kept on disk; it is
+	// not yet confirmed this run (no network at boot, say).
+	UnitLastKnown
+	// UnitDefault is °F: the controller was never told a unit.
+	UnitDefault
+)
+
+// UnitState is the unit the displays show temperatures in, and where it came
+// from. A unit not told this run is shown with a note saying which it is.
+type UnitState struct {
+	Unit   tempunit.Unit
+	Source UnitSource
+}
+
+// unitNote is the OLED's status line for u: empty for a told unit, else
+// "C last known" or "F default".
+func unitNote(u UnitState) string {
+	switch u.Source {
+	case UnitLastKnown:
+		return u.Unit.Symbol() + " last known"
+	case UnitDefault:
+		return u.Unit.Symbol() + " default"
+	}
+	return ""
+}
+
+// A Screen is one display: Text says what it shows for a set of readings in
+// a unit, and Draw puts that text on the hardware.
 type Screen interface {
 	Name() string
 	Open() error
-	Text(r Readings, now time.Time) []string
+	Text(r Readings, u UnitState, now time.Time) []string
 	Draw(lines []string) error
 }
 
@@ -66,22 +101,23 @@ func Open(log *slog.Logger, now func() time.Time, screens ...Screen) *Displays {
 	return d
 }
 
-// Show puts r on every display found at start, at most once per MinInterval
-// and, per display, only when its text changed. A display that stops
+// Show puts r, in the unit u, on every display found at start, at most once
+// per MinInterval and, per display, only when its text changed (a change of
+// unit changes the text). A display that stops
 // answering is logged once and opened again on each later update; when it
 // answers again that is logged once and the frame redrawn.
-func (d *Displays) Show(r Readings) {
+func (d *Displays) Show(u UnitState, r Readings) {
 	now := d.now()
 	if d.shown && now.Sub(d.last) < MinInterval {
 		return
 	}
 	d.shown, d.last = true, now
 	for _, sl := range d.slots {
-		d.showOn(sl, r, now)
+		d.showOn(sl, u, r, now)
 	}
 }
 
-func (d *Displays) showOn(sl *slot, r Readings, now time.Time) {
+func (d *Displays) showOn(sl *slot, u UnitState, r Readings, now time.Time) {
 	if !sl.found {
 		return
 	}
@@ -91,7 +127,7 @@ func (d *Displays) showOn(sl *slot, r Readings, now time.Time) {
 		}
 		sl.open, sl.drawn = true, nil
 	}
-	text := sl.screen.Text(r, now)
+	text := sl.screen.Text(r, u, now)
 	if sl.drawn != nil && slices.Equal(text, sl.drawn) {
 		return
 	}

@@ -38,8 +38,11 @@ type Config struct {
 	Read     func(port int) (int, error)
 	Store    *deviceapi.Store
 	Displays *display.Displays
-	Log      *slog.Logger
-	Now      func() time.Time
+	// Unit is the unit the displays show temperatures in (the Device's
+	// temperatureUnit, #1009); readings stay in Fahrenheit everywhere else.
+	Unit func() display.UnitState
+	Log  *slog.Logger
+	Now  func() time.Time
 }
 
 // RTD is one Port's Resistance Temperature Detector.
@@ -112,5 +115,5 @@ func (c *Controller) Window() {
 		s.Temps.Food4Temp = readings[4]
 		s.CurrentTime = c.cfg.Now()
 	})
-	c.cfg.Displays.Show(readings)
+	c.cfg.Displays.Show(c.cfg.Unit(), readings)
 }

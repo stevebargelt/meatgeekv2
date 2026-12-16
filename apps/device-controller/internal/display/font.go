@@ -2,7 +2,8 @@ package display
 
 // A 5 × 7 pixel font holding only the characters the OLED's text can contain:
 // rtd.Format and rtd.FormatCell with the titles "S" and "1" to "4" give
-// digits, '-', ' ', 'F', 'S' and "unplg". Each glyph is seven rows of five
+// digits, '-', ' ', 'F', 'C', 'S' and "unplg", and unitNote the letters of
+// "last known" and "default". Each glyph is seven rows of five
 // columns, '#' lit. A character outside the font draws as a lit box, so a
 // missing glyph shows on the panel instead of vanishing (TestFont_CoversOLEDText
 // in display_test.go checks every character the text can hold is here).
@@ -31,6 +32,17 @@ var glyphs = map[rune][glyphH]string{
 	'p': {".....", ".....", "####.", "#...#", "####.", "#....", "#...."},
 	'l': {".##..", "..#..", "..#..", "..#..", "..#..", "..#..", ".###."},
 	'g': {".....", ".####", "#...#", "#...#", ".####", "....#", ".###."},
+	// The unit's status line: "C last known", "F default" (#1009).
+	'C': {".###.", "#...#", "#....", "#....", "#....", "#...#", ".###."},
+	'a': {".....", ".....", ".###.", "....#", ".####", "#...#", ".####"},
+	's': {".....", ".....", ".####", "#....", ".###.", "....#", "####."},
+	't': {".#...", ".#...", "####.", ".#...", ".#...", ".#..#", "..##."},
+	'k': {"#....", "#....", "#..#.", "#.#..", "##...", "#.#..", "#..#."},
+	'o': {".....", ".....", ".###.", "#...#", "#...#", "#...#", ".###."},
+	'w': {".....", ".....", "#...#", "#...#", "#.#.#", "#.#.#", ".#.#."},
+	'd': {"....#", "....#", ".##.#", "#..##", "#...#", "#...#", ".####"},
+	'e': {".....", ".....", ".###.", "#...#", "#####", "#....", ".###."},
+	'f': {"..##.", ".#..#", ".#...", "###..", ".#...", ".#...", ".#..."},
 }
 
 // missingGlyph is drawn for a character the font lacks.

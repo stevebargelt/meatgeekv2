@@ -14,6 +14,7 @@ import (
 	"github.com/stevebargelt/meatgeekv2/apps/device-controller/internal/display"
 	"github.com/stevebargelt/meatgeekv2/apps/device-controller/internal/logging"
 	"github.com/stevebargelt/meatgeekv2/apps/device-controller/internal/rtd"
+	"github.com/stevebargelt/meatgeekv2/apps/device-controller/internal/tempunit"
 )
 
 var errNoAck = errors.New("write /dev/i2c-1: remote I/O error")
@@ -71,6 +72,7 @@ type rig struct {
 	log     *bytes.Buffer
 	offset  int   // added to roomCount, to move the readings
 	readErr error // every ADC read fails with it
+	unit    display.UnitState
 }
 
 func (r *rig) read(port int) (int, error) {
@@ -84,7 +86,8 @@ func (r *rig) read(port int) (int, error) {
 }
 
 func newRig(oled *fakeOLED, lcd *fakeLCD) *rig {
-	r := &rig{clock: time.Date(2026, 12, 16, 18, 30, 0, 0, time.UTC), log: &bytes.Buffer{}}
+	r := &rig{clock: time.Date(2026, 12, 16, 18, 30, 0, 0, time.UTC), log: &bytes.Buffer{},
+		unit: display.UnitState{Unit: tempunit.Fahrenheit, Source: display.UnitTold}}
 	log := logging.NewLogger(r.log, slog.LevelInfo)
 	now := func() time.Time { return r.clock }
 	displays := display.Open(log, now,
@@ -96,6 +99,7 @@ func newRig(oled *fakeOLED, lcd *fakeLCD) *rig {
 		Read:     r.read,
 		Store:    r.store,
 		Displays: displays,
+		Unit:     func() display.UnitState { return r.unit },
 		Log:      log,
 		Now:      now,
 	})
@@ -196,5 +200,24 @@ func TestController_ADCReadFailureIsLogged(t *testing.T) {
 	}
 	if !math.IsNaN(r.store.Status().Temps.SmokerTemp) {
 		t.Errorf("smoker = %v after failed reads; want no reading", r.store.Status().Temps.SmokerTemp)
+	}
+}
+
+// The displays show the Device's unit; get_status keeps serving Fahrenheit,
+// the unit its schema names (#1009).
+func TestController_DisplaysShowTheDevicesUnit(t *testing.T) {
+	oled, lcd := &fakeOLED{}, &fakeLCD{}
+	r := newRig(oled, lcd)
+	r.unit = display.UnitState{Unit: tempunit.Celsius, Source: display.UnitTold}
+	r.window()
+	if !strings.HasPrefix(lcd.smokerRow, "Smoker 2") || !strings.Contains(lcd.smokerRow, " C") {
+		t.Errorf("LCD Smoker row %q; want room temperature in °C (about 21 C)", lcd.smokerRow)
+	}
+	assertReading(t, r.store, "in °C")
+
+	r.unit = display.UnitState{Unit: tempunit.Celsius, Source: display.UnitLastKnown}
+	r.window()
+	if !strings.HasSuffix(strings.TrimSpace(lcd.smokerRow), " C last") {
+		t.Errorf("LCD Smoker row %q; want it to say the unit is the last known", lcd.smokerRow)
 	}
 }
