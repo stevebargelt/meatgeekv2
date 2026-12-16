@@ -122,7 +122,7 @@ func writeSynced(path, content string) error {
 		return err
 	}
 	_, werr := f.WriteString(content)
-	// Sync, then Close, run whatever the write did; the first error is the one
-	// that matters, and any of them fails the save.
+	// Sync, then Close, run whatever the write did; the save fails with every
+	// error among the three, joined.
 	return errors.Join(werr, f.Sync(), f.Close())
 }

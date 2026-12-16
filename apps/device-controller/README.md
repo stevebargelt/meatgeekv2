@@ -211,8 +211,9 @@ unit file's `StateDirectory=`). Until it is told this run, it shows:
 | never told (or no saved file) | `F default`      | `Smoker 225 F dflt` |
 
 With no Smoker reading both displays still name the unit the Food Ports are in:
-the LCD row says `Smoker unplg C` (`Smoker unplg C last` when not told), and
-a told unit's OLED status line is just the letter, `C`.
+the LCD row says `Smoker unplg C` when told, `Smoker unplg C last` or
+`Smoker unplg F dflt` when not, and a told unit's OLED status line is just
+the letter, `C`.
 Nothing tells the controller its unit yet: the data-pusher's side is still to
 come (#1009), so a Device shows `F default` until then.
 

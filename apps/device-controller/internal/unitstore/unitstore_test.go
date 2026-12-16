@@ -134,3 +134,26 @@ func TestStore_RenameFailsReturnsErrorAndCleansUp(t *testing.T) {
 		t.Errorf("temporary file left behind: stat = %v", err)
 	}
 }
+
+// A temporary file that cannot be written (here a leftover empty directory in
+// its place) fails the save and is removed, so the next save succeeds.
+func TestStore_WriteFailsCleansUpForTheNextSave(t *testing.T) {
+	path := filepath.Join(t.TempDir(), FileName)
+	if err := os.Mkdir(path+".tmp", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	log, _ := newLog()
+	s := Load(path, log)
+	if err := s.Set(tempunit.Celsius); err == nil {
+		t.Fatal("Set with an unwritable temporary file returned nil; want the write error")
+	}
+	if _, err := os.Stat(path + ".tmp"); !os.IsNotExist(err) {
+		t.Errorf("temporary file left behind: stat = %v", err)
+	}
+	if err := s.Set(tempunit.Celsius); err != nil {
+		t.Fatalf("second Set = %v; want it saved", err)
+	}
+	if b, err := os.ReadFile(path); err != nil || string(b) != "celsius\n" {
+		t.Errorf("file = %q, %v; want celsius", b, err)
+	}
+}
