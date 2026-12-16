@@ -50,8 +50,10 @@ export function withoutDeviceInputs(base: Readonly<NodeJS.ProcessEnv>): NodeJS.P
   return env;
 }
 
-/** The environment `simdevice claim-code` runs with: only PATH and HOME. It
- *  reads one file, and needs no credential. */
+/** Only PATH and HOME from `base`: the environment `simdevice claim-code`
+ *  runs with (it reads one file, and needs no credential), and, #966, the
+ *  base the command-line adapter gives every simdevice it starts, as the iOS
+ *  script's `env -i` did. */
 export function claimCodeEnv(base: Readonly<NodeJS.ProcessEnv>): NodeJS.ProcessEnv {
   return { PATH: base['PATH'] ?? '', HOME: base['HOME'] ?? '' };
 }

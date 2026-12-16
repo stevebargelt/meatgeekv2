@@ -38,7 +38,7 @@
     },
     "libs/live-proofs": {
       "includeEntryExports": true,
-      "entry": ["src/index.ts", "src/**/*.spec.ts"],
+      "entry": ["src/index.ts", "src/cli/main.ts", "src/**/*.spec.ts"],
       "project": ["src/**/*.ts"]
     },
     "apps/web-e2e": {
