@@ -188,6 +188,14 @@ describe('device-driver', () => {
       lines: [],
       stderr: 'device-driver: chart-minute: --claimed-at must be an RFC 3339 time, not "soon"',
     });
+    // Date.parse takes these: a zoneless time as local time, "1" as 2001.
+    for (const text of ['2020-06-01T10:00:59', '1']) {
+      await expect(run(['chart-minute', '--claimed-at', text])).resolves.toEqual({
+        code: 2,
+        lines: [],
+        stderr: `device-driver: chart-minute: --claimed-at must be an RFC 3339 time, not "${text}"`,
+      });
+    }
   });
 
   it("sync-twin: one twin sync, with only the Device's environment", async () => {

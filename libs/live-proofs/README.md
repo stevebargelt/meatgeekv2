@@ -108,7 +108,8 @@ not seen within 10 s. If simdevice exits on its own it prints `{"event":"exited"
 Reading by the cap it stops simdevice and exits 1.
 
 `chart-minute` is `waitForFirstChartMinute`: it waits until the first minute the stored chart shows for a Claim that
-answered at `--claimed-at` (the caller's clock), and prints that minute; a Claim ahead of the clock exits 1.
+answered at `--claimed-at` (the caller's clock), and prints that minute; a Claim ahead of the clock exits 1, and a `--claimed-at` that is not RFC 3339 with
+its zone (`Z` or `±hh:mm`) exits 2.
 `burst --start` is required: the caller picks the stamp, such as `chart-minute`'s `firstMinute`, once that wait is
 over (#891); the adapter never picks one.
 

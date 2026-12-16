@@ -71,6 +71,9 @@ const OPTIONS = {
   'claimed-at': { type: 'string' },
 } as const;
 
+/** An RFC 3339 date-time: date, time, optional fraction, and a zone. */
+const RFC3339 = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/i;
+
 /** How long `steady` waits for its first Reading when not told. */
 const FIRST_READING_CAP_MS = 60_000;
 
@@ -161,7 +164,9 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
         return await steady(values, io, json);
       case 'chart-minute': {
         const text = required(values, 'claimed-at');
-        const claimedAt = Date.parse(text);
+        // RFC 3339 only, zone included: `Date.parse` alone takes "1" or a
+        // zoneless time (read as local time, hours off on a Mac outside UTC).
+        const claimedAt = RFC3339.test(text) ? Date.parse(text) : NaN;
         if (!Number.isFinite(claimedAt)) {
           throw new UsageError(
             `--claimed-at must be an RFC 3339 time, not ${JSON.stringify(text)}`
