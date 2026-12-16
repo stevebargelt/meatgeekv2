@@ -7,11 +7,12 @@ adding a display means adding a profile here and no case code.
 
 A display mounts one of two ways (`Display.mount`):
 - "screws": M2.5 countersunk screws through the plate's front, its posts and the board's holes, with
-  nuts behind. It needs the board's holes clear of its glass, as the 20x4 LCD's are.
-- "clips": the panel covers the board's holes (the OLED and the e-ink), so nothing passes through
-  them from the front. The plate has four posts beside the board's edges, and a printed clip on each
-  post, a turn button on an M2.5 screw, lies on the board's back over the corner round its hole and
-  holds the panel against the plate. Turned off the board, the clips let the display in and out.
+  nuts behind. It needs the posts round the board's holes clear of its glass, as the 20x4 LCD's are.
+- "clips": the panel covers the board's holes (the Waveshare OLED and the e-ink), or comes too close
+  to them for a post (the 2.42OLED-IIC), so nothing passes through them from the front. The plate
+  has four posts beside the board's edges, and a printed clip on each post, a turn button on an M2.5
+  screw, lies on the board's back over the corner round its hole and holds the panel against the plate.
+  Turned off the board, the clips let the display in and out.
 
 The lid's opening and the room inside are sized for the largest profile (`case.lid`).
 """
