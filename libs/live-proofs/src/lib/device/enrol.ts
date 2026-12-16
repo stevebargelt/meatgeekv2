@@ -59,7 +59,7 @@ export type RunSimDevice = (
 ) => Promise<SimDeviceRun>;
 
 /** How a run ended, and the last thing simdevice said. */
-function describeRun(run: SimDeviceRun): string {
+export function describeRun(run: SimDeviceRun): string {
   const ended =
     run.killedAfterMs !== undefined
       ? `did not exit within its ${run.killedAfterMs} ms limit and was killed`

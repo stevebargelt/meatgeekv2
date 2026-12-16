@@ -415,6 +415,10 @@ export const suites = [
  * source for such reads and fails on one that is in none of the three; add it
  * to a suite's passEnv if a run needs it, or here, with the reason, if not.
  */
+/** #966: what the Device driver hands the fake simdevice; no run reads it from the runner. */
+const FAKE_SIMDEVICE_ENV =
+  "read only by libs/live-proofs/src/cli/fake-simdevice.cjs, from the environment the Device driver builds for it from commands.spec.ts's flags (#966); never the runner's";
+
 export const droppedEnv = {
   // An entry looks like
   //   NAME: 'why no run needs it, e.g. "a deployed app setting; the specs set their own"',
@@ -422,4 +426,7 @@ export const droppedEnv = {
     "set only by Stryker's own workers under `nx run api:mutate`; a repeat run is plain Jest, where it is unset and contract.spec.ts runs its source-text scan",
   STATE_DIRECTORY:
     "set only by systemd (StateDirectory= in meatgeek-controller.service) for the Device controller's main.go; no test reads it, internal/unitstore's tests pass their own path (#1009)",
+  MEATGEEK_STATE_DIR: FAKE_SIMDEVICE_ENV,
+  MEATGEEK_DEVICE_ID: FAKE_SIMDEVICE_ENV,
+  MEATGEEK_DPS_ID_SCOPE: FAKE_SIMDEVICE_ENV,
 };
