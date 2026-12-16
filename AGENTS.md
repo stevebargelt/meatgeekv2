@@ -174,7 +174,7 @@ Review rules (stored shapes, clear-then-set, claims, fakes, units): [CODING_STAN
   changed, the macOS jobs skip when none did, and `ios` (always runs) passes then, and otherwise only when every iOS
   job passed (`libs/api-interfaces/src/lib/ios-workflow-gate.spec.ts`). When a pull request from a branch of this
   repository changes the live iOS proof (`apps/ios/MeatGeekLiveUITests/`, `apps/ios/scripts/run-live-proof.sh`,
-  its helpers `apps/ios/scripts/*.mjs` (#936), `ios-live-proof.yml`), `ios` also waits for its `live-proof` job,
+  its helpers `apps/ios/scripts/api-warm.mjs`, `apps/ios/scripts/sign-in-metrics.mjs` (#936), `ios-live-proof.yml`), `ios` also waits for its `live-proof` job,
   which runs that proof on the branch against dev and can take over an hour while it queues; `wait-checks.sh` gives up at 45 minutes (exit 2), so wait again
   (`libs/api-interfaces/src/lib/ios-live-proof-check.spec.ts`; #907). A newer push cancels the older run. A pull
   request that touches those paths waits on both checks: `.github/agent-runner/wait-checks.sh <pr> --check check
@@ -219,7 +219,7 @@ with a check in the same change.
 
 Also on a merge that touches `apps/ios/**` or `libs/api-specs/spec/**`: `ios.yml` builds the iOS app and runs every
 test target, the stub UI tests included. Nothing waits on it. On a merge that touches the live iOS proof
-(`apps/ios/MeatGeekLiveUITests/**`, `apps/ios/scripts/run-live-proof.sh`, `apps/ios/scripts/*.mjs`,
+(`apps/ios/MeatGeekLiveUITests/**`, `apps/ios/scripts/run-live-proof.sh`, `apps/ios/scripts/api-warm.mjs`, `apps/ios/scripts/sign-in-metrics.mjs`,
 `ios-live-proof.yml`): `ios-live-proof.yml` runs it against dev, never alongside Deploy Dev App's `web-acceptance`; a failure opens or updates its `needs-triage`
 issue. On a merge that touches `apps/collector/**`:
 `collector.yml` checks and builds the Device's collector and publishes the GitHub release `collector-v<version>`
