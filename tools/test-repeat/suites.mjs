@@ -423,7 +423,7 @@ export const droppedEnv = {
   // An entry looks like
   //   NAME: 'why no run needs it, e.g. "a deployed app setting; the specs set their own"',
   STRYKER_MUTATOR_WORKER:
-    "set only by Stryker's own workers under `nx run api:mutate`; a repeat run is plain Jest, where it is unset and contract.spec.ts runs its source-text scan",
+    "set only by Stryker's own workers under `nx run api:mutate` and `nx run web:mutate`; a repeat run is plain Jest, where it is unset and the source-text specs (contract.spec.ts, preview-config.spec.ts and the others whose tests are `itOnSourceText`) run their scans",
   STATE_DIRECTORY:
     "set only by systemd (StateDirectory= in meatgeek-controller.service) for the Device controller's main.go; no test reads it, internal/unitstore's tests pass their own path (#1009)",
   MEATGEEK_STATE_DIR: FAKE_SIMDEVICE_ENV,

@@ -36,8 +36,15 @@ function sourceFiles(dir: string): string[] {
   });
 }
 
+// #1020: under `nx run web:mutate` Stryker scans its sandbox copies, whose
+// instrumentation reads `process.env.__STRYKER_ACTIVE_MUTANT__`, so the scan
+// below would list every mutated file and fail the initial test run. A
+// source-text scan kills no mutant anyway. Stryker's core sets
+// STRYKER_MUTATOR_WORKER in each worker; `nx test web` still runs the scan.
+const itOnSourceText = process.env['STRYKER_MUTATOR_WORKER'] ? it.skip : it;
+
 describe('what a preview build reads', () => {
-  it('reads no environment variable in the app, its build plugins or its HTML', () => {
+  itOnSourceText('reads no environment variable in the app, its build plugins or its HTML', () => {
     const files = [
       ...sourceFiles(join(WEB, 'src')),
       ...sourceFiles(join(WEB, 'build')),
