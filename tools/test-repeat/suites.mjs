@@ -164,7 +164,7 @@ export const suites = [
     id: 'web-e2e',
     ...JEST_LOAD,
     command: jest('apps/web-e2e/jest.config.ts'),
-    paths: ['apps/web-e2e/**', 'libs/api-specs/**', ...JS_ROOT],
+    paths: ['apps/web-e2e/**', 'libs/api-specs/**', 'libs/live-proofs/**', ...JS_ROOT],
     needs: ['npm'],
     timeoutSec: 600,
   },
@@ -190,6 +190,15 @@ export const suites = [
     // runs, about 19 minutes a job.
     shards: 2,
     timeoutSec: 1200,
+  },
+  {
+    id: 'live-proofs',
+    ...JEST_LOAD,
+    command: jest('libs/live-proofs/jest.config.ts'),
+    // #949: the bounded poll every TypeScript live proof waits through.
+    paths: ['libs/live-proofs/**', ...JS_ROOT],
+    needs: ['npm'],
+    timeoutSec: 600,
   },
   {
     id: 'api-specs',
@@ -358,6 +367,16 @@ export const suites = [
     command: ['node', '--test', 'apps/ios/scripts/test/run-live-proof.test.mjs'],
     // Stand-ins for simdevice, plutil, xcrun and xcodebuild: nothing live.
     paths: ['apps/ios/scripts/run-live-proof.sh', 'apps/ios/scripts/test/run-live-proof.test.mjs'],
+    needs: [],
+    timeoutSec: 300,
+  },
+
+  // --- The live iOS proof's API warm-up (#932) --------------------------------
+  {
+    id: 'ios-api-warm',
+    command: ['node', '--test', 'apps/ios/scripts/test/api-warm.test.mjs'],
+    // A fake fetch and clock: no live API.
+    paths: ['apps/ios/scripts/api-warm.mjs', 'apps/ios/scripts/test/api-warm.test.mjs'],
     needs: [],
     timeoutSec: 300,
   },

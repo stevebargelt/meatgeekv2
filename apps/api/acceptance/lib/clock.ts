@@ -1,3 +1,5 @@
+import type { DriverClock, PollClock } from '@meatgeekv2/live-proofs';
+
 /**
  * HAR-120 — the one clock every wait in the live suite goes through: the
  * proofs' poll intervals and caps, the SignalR waits and grace, `within`, the
@@ -70,6 +72,28 @@ export function setClock(next: Clock): () => void {
   current = next;
   return () => {
     current = previous;
+  };
+}
+
+/** #949: the clock in force, as the live proofs' bounded poll reads it. It
+ *  reads {@link clock} at each call, so a fake installed later is used. */
+export function pollClock(): PollClock {
+  return {
+    now: () => clock().now(),
+    sleep: ms => clock().sleep(ms),
+  };
+}
+
+/**
+ * #952: the clock in force, as the Device driver reads it: monotonic time for
+ * durations, the clock's sleep, and its cancellable deadline for a child's
+ * kill. It reads {@link clock} at each call, so a fake installed later is used.
+ */
+export function driverClock(): DriverClock {
+  return {
+    now: () => clock().monotonic(),
+    sleep: ms => clock().sleep(ms),
+    after: (ms, fire) => clock().after(ms, fire),
   };
 }
 

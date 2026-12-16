@@ -97,13 +97,30 @@ function runFailing(step, stderr, requestLog) {
   return run(root, bin, state);
 }
 
+const API_BASE_URL = 'https://api.example.test/api';
+const WARM_PASS = 'PASS 0. api warm after 7 s (GET /health/cosmos answered 401)';
+const WARM_FAIL = 'FAIL 0. the API did not answer within 3 min (GET /health/cosmos: no answer)';
+
 /**
- * plutil and xcrun, as every run here needs them. `container`, when given, is
- * what `simctl get_app_container` answers.
+ * plutil, xcrun and node, as every run here needs them. `container`, when
+ * given, is what `simctl get_app_container` answers. node stands for
+ * api-warm.mjs (#932): it records its arguments in node-calls.txt and
+ * passes; with `warmExit` 1 it prints api-warm's FAIL 0 line and exits 1, and
+ * with 2 it exits 2 as api-warm does on a URL it refuses.
  */
-function standIns(bin, container) {
-  // plutil -extract state raw -o - FILE: the stand-in claim-code reports `claimed`.
-  executable(join(bin, 'plutil'), 'echo claimed');
+function standIns(bin, container, { warmExit = 0 } = {}) {
+  const warm = {
+    0: `echo '${WARM_PASS}'`,
+    1: `echo '${WARM_FAIL}'; exit 1`,
+    2: `echo 'api-warm: the API base URL must be an http(s) URL' >&2; exit 2`,
+  }[warmExit];
+  // plutil -extract KEY raw -o - FILE: the built app's API base URL, and
+  // `claimed` for the stand-in claim-code's state.
+  executable(
+    join(bin, 'plutil'),
+    `case "$*" in *MeatGeekAPIBaseURL*) echo '${API_BASE_URL}' ;; *) echo claimed ;; esac`
+  );
+  executable(join(bin, 'node'), `echo "$*" >> '${join(dirname(bin), 'node-calls.txt')}'; ${warm}`);
   executable(
     join(bin, 'xcrun'),
     [
@@ -119,8 +136,14 @@ function standIns(bin, container) {
   );
 }
 
-/** The script's environment with the stand-ins in `bin` first on PATH. */
+/**
+ * The script's environment with the stand-ins in `bin` first on PATH, and
+ * the built app's Info.plist where xcodebuild would put it.
+ */
 function run(root, bin, state) {
+  const app = join(root, 'dd', 'Build', 'Products', 'Debug-iphonesimulator', 'MeatGeek.app');
+  mkdirSync(app, { recursive: true });
+  writeFileSync(join(app, 'Info.plist'), '');
   const env = {
     PATH: `${bin}:/usr/bin:/bin`,
     HOME: root,
@@ -388,6 +411,93 @@ describe('run-live-proof.sh: the count of requests sent once more (#919)', () =>
   });
 });
 
+// #932: before the test launches the app, api-warm.mjs (the stand-in node)
+// waits for the API the built app calls. Its PASS 0 or FAIL 0 line is printed
+// as is, for the workflow's filter; on FAIL the test never starts.
+function runWarm({ warmExit = 0, plist = true } = {}) {
+  const root = mkdtempSync(join(tmpdir(), 'run-live-proof-'));
+  roots.push(root);
+  const bin = join(root, 'bin');
+  const state = join(root, 'state');
+  mkdirSync(bin);
+  mkdirSync(state);
+  const tests = join(root, 'tests-started.txt');
+  executable(
+    join(bin, 'simdevice'),
+    [
+      'case "$1" in',
+      '  claim-code) echo \'{"state":"claimed"}\'; exit 0 ;;',
+      '  --twin) exit 0 ;;',
+      // The steady sender: one reading, then runs until the script stops it.
+      '  *) echo \'{"reading":1}\'; exec tail -f /dev/null ;;',
+      'esac',
+    ].join('\n')
+  );
+  standIns(bin, undefined, { warmExit });
+  if (!plist) {
+    // The stand-in plutil finds no API base URL.
+    executable(
+      join(bin, 'plutil'),
+      'case "$*" in *MeatGeekAPIBaseURL*) exit 1 ;; *) echo claimed ;; esac'
+    );
+  }
+  executable(
+    join(bin, 'xcodebuild'),
+    `case "$1" in test-without-building) echo started >> '${tests}' ;; esac\nexit 0`
+  );
+  const result = run(root, bin, state);
+  const read = path => (existsSync(path) ? readFileSync(path, 'utf8') : '');
+  return {
+    ...result,
+    nodeCalls: read(join(root, 'node-calls.txt')).trim().split('\n').filter(Boolean),
+    testStarted: read(tests) !== '',
+  };
+}
+
+describe('run-live-proof.sh: the API answers before the app launches (#932)', () => {
+  it("asks api-warm.mjs for the built app's API base URL, prints its PASS 0 line, then starts the test", () => {
+    const { status, stdout, nodeCalls, testStarted } = runWarm();
+    assert.equal(status, 0, stdout);
+    assert.equal(nodeCalls.length, 1, stdout);
+    assert.match(
+      nodeCalls[0],
+      /\/apps\/ios\/scripts\/api-warm\.mjs https:\/\/api\.example\.test\/api$/
+    );
+    assert.ok(stdout.split('\n').includes(WARM_PASS), stdout);
+    assert.equal(testStarted, true);
+  });
+
+  it('the API never answered: prints FAIL 0, never starts the test, exits 3 (xcodebuild exits 1 too)', () => {
+    const { status, stdout, testStarted } = runWarm({ warmExit: 1 });
+    assert.equal(status, 3, stdout);
+    assert.ok(stdout.split('\n').includes(WARM_FAIL), stdout);
+    assert.match(
+      stdout,
+      /^run-live-proof: the API at https:\/\/api\.example\.test\/api did not answer \(api-warm exited 1\); the test did not start$/m
+    );
+    assert.equal(testStarted, false);
+  });
+
+  it('a built app with no API base URL: a setup failure (2), naming the key', () => {
+    const { status, stderr, nodeCalls, testStarted } = runWarm({ plist: false });
+    assert.equal(status, 2, stderr);
+    assert.match(stderr, /has no MeatGeekAPIBaseURL$/m);
+    assert.equal(nodeCalls.length, 0);
+    assert.equal(testStarted, false);
+  });
+
+  it('api-warm refused the URL (exit 2): a setup failure (2), not "the API did not answer"', () => {
+    const { status, stdout, stderr, testStarted } = runWarm({ warmExit: 2 });
+    assert.equal(status, 2, stderr);
+    assert.match(
+      stderr,
+      /^run-live-proof: api-warm could not run against .* \(exited 2\); the test did not start$/m
+    );
+    assert.doesNotMatch(stdout, /did not answer/);
+    assert.equal(testStarted, false);
+  });
+});
+
 // #914: step 1 failing on Microsoft's side is retried once, past the TOTP
 // window; anything else is not. The stand-in xcodebuild prints `firstLine` on
 // its first test run and exits 65, then `PASS 1.` and exits 0; `date +%s`
@@ -405,6 +515,19 @@ const UPN_NO_ERROR =
   'FAIL 1. sign in on the real Microsoft pages (21.0 s): Microsoft refused MEATGEEK_LIVE_UPN (step upn)';
 const MICROSOFT_NO_UPN_PAGE =
   "FAIL 1. sign in on the real Microsoft pages (158.4 s): Microsoft's UPN page: none of Microsoft's UPN page, the app's sign-in error, the signed-out screen within 90 s; on screen: the app still says \"Signing in…\"; no system alert; no sign-in sheet";
+// #987: after the UPN, Microsoft's next page never appearing (runs
+// 49580437464 and 49588767759: the web view on screen, XCTest unable to read it).
+const MICROSOFT_NO_PASSWORD_PAGE =
+  'FAIL 1. sign in on the real Microsoft pages (105.4 s): password: none of the password page, an error on the UPN page within 30 s';
+const MICROSOFT_NO_SECOND_FACTOR_PAGE =
+  'FAIL 1. sign in on the real Microsoft pages (106.4 s): second factor: none of the app, stay signed in, code, choose method, other way, password error within 30 s';
+// The same wait at a later step is not step 1: not retried.
+const STEP_2_NONE_OF =
+  "FAIL 2. the Devices tab lists the acceptance user's devices (30.2 s): password: none of the password page, an error on the UPN page within 30 s";
+// Only the password and second-factor waits are widened: a later wait in
+// step 1 ending with none of its outcomes is not retried.
+const STAY_SIGNED_IN_NONE_OF =
+  'FAIL 1. sign in on the real Microsoft pages (140.2 s): stay signed in: none of the app, stay signed in, code error within 30 s';
 const APP_SIGN_IN_ERROR =
   'FAIL 1. sign in on the real Microsoft pages (12.0 s): the app could not open Microsoft\'s sign-in: it says "Could not sign in."';
 const PASSWORD_REFUSED =
@@ -478,6 +601,8 @@ describe("run-live-proof.sh: one retry when step 1 fails on Microsoft's side (#9
       MICROSOFT_AFTER_NEXT_NO_ERROR,
     ],
     ["Microsoft's UPN page not appearing", MICROSOFT_NO_UPN_PAGE],
+    ["Microsoft's password page not appearing after the UPN (#987)", MICROSOFT_NO_PASSWORD_PAGE],
+    ["Microsoft's second-factor page not appearing (#987)", MICROSOFT_NO_SECOND_FACTOR_PAGE],
   ]) {
     it(`${name}: runs the proof once more; a pass then is a pass, and both attempts' lines are printed`, () => {
       const { status, output, runs, retryBundleKept } = runRetry(line);
@@ -512,7 +637,9 @@ describe("run-live-proof.sh: one retry when step 1 fails on Microsoft's side (#9
     ['a refused password', PASSWORD_REFUSED],
     ['a refused TOTP code', TOTP_REFUSED],
     ['a step 3 failure', STEP_3_FAILED],
+    ["a step 2 failure shaped like step 1's password wait (#987)", STEP_2_NONE_OF],
     ['the UPN step with no Microsoft error and no Next', UPN_NO_ERROR],
+    ["step 1's stay-signed-in wait ending with none of its pages", STAY_SIGNED_IN_NONE_OF],
   ]) {
     it(`${name}: no retry; the run fails with the first attempt's status`, () => {
       const { status, output, runs } = runRetry(line);

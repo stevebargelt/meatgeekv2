@@ -1,7 +1,7 @@
 import { readFileSync } from 'fs';
 import { join } from 'path';
 
-import type { ClaimCodeLine, NoClaimYet } from './lib/claim-code';
+import type { ClaimCodeLine, NoClaimYet } from '@meatgeekv2/live-proofs';
 import {
   CERT_FILE,
   certificatePath,
@@ -27,6 +27,7 @@ import type {
   SimDeviceOptions,
   SimDeviceRun,
 } from './lib/proof';
+import { type Clock, setClock } from './lib/clock';
 import { ProofFailure } from './lib/proof';
 
 /**
@@ -36,6 +37,28 @@ import { ProofFailure } from './lib/proof';
  * the thing under test. The real runner, the real child processes and a stub
  * API are covered by the stub self-test (lib/stub-harness.testing.ts and its specs).
  */
+
+/**
+ * #952: the twin sync waits by time (the Device driver's bounded poll, up to
+ * 5 min) for a sync that succeeds. A fake clock whose sleep moves the time on
+ * at once, so a failing sync is retried until the cap without real waiting.
+ */
+function instantClock(): Clock {
+  let time = 0;
+  return {
+    now: () => time,
+    monotonic: () => time,
+    sleep: async ms => {
+      time += ms;
+    },
+    after: () => () => undefined,
+  };
+}
+let restoreClock: () => void;
+beforeEach(() => {
+  restoreClock = setClock(instantClock());
+});
+afterEach(() => restoreClock());
 
 const RUN_ID = '20261122235959-a1b2c3';
 const CODE = '7K3M-9QXR-2HTV';
@@ -247,8 +270,22 @@ describe('enrolFreshDevice', () => {
         args[0] === '--twin' ? { ...ok, exitCode: null, killedAfterMs: 390_000 } : ok,
     });
     await expect(enrolFreshDevice(api, 'temp', () => undefined)).rejects.toThrow(
-      'did not exit within its 390000 ms limit and was killed'
+      `simdevice --twin --count 0 for ${DEVICE_ID}: not done within the 300 s cap; ` +
+        'last saw did not exit within its 390000 ms limit and was killed'
     );
+  });
+
+  it('retries a failed twin sync until one succeeds (#925: DPS can take minutes)', async () => {
+    let syncs = 0;
+    const { api, calls } = fakeApi({
+      simdevice: args => {
+        if (args[0] !== '--twin') return ok;
+        syncs += 1;
+        return syncs < 3 ? { ...ok, exitCode: 1, stderrLastLine: 'still "assigning"' } : ok;
+      },
+    });
+    await enrolFreshDevice(api, 'temp', () => undefined);
+    expect(calls.filter(c => c.includes('--twin'))).toHaveLength(3);
   });
 });
 

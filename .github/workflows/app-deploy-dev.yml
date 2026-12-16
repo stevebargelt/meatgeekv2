@@ -702,9 +702,15 @@ jobs:
       # HAR-139: simdevice runs in DPS mode as the web device, with the state
       # dir the step above made; the runner hands it no credential. The
       # password and TOTP secret are repository secrets, which GitHub masks.
+      # #932: the proof's global setup waits up to 3 min for the API just
+      # published here to answer (ACCEPTANCE_API_BASE_URL) before a browser
+      # starts, so the cold start after the publish is not spent inside the
+      # web app's first request; its `PASS 0. api warm after <s> s` line is in
+      # the run summary.
       - name: Run the live browser proof
         env:
           WEB_BASE_URL: https://meatgeekv2-web.vercel.app
+          ACCEPTANCE_API_BASE_URL: https://${{ needs.deploy.outputs.hostname }}/api
           EXPECTED_WEB_SHA: ${{ needs.deploy.outputs.sha }}
           ACCEPTANCE_USER_UPN: ${{ vars.ACCEPTANCE_USER_UPN }}
           ACCEPTANCE_USER_PASSWORD: ${{ secrets.ACCEPTANCE_USER_PASSWORD }}
@@ -734,7 +740,8 @@ jobs:
             echo
             if [ -s "$LOG" ]; then
               echo '```'
-              # PASS/FAIL/SKIP lines (live/step-reporter.ts), METRIC lines
+              # PASS/FAIL/SKIP lines (live/step-reporter.ts, and global
+              # setup's `PASS 0. api warm` or `FAIL 0.`, #932), METRIC lines
               # (e.g. `METRIC web-push-ms 1840`), and Playwright's own
               # "1 passed (3.1m)" style summary. Colour codes stripped.
               sed -E 's/\x1b\[[0-9;]*m//g' "$LOG" | grep -E \

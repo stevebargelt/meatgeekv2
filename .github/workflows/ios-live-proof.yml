@@ -50,6 +50,7 @@ on:
     paths:
       - 'apps/ios/MeatGeekLiveUITests/**'
       - 'apps/ios/scripts/run-live-proof.sh'
+      - 'apps/ios/scripts/api-warm.mjs'
       - '.github/workflows/ios-live-proof.yml'
   workflow_dispatch:
     inputs:

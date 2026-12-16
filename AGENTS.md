@@ -24,6 +24,7 @@ An Nx 19 monorepo with npm workspaces (`apps/*`, `libs/*`). CI uses Node 24. `pa
 | `apps/infrastructure`                                          | Terraform root and `modules/`, bootstrap, deploy-gate scripts and their fixtures                                                                                                   | Terraform ~1.9, bash, Node   |
 | `libs/api-specs`                                               | OpenAPI 3.0 contract: the only thing API, web and iOS share                                                                                                                        | YAML, TypeScript             |
 | `libs/api-interfaces`                                          | Shared TypeScript types (`@meatgeekv2/api-interfaces`)                                                                                                                             | TypeScript                   |
+| `libs/live-proofs`                                             | The live proofs' bounded poll and Device driver (`@meatgeekv2/live-proofs`): every wait, and how simdevice is driven                                                               | TypeScript                   |
 | `docs/architecture/likec4`                                     | Architecture model; its own npm package, outside the workspaces                                                                                                                    | LikeC4                       |
 | `tools/no-real-time`, `tools/test-repeat`, `tools/bounded-run` | Guard against real time in tests; runner that repeats suites; time limit and retry for a CI step                                                                                   | Node                         |
 | `tools/owner-checks`                                           | The owner's phone checks as one command: `tools/owner-checks/run <id>` sets up simdevice and a Cook in dev, then asks y/n ([owner checks](docs/development/owner-checks.md))       | Node                         |
@@ -38,17 +39,17 @@ the branch changes). Go, Terraform and iOS checks are below. Fix formatting with
 `.prettierignore` lists what Prettier skips. CI's `lint-and-test` (its `api` leg) runs the same Prettier check:
 `bash tools/format-check/check-changed.sh <base>`.
 
-TypeScript projects (`api`, `web`, `web-e2e`, `api-interfaces`, `api-specs`). CI's
-`lint-and-test` job runs these two per project; the third line runs them for all five:
+TypeScript projects (`api`, `web`, `web-e2e`, `api-interfaces`, `api-specs`, `live-proofs`). CI's
+`lint-and-test` job runs these two per project; the third line runs them for all six:
 
 ```sh
 npx nx lint <project>
 npx nx test <project> --coverage
-npx nx run-many -t lint test -p api web web-e2e api-interfaces api-specs
+npx nx run-many -t lint test -p api web web-e2e api-interfaces api-specs live-proofs
 ```
 
 - `nx lint` runs `tools/lint-baseline/check.mjs` for the project: ESLint plus the type-aware rules held to
-  `tools/lint-baseline/baseline.json`, which only shrinks. In `api`, `web`, `api-interfaces` and `api-specs` it then
+  `tools/lint-baseline/baseline.json`, which only shrinks. In `api`, `web`, `api-interfaces`, `api-specs` and `live-proofs` it then
   runs knip (`knip.json`), which fails on an unused export (in the two libraries, also one their index re-exports and no
   app imports; their `lint` runs knip over the whole repository to see those imports). See [lint baseline](tools/lint-baseline/README.md).
 - Build: `npx nx build api` and `npx nx build web` (CI's `build-typescript` job builds these two).
@@ -173,7 +174,7 @@ Review rules (stored shapes, clear-then-set, claims, fakes, units): [CODING_STAN
   changed, the macOS jobs skip when none did, and `ios` (always runs) passes then, and otherwise only when every iOS
   job passed (`libs/api-interfaces/src/lib/ios-workflow-gate.spec.ts`). When a pull request from a branch of this
   repository changes the live iOS proof (`apps/ios/MeatGeekLiveUITests/`, `apps/ios/scripts/run-live-proof.sh`,
-  `ios-live-proof.yml`), `ios` also waits for its `live-proof` job, which runs that proof on the branch against dev and
+  `apps/ios/scripts/api-warm.mjs`, `ios-live-proof.yml`), `ios` also waits for its `live-proof` job, which runs that proof on the branch against dev and
   can take over an hour while it queues; `wait-checks.sh` gives up at 45 minutes (exit 2), so wait again
   (`libs/api-interfaces/src/lib/ios-live-proof-check.spec.ts`; #907). A newer push cancels the older run. A pull
   request that touches those paths waits on both checks: `.github/agent-runner/wait-checks.sh <pr> --check check
@@ -218,7 +219,7 @@ with a check in the same change.
 
 Also on a merge that touches `apps/ios/**` or `libs/api-specs/spec/**`: `ios.yml` builds the iOS app and runs every
 test target, the stub UI tests included. Nothing waits on it. On a merge that touches the live iOS proof
-(`apps/ios/MeatGeekLiveUITests/**`, `apps/ios/scripts/run-live-proof.sh`, `ios-live-proof.yml`): `ios-live-proof.yml`
+(`apps/ios/MeatGeekLiveUITests/**`, `apps/ios/scripts/run-live-proof.sh`, `apps/ios/scripts/api-warm.mjs`, `ios-live-proof.yml`): `ios-live-proof.yml`
 runs it against dev, never alongside Deploy Dev App's `web-acceptance`; a failure opens or updates its `needs-triage`
 issue. On a merge that touches `apps/collector/**`:
 `collector.yml` checks and builds the Device's collector and publishes the GitHub release `collector-v<version>`

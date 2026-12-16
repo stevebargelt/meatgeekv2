@@ -1,11 +1,17 @@
 import type { TemperatureHistoryResponse, TemperatureReading } from '@meatgeekv2/api-interfaces';
+import { poll } from '@meatgeekv2/live-proofs';
 
 import type { AcceptanceApi, AcceptanceResponse } from '../lib/proof';
 import { expectErrorCode, expectNoSystemProperties } from '../lib/checks';
-import { clock } from '../lib/clock';
+import { clock, pollClock } from '../lib/clock';
 import { defineProofs, ProofFailure } from '../lib/proof';
 import type { SentReading } from '../lib/telemetry';
-import { registerSimulatedDevice, sameInstant, sendOneReading } from '../lib/telemetry';
+import {
+  lastReadingSeen,
+  registerSimulatedDevice,
+  sameInstant,
+  sendOneReading,
+} from '../lib/telemetry';
 
 /**
  * HAR-44 (MG-79, the live criterion) — a reading sent to IoT Hub the way the Pi
@@ -91,42 +97,39 @@ export default defineProofs('telemetry round-trip', () => {
       async run(api: AcceptanceApi) {
         const { timestamp, sentAt } = sentReading();
         const deviceId = api.simulatedDeviceId;
-        const deadline = clock().now() + ROUNDTRIP_POLL.capMs;
-        let last: AcceptanceResponse<Partial<TemperatureReading>> | undefined;
+        const matches = (response: AcceptanceResponse<Partial<TemperatureReading>>) =>
+          response.status === 200 && sameInstant(response.body?.timestamp, timestamp);
+        let arrivedAt = 0;
 
-        for (;;) {
-          const response = await api.request<Partial<TemperatureReading>>({
-            method: 'GET',
-            path: `/temperatures/current/${encodeURIComponent(deviceId)}`,
-            route: '/temperatures/current/{deviceId}',
-          });
-          const arrivedAt = clock().now();
-          last = response;
-          if (response.status === 200 && sameInstant(response.body?.timestamp, timestamp)) {
-            expectSentReading(api, response, response.body, deviceId);
-            api.metric('roundtrip-ms', arrivedAt - Date.parse(sentAt));
-            return;
-          }
-          // Not routed yet (404 NO_READINGS) or an older reading: keep polling.
-          // Anything else is a failure now.
-          if (response.status === 404) {
-            expectErrorCode(api, response, 'NO_READINGS');
-          } else {
-            api.expectStatus(response, 200);
-          }
-          if (arrivedAt + ROUNDTRIP_POLL.intervalMs > deadline) {
-            break;
-          }
-          await clock().sleep(ROUNDTRIP_POLL.intervalMs);
-        }
-
-        const seen = last.status === 200 ? last.body?.timestamp : undefined;
-        throw new ProofFailure(
-          `the reading sent at ${sentAt} (timestamp ${timestamp}) was not readable within the ` +
-            `${ROUNDTRIP_POLL.capMs / 1000} s cap; last status ${last.status}, ` +
-            `last timestamp seen ${seen === undefined ? 'none' : JSON.stringify(seen)}`,
-          last
-        );
+        const response = await poll({
+          awaiting: `the reading sent at ${sentAt} (timestamp ${timestamp}) was not readable`,
+          capMs: ROUNDTRIP_POLL.capMs,
+          paceMs: ROUNDTRIP_POLL.intervalMs,
+          clock: pollClock(),
+          look: async () => {
+            const response = await api.request<Partial<TemperatureReading>>({
+              method: 'GET',
+              path: `/temperatures/current/${encodeURIComponent(deviceId)}`,
+              route: '/temperatures/current/{deviceId}',
+            });
+            arrivedAt = clock().now();
+            // Not routed yet (404 NO_READINGS) or an older reading: keep polling.
+            // Anything else is a failure now.
+            if (!matches(response)) {
+              if (response.status === 404) {
+                expectErrorCode(api, response, 'NO_READINGS');
+              } else {
+                api.expectStatus(response, 200);
+              }
+            }
+            return response;
+          },
+          done: matches,
+          render: lastReadingSeen,
+          fail: (message, last) => new ProofFailure(message, last),
+        });
+        expectSentReading(api, response, response.body, deviceId);
+        api.metric('roundtrip-ms', arrivedAt - Date.parse(sentAt));
       },
     },
     {
