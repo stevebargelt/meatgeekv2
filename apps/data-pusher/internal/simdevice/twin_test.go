@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"strings"
 	"sync"
@@ -49,8 +50,9 @@ func twinMainTo(t *testing.T, b *iothubtest.Broker, clk clock.Clock, w io.Writer
 		Stdout: w,
 		Stderr: &stderr,
 		NewClient: func(dpsmode.Config, clock.Clock, ...iothub.Option) (Client, error) {
-			t.Fatal("--twin must use NewTwinClient")
-			return nil, nil
+			// t.Error, not t.Fatal: Main may run on a goroutine of its own.
+			t.Error("--twin must use NewTwinClient")
+			return nil, errors.New("--twin must use NewTwinClient")
 		},
 		// The Pi's X.509 client and twin code against the fake hub. It
 		// carries no claim (dpsmode.NewClient adds one; claim_test covers it),

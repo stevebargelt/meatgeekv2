@@ -43,7 +43,7 @@ import (
 // Exit codes returned by Main.
 const (
 	ExitOK         = 0
-	ExitSendFailed = 1 // a send failed, or --twin got no twin response in time
+	ExitSendFailed = 1 // a send failed; --twin got no twin response in time; or, with --device-url, the twin named no valid unit or the controller did not confirm it in time
 	ExitUsage      = 2
 )
 

@@ -147,9 +147,10 @@ func (b *syncBuffer) String() string {
 
 // A controller that does not confirm the unit: once --timeout has passed on
 // simdevice's clock after the twin line, it exits 1, says the controller did
-// not confirm it, and prints no unit line. The test advances the clock by the
-// timeout whenever one of that length is armed after the twin line, until
-// Main returns.
+// not confirm it, and prints no unit line. Once the twin line is out and the
+// controller has been asked, the test advances the clock by the timeout
+// whenever a timer of that length is armed, until Main returns. A twin request
+// timer of the same length may take one of those advances; the loop goes on.
 func TestTwin_DeviceURLControllerNeverConfirmsExits1(t *testing.T) {
 	const timeout = 300 * time.Millisecond
 	b := iothubtest.NewBroker(t)
@@ -181,6 +182,11 @@ func TestTwin_DeviceURLControllerNeverConfirmsExits1(t *testing.T) {
 		if !strings.Contains(stdout.String(), `"event":"twin"`) {
 			return false
 		}
+		// The controller has been asked: the POST is real HTTP, so the clock
+		// must not end Main (and cancel the forwarder) before it lands.
+		if got, _ := ctl.told(); len(got) == 0 {
+			return false
+		}
 		for _, d := range clk.Pending() {
 			if d == timeout {
 				return true
@@ -189,8 +195,8 @@ func TestTwin_DeviceURLControllerNeverConfirmsExits1(t *testing.T) {
 		return false
 	}
 	for !finished() {
-		await.Until(t, "Main to arm its unit timeout or return", func() bool { return finished() || armed() },
-			func() any { return clk.Pending() }, clk, &sig, &stdout.sig)
+		await.Until(t, "Main to arm its unit timeout after asking the controller, or return", func() bool { return finished() || armed() },
+			func() any { return clk.Pending() }, clk, &sig, &stdout.sig, &ctl.sig)
 		if !finished() {
 			clk.Advance(timeout)
 		}
