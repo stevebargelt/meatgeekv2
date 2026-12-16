@@ -431,18 +431,20 @@ final class LiveOfflineTests: XCTestCase {
         XCTAssertTrue(delivered)
     }
 
-    /// #978: step 6b's Home press once did nothing. Halfway through the bound
-    /// the wait tries once more, and fails only when that did not move the
-    /// app either.
-    func testStep6bRetriesHomeOnceHalfwayThroughItsBound() {
+    /// #978, #1003: step 6b's Home press at times does nothing, and once
+    /// Springboard's activation did nothing either. Each escalation is
+    /// offered in order at its time, once the one before it acted, and the
+    /// wait fails only when none moved the app.
+    func testStep6bEscalatesInOrderAtEachThirdOfItsBound() {
         let clock = FakeClock()
-        var retries: [TimeInterval] = []
+        var escalations: [String] = []
         var looks = 0
-        let (held, retriedAfter) = LivePoll.holds(
-            by: Date(timeIntervalSince1970: 10), retryingOnceAt: Date(timeIntervalSince1970: 5),
+        let (held, escalatedAfter) = LivePoll.holds(
+            by: Date(timeIntervalSince1970: 15),
+            escalatingAt: [Date(timeIntervalSince1970: 5), Date(timeIntervalSince1970: 10)],
             from: Date(timeIntervalSince1970: 0), now: { clock.now }, sleep: clock.advance,
-            retry: {
-                retries.append($0)
+            escalate: { index, after in
+                escalations.append("\(index)@\(after)")
                 return true
             }
         ) {
@@ -450,77 +452,116 @@ final class LiveOfflineTests: XCTestCase {
             return false
         }
         XCTAssertFalse(held)
-        XCTAssertEqual(retries, [5])
-        XCTAssertEqual(retriedAfter, 5)
-        XCTAssertEqual(looks, 41)
+        XCTAssertEqual(escalations, ["0@5.0", "1@10.0"])
+        XCTAssertEqual(escalatedAfter, [5, 10])
+        XCTAssertEqual(looks, 61)
     }
 
-    func testStep6bRetriesNotAtAllWhenTheFirstHomeMovesTheApp() {
+    func testStep6bEscalatesNotAtAllWhenTheFirstHomeMovesTheApp() {
         let clock = FakeClock()
-        var retries = 0
-        let (held, retriedAfter) = LivePoll.holds(
-            by: Date(timeIntervalSince1970: 10), retryingOnceAt: Date(timeIntervalSince1970: 5),
+        var escalations = 0
+        let (held, escalatedAfter) = LivePoll.holds(
+            by: Date(timeIntervalSince1970: 15),
+            escalatingAt: [Date(timeIntervalSince1970: 5), Date(timeIntervalSince1970: 10)],
             from: Date(timeIntervalSince1970: 0), now: { clock.now }, sleep: clock.advance,
-            retry: { _ in
-                retries += 1
+            escalate: { _, _ in
+                escalations += 1
                 return true
             }
         ) { clock.seconds >= 2 }
         XCTAssertTrue(held)
-        XCTAssertNil(retriedAfter)
-        XCTAssertEqual(retries, 0)
-    }
-
-    func testStep6bPassesWhenTheSecondAttemptMovesTheApp() {
-        let clock = FakeClock()
-        var retriedAt: TimeInterval?
-        let (held, retriedAfter) = LivePoll.holds(
-            by: Date(timeIntervalSince1970: 10), retryingOnceAt: Date(timeIntervalSince1970: 5),
-            from: Date(timeIntervalSince1970: 0), now: { clock.now }, sleep: clock.advance,
-            retry: { _ in
-                retriedAt = clock.seconds
-                return true
-            }
-        ) { retriedAt.map { clock.seconds >= $0 + 1 } ?? false }
-        XCTAssertTrue(held)
-        XCTAssertEqual(retriedAfter, 5)
+        XCTAssertEqual(escalatedAfter, [])
+        XCTAssertEqual(escalations, 0)
         XCTAssertEqual(
-            Proof.homeAttempt(retriedAfter: retriedAfter, reached: "runningBackground"),
-            "6b. Home again after 5.0 s moved the app to runningBackground"
+            Proof.reachedBackground([Proof.Attempt(how: "Home", state: "runningBackgroundSuspended")]),
+            "PASS 6b. the app reached the background: the first Home moved it to runningBackgroundSuspended"
         )
     }
 
-    /// #978: Springboard comes forward only for an app still read as
-    /// `runningForeground`; a declined retry is offered again at the next
-    /// look, and only the one that acted counts.
-    func testStep6bRetriesOnlyWhileTheAppIsStillInTheForeground() {
+    /// #1003: Home and Springboard leave the app in the foreground (as on
+    /// the `macos-26` runner); opening Settings moves it, and the PASS line
+    /// says so.
+    func testStep6bPassesWhenSettingsMovesTheAppAfterHomeAndSpringboardDidNot() {
         let clock = FakeClock()
-        var offered: [TimeInterval] = []
-        let (held, retriedAfter) = LivePoll.holds(
-            by: Date(timeIntervalSince1970: 10), retryingOnceAt: Date(timeIntervalSince1970: 5),
+        var opened: [String] = []
+        var settingsAt: TimeInterval?
+        var tries = Proof.BackgroundTries()
+        let home = Date(timeIntervalSince1970: 0)
+        let (held, escalatedAfter) = LivePoll.holds(
+            by: home.addingTimeInterval(LiveBound.background),
+            escalatingAt: Proof.BackgroundTries.escalations(from: home, bound: LiveBound.background),
+            from: home, now: { clock.now }, sleep: clock.advance,
+            escalate: { index, after in
+                tries.escape(index, after: after) { escape, _ in
+                    opened.append(escape.bundleID)
+                    if escape == .settings { settingsAt = clock.seconds }
+                }
+            }
+        ) {
+            let away = settingsAt.map { clock.seconds >= $0 + 1 } ?? false
+            tries.read(away ? "runningBackground" : "runningForeground")
+            return away
+        }
+        XCTAssertTrue(held)
+        XCTAssertEqual(opened, ["com.apple.springboard", "com.apple.Preferences"])
+        XCTAssertEqual(escalatedAfter, [5, 10])
+        XCTAssertEqual(
+            Proof.reachedBackground(tries.attempts),
+            "PASS 6b. the app reached the background: Settings opened after 10.0 s moved it to runningBackground"
+        )
+    }
+
+    /// #978: an escape is tried only for an app still read as
+    /// `runningForeground`; a declined escalation is offered again at the
+    /// next look, and the next one waits for it to act.
+    func testStep6bEscalatesOnlyWhileTheAppIsStillInTheForeground() {
+        let clock = FakeClock()
+        var offered: [String] = []
+        let (held, escalatedAfter) = LivePoll.holds(
+            by: Date(timeIntervalSince1970: 15),
+            escalatingAt: [Date(timeIntervalSince1970: 5), Date(timeIntervalSince1970: 6)],
             from: Date(timeIntervalSince1970: 0), now: { clock.now }, sleep: clock.advance,
-            retry: {
-                offered.append($0)
-                return Proof.stillForeground(clock.seconds >= 6 ? "runningForeground" : "notRunning")
+            escalate: { index, after in
+                offered.append("\(index)@\(after)")
+                return Proof.stillForeground(clock.seconds >= 6.5 ? "runningForeground" : "notRunning")
             }
         ) { false }
         XCTAssertFalse(held)
-        XCTAssertEqual(offered, [5, 5.25, 5.5, 5.75, 6])
-        XCTAssertEqual(retriedAfter, 6)
+        XCTAssertEqual(offered, ["0@5.0", "0@5.25", "0@5.5", "0@5.75", "0@6.0", "0@6.25", "0@6.5", "1@6.75"])
+        XCTAssertEqual(escalatedAfter, [6.5, 6.75])
         XCTAssertTrue(Proof.stillForeground(Proof.name(.runningForeground)))
         XCTAssertFalse(Proof.stillForeground(Proof.name(.runningBackground)))
         XCTAssertFalse(Proof.stillForeground(Proof.name(.notRunning)))
+
+        // Step 6b's own tries: nothing opens before a state is read, nor for
+        // a state on its way out; a foreground read opens the next escape.
+        var tries = Proof.BackgroundTries()
+        var opened: [Proof.Escape] = []
+        XCTAssertFalse(tries.escape(0, after: 5) { escape, _ in opened.append(escape) })
+        tries.read(Proof.name(.runningBackgroundSuspended))
+        XCTAssertFalse(tries.escape(0, after: 5.25) { escape, _ in opened.append(escape) })
+        tries.read(Proof.name(.runningForeground))
+        XCTAssertTrue(tries.escape(0, after: 5.5) { escape, _ in opened.append(escape) })
+        XCTAssertEqual(opened, [.springboard])
+        XCTAssertEqual(
+            tries.attempts,
+            [
+                Proof.Attempt(how: "Home", state: "runningForeground"),
+                Proof.Attempt(how: "Springboard activated after 5.5 s", state: ""),
+            ]
+        )
     }
 
-    func testStep6bsFailureNamesItsAttempts() {
+    /// #1003: step 6b's FAIL line names each try and the state after it.
+    func testStep6bsFailureNamesEachTryAndTheStateAfterIt() {
         XCTAssertEqual(
-            Proof.notInBackground(states: ["runningForeground", "runningForeground"], retriedAfter: 5),
-            "6b. the app is not in the background 10 s after Home "
-                + "(states: runningForeground; attempts: Home, then Springboard activated after 5.0 s)"
-        )
-        XCTAssertEqual(
-            Proof.homeAttempt(retriedAfter: nil, reached: "runningBackgroundSuspended"),
-            "6b. the first Home moved the app to runningBackgroundSuspended"
+            Proof.notInBackground([
+                Proof.Attempt(how: "Home", state: "runningForeground"),
+                Proof.Attempt(how: Proof.Escape.springboard.attempt(after: 5.1), state: "runningForeground"),
+                Proof.Attempt(how: Proof.Escape.settings.attempt(after: 10), state: ""),
+            ]),
+            "6b. the app is not in the background 15 s after Home (attempts: Home → runningForeground; "
+                + "Springboard activated after 5.1 s → runningForeground; Settings opened after 10.0 s → no state read)"
         )
     }
 
