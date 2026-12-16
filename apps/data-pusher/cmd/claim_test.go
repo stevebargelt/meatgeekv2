@@ -155,7 +155,7 @@ func TestClaimCycle_NoSecretInLogsSpansOrTelemetry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	client, err := newIoTHubClient(cfg, sess, clk, testMetrics(t), nil, iothub.WithBrokerURL(broker.URL()))
+	client, err := newIoTHubClient(cfg, sess, nil, clk, testMetrics(t), nil, iothub.WithBrokerURL(broker.URL()))
 	if err != nil {
 		t.Fatal(err)
 	}

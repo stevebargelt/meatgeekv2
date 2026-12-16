@@ -202,6 +202,10 @@ model {
         technology 'HTTP, local'
         description 'GET /api/robots/MeatGeekBot/commands/get_status on DEVICE_URL (default http://localhost:3000).'
       }
+      pusher.twin -> controller 'POST set_temperature_unit' {
+        technology 'HTTP, local'
+        description 'The twin desired temperatureUnit (fahrenheit or celsius), read on every connect and desired patch that carries it, POSTed by internal/unitsync to /api/robots/MeatGeekBot/commands/set_temperature_unit on DEVICE_URL, so the displays show the Device unit (#1009). Sent again after 1 s, doubling to 30 s, until the controller answers naming it; a newer unit is sent at once.'
+      }
 
       updater = app 'update agent' {
         #notBuilt

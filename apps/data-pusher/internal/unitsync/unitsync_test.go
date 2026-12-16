@@ -1,0 +1,259 @@
+package unitsync
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/stevebargelt/meatgeekv2/apps/data-pusher/internal/await"
+	"github.com/stevebargelt/meatgeekv2/apps/data-pusher/internal/clock/clocktest"
+)
+
+// fakeController is the controller's set_temperature_unit command. answer
+// decides each reply (status, body); by default it answers like the
+// controller does. It is an await.Source: it signals after each request.
+type fakeController struct {
+	await.Signal
+	mu     sync.Mutex
+	posts  []post
+	answer func(unit string) (int, string)
+}
+
+type post struct {
+	method, path, contentType, unit string
+}
+
+func controllerResult(result map[string]any) string {
+	inner, _ := json.Marshal(result)
+	outer, _ := json.Marshal(map[string]string{"result": string(inner)})
+	return string(outer)
+}
+
+func newFakeController(t *testing.T) (*fakeController, string) {
+	c := &fakeController{answer: func(unit string) (int, string) {
+		return http.StatusOK, controllerResult(map[string]any{"temperatureUnit": unit})
+	}}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		var body struct {
+			TemperatureUnit string `json:"temperatureUnit"`
+		}
+		_ = json.Unmarshal(raw, &body)
+		c.mu.Lock()
+		c.posts = append(c.posts, post{r.Method, r.URL.Path, r.Header.Get("Content-Type"), body.TemperatureUnit})
+		answer := c.answer
+		c.mu.Unlock()
+		status, out := answer(body.TemperatureUnit)
+		w.WriteHeader(status)
+		_, _ = io.WriteString(w, out)
+		c.Notify()
+	}))
+	t.Cleanup(srv.Close)
+	return c, srv.URL
+}
+
+func (c *fakeController) units() []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out := make([]string, len(c.posts))
+	for i, p := range c.posts {
+		out[i] = p.unit
+	}
+	return out
+}
+
+func (c *fakeController) setAnswer(f func(unit string) (int, string)) {
+	c.mu.Lock()
+	c.answer = f
+	c.mu.Unlock()
+}
+
+func startForwarder(t *testing.T, url string) (*Forwarder, *clocktest.Fake) {
+	t.Helper()
+	clk := clocktest.New(time.Unix(1_700_000_000, 0))
+	f := New(url, clk)
+	ctx := t.Context()
+	done := make(chan struct{})
+	go func() { f.Run(ctx); close(done) }()
+	t.Cleanup(func() { <-done })
+	return f, clk
+}
+
+func awaitTold(t *testing.T, f *Forwarder, unit string) {
+	t.Helper()
+	await.Until(t, "the controller to confirm "+unit, func() bool { return f.Told() == unit },
+		func() any { return f.Told() }, f)
+}
+
+func awaitBackoff(t *testing.T, clk *clocktest.Fake, d time.Duration) {
+	t.Helper()
+	await.Until(t, fmt.Sprintf("a %s retry backoff", d), func() bool { return slices.Contains(clk.Pending(), d) },
+		func() any { return clk.Pending() }, clk)
+}
+
+// #1009: the twin's unit reaches the controller's set_temperature_unit as the
+// contract's value.
+func TestForwarder_TellsTheControllerTheUnit(t *testing.T) {
+	ctrl, url := newFakeController(t)
+	f, _ := startForwarder(t, url+"/")
+
+	f.Desired("celsius")
+	awaitTold(t, f, "celsius")
+
+	ctrl.mu.Lock()
+	got := ctrl.posts
+	ctrl.mu.Unlock()
+	want := []post{{http.MethodPost, CommandPath, "application/json", "celsius"}}
+	if !slices.Equal(got, want) {
+		t.Fatalf("requests = %+v, want %+v", got, want)
+	}
+
+	f.Desired("fahrenheit")
+	awaitTold(t, f, "fahrenheit")
+	if got := ctrl.units(); !slices.Equal(got, []string{"celsius", "fahrenheit"}) {
+		t.Fatalf("units sent = %v", got)
+	}
+}
+
+// The same unit again (a twin re-read on reconnect) is not sent again once the
+// controller confirmed it.
+func TestForwarder_ConfirmedUnitIsNotSentAgain(t *testing.T) {
+	ctrl, url := newFakeController(t)
+	f, _ := startForwarder(t, url)
+
+	f.Desired("celsius")
+	awaitTold(t, f, "celsius")
+	f.Desired("celsius")
+	// A different unit after it proves the repeat was processed.
+	f.Desired("fahrenheit")
+	awaitTold(t, f, "fahrenheit")
+	if got := ctrl.units(); !slices.Equal(got, []string{"celsius", "fahrenheit"}) {
+		t.Fatalf("units sent = %v, want celsius once then fahrenheit", got)
+	}
+}
+
+// A unit that is not the contract's is never sent.
+func TestForwarder_IgnoresAValueThatIsNotAUnit(t *testing.T) {
+	ctrl, url := newFakeController(t)
+	f, _ := startForwarder(t, url)
+
+	f.Desired("kelvin")
+	f.Desired("")
+	f.Desired("celsius")
+	awaitTold(t, f, "celsius")
+	if got := ctrl.units(); !slices.Equal(got, []string{"celsius"}) {
+		t.Fatalf("units sent = %v, want only celsius", got)
+	}
+}
+
+// The controller may start after the pusher: an unconfirmed unit is sent again
+// after a backoff that doubles, until the controller answers.
+func TestForwarder_RetriesUntilTheControllerAnswers(t *testing.T) {
+	ctrl, url := newFakeController(t)
+	ctrl.setAnswer(func(string) (int, string) { return http.StatusServiceUnavailable, "starting" })
+	f, clk := startForwarder(t, url)
+
+	f.Desired("celsius")
+	awaitBackoff(t, clk, MinBackoff)
+	if f.Told() != "" {
+		t.Fatalf("told = %q after a 503", f.Told())
+	}
+	clk.Advance(MinBackoff)
+	awaitBackoff(t, clk, 2*MinBackoff)
+	if n := len(ctrl.units()); n != 2 {
+		t.Fatalf("attempts = %d, want 2", n)
+	}
+
+	ctrl.setAnswer(func(unit string) (int, string) {
+		return http.StatusOK, controllerResult(map[string]any{"temperatureUnit": unit, "saved": false})
+	})
+	clk.Advance(2 * MinBackoff)
+	awaitTold(t, f, "celsius")
+	if got := ctrl.units(); !slices.Equal(got, []string{"celsius", "celsius", "celsius"}) {
+		t.Fatalf("units sent = %v", got)
+	}
+}
+
+// The backoff stops doubling at MaxBackoff.
+func TestForwarder_BackoffIsCapped(t *testing.T) {
+	ctrl, url := newFakeController(t)
+	ctrl.setAnswer(func(string) (int, string) {
+		return http.StatusOK, controllerResult(map[string]any{"error": "temperatureUnit must be fahrenheit or celsius"})
+	})
+	f, clk := startForwarder(t, url)
+
+	f.Desired("celsius")
+	for _, d := range []time.Duration{1, 2, 4, 8, 16, 30, 30} {
+		awaitBackoff(t, clk, d*time.Second)
+		clk.Advance(d * time.Second)
+	}
+	awaitBackoff(t, clk, MaxBackoff)
+	if f.Told() != "" {
+		t.Fatalf("an error answer was taken as confirmed: told = %q", f.Told())
+	}
+}
+
+// An answer that does not name the unit sent is not a confirmation.
+func TestForwarder_AnswerMustNameTheUnit(t *testing.T) {
+	for name, answer := range map[string]string{
+		"other unit":      controllerResult(map[string]any{"temperatureUnit": "fahrenheit"}),
+		"no result":       `{}`,
+		"result not json": `{"result":"ok"}`,
+		"not json":        `<html>`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctrl, url := newFakeController(t)
+			ctrl.setAnswer(func(string) (int, string) { return http.StatusOK, answer })
+			f, clk := startForwarder(t, url)
+			f.Desired("celsius")
+			awaitBackoff(t, clk, MinBackoff)
+			if f.Told() != "" {
+				t.Fatalf("told = %q after %s", f.Told(), answer)
+			}
+		})
+	}
+}
+
+// A newer unit while waiting out the backoff replaces the old one and is sent
+// at once, without waiting for the backoff.
+func TestForwarder_NewerUnitReplacesOneStillWaiting(t *testing.T) {
+	ctrl, url := newFakeController(t)
+	ctrl.setAnswer(func(unit string) (int, string) {
+		if unit == "celsius" {
+			return http.StatusServiceUnavailable, "busy"
+		}
+		return http.StatusOK, controllerResult(map[string]any{"temperatureUnit": unit})
+	})
+	f, clk := startForwarder(t, url)
+
+	f.Desired("celsius")
+	awaitBackoff(t, clk, MinBackoff)
+	f.Desired("fahrenheit")
+	awaitTold(t, f, "fahrenheit")
+	if got := ctrl.units(); !slices.Equal(got, []string{"celsius", "fahrenheit"}) {
+		t.Fatalf("units sent = %v", got)
+	}
+	// Nothing is left to send: the backoff timer was stopped and no retry of
+	// celsius follows.
+	await.Until(t, "no pending timer", func() bool { return len(clk.Pending()) == 0 },
+		func() any { return clk.Pending() }, clk)
+}
+
+// An unreachable controller (not started yet) is retried like a refusal.
+func TestForwarder_UnreachableControllerIsRetried(t *testing.T) {
+	srv := httptest.NewServer(http.NotFoundHandler())
+	url := srv.URL
+	srv.Close()
+	f, clk := startForwarder(t, url)
+	f.Desired("celsius")
+	awaitBackoff(t, clk, MinBackoff)
+	if f.Told() != "" {
+		t.Fatalf("told = %q", f.Told())
+	}
+}

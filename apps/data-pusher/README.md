@@ -232,6 +232,30 @@ telemetry connection off.
   ids from one snapshot of it: `cookId` in the body and `correlation.id` as a
   message property.
 
+### Temperature unit
+
+The Device's displays show its temperature unit (#1009). The API writes it to
+the twin's desired `temperatureUnit` (`fahrenheit` or `celsius`, the contract's
+`TemperatureUnit`) on a claim and on every change of the Device; it is absent
+until the API first writes it. The twin worker reads it on every full GET and
+every desired patch that carries it, and hands it to `internal/unitsync`, which
+POSTs `{"temperatureUnit":"celsius"}` to the controller's
+`/api/robots/MeatGeekBot/commands/set_temperature_unit` on `DEVICE_URL`.
+
+- The controller may start after the pusher, so a unit it has not confirmed
+  (its answer must name the unit) is sent again after 1 s, then 2 s, doubling
+  to at most 30 s. A newer unit replaces one still waiting and is sent at once.
+- A unit the controller has confirmed is not sent again on a reconnect's GET,
+  so a controller restarted later shows its saved unit (`C last known`) until
+  the unit next changes or the pusher restarts.
+- An absent or `null` unit, or any other value, tells the controller nothing:
+  it keeps its last known unit, else °F.
+- Logs: `unitsync: the controller shows the Device's temperature unit` (info)
+  on each confirmation, `unitsync: the controller did not take the temperature
+unit; retrying` (warning, with `retryIn`) on each failed attempt.
+- The unit changes nothing else: readings stay in Fahrenheit, and a patch that
+  carries only the unit is applied and reported like any other (its `$version`).
+
 ### Local queue tuning
 
 The disk-backed queue (`internal/queue`) protects against IoT Hub disconnects.

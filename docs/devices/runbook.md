@@ -261,8 +261,10 @@ Device's temperature unit (`fahrenheit` or `celsius`) to the twin's desired
 `temperatureUnit` (#1009). The API logs `deviceUnitTwin patched (celsius)`,
 `unchanged` or `noTwin`, or `deviceUnitTwin failed: <code>` as a warning; a
 failure never fails the claim or the change, and the next change writes the
-unit again. The Device's displays do not read it yet: until the data-pusher
-passes it to the controller, they show the last unit they were told, else °F.
+unit again. The data-pusher reads it from the twin and tells the controller,
+whose displays then show it; `journalctl -u meatgeek-pusher` logs
+`unitsync: the controller shows the Device's temperature unit`. Until then the
+displays show the last unit they were told (`last known`), else °F (`default`).
 
 ## Release
 

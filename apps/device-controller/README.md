@@ -214,8 +214,10 @@ With no Smoker reading both displays still name the unit the Food Ports are in:
 the LCD row says `Smoker unplg C` when told, `Smoker unplg C last` or
 `Smoker unplg F dflt` when not, and a told unit's OLED status line is just
 the letter, `C`.
-Nothing tells the controller its unit yet: the data-pusher's side is still to
-come (#1009), so a Device shows `F default` until then.
+The data-pusher tells it: it reads the twin's desired `temperatureUnit` (which
+the API writes on a claim and on every change of the Device) on each connect
+and patch, and POSTs it here, retrying until the controller answers; see
+[the data-pusher's temperature unit](../data-pusher/README.md#temperature-unit).
 
 ### The OLED on J8
 
