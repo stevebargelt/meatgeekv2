@@ -12,7 +12,7 @@
 // sign-in diagnostic, HAR-121) for: the connection-string key field, the
 // acceptance user's password (ACCEPTANCE_USER_PASSWORD), its TOTP secret
 // (ACCEPTANCE_USER_TOTP_SECRET), every TOTP code from a 30 s window the job
-// can have run in (its 30 min timeout, plus a margin), since HAR-138,
+// can have run in (its 45 min timeout, plus a margin), since HAR-138,
 // anything shaped like a device claim code (HAR-134) and, since HAR-139, a
 // PEM private key block (each simulated device now holds its own key) and a
 // JSON claimCode value whatever its shape. Line numbers only;
@@ -37,8 +37,8 @@
 const fs = require('node:fs');
 const path = require('node:path');
 
-/** TOTP windows scanned: from 35 min before `now` to 60 s after it. */
-const WINDOW_BEFORE_S = 35 * 60;
+/** TOTP windows scanned: from 50 min before `now` to 60 s after it. */
+const WINDOW_BEFORE_S = 50 * 60;
 const WINDOW_AFTER_S = 60;
 const STEP_S = 30;
 

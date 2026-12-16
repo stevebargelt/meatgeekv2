@@ -318,6 +318,11 @@ export interface WaitForBuildOptions {
   /** The body of version.json; throw when it could not be read. */
   readonly fetchVersion: () => Promise<string>;
   readonly isAncestor: (ancestor: string, descendant: string) => boolean;
+  /**
+   * What the timeout error says was missed, given the commit waited for.
+   * Default: production did not serve it or a commit after it.
+   */
+  readonly missed?: (target: string) => string;
   readonly sleep: (ms: number) => Promise<void>;
   readonly now: () => number;
   readonly intervalMs?: number;
@@ -333,9 +338,13 @@ export interface WaitForBuildOptions {
  */
 export function acceptedBuilds(
   stagedBuild: boolean
-): Pick<WaitForBuildOptions, 'webCommitAtOrBefore' | 'isAncestor'> {
+): Pick<WaitForBuildOptions, 'webCommitAtOrBefore' | 'isAncestor' | 'missed'> {
   return stagedBuild
-    ? { webCommitAtOrBefore: sha => sha, isAncestor: () => false }
+    ? {
+        webCommitAtOrBefore: sha => sha,
+        isAncestor: () => false,
+        missed: target => `The staging host did not serve ${target}`,
+      }
     : { webCommitAtOrBefore: sha => newestWebCommit(sha), isAncestor: isAncestorCommit };
 }
 
@@ -355,7 +364,11 @@ export interface BuildWait {
  * timeout the error names the shas and why the last look did not count.
  */
 export async function waitForBuild(options: WaitForBuildOptions): Promise<BuildWait> {
-  const { intervalMs = 15_000, timeoutMs = 15 * 60_000 } = options;
+  const {
+    intervalMs = 15_000,
+    timeoutMs = 15 * 60_000,
+    missed = (target: string) => `Production did not serve ${target} or a commit after it`,
+  } = options;
   const started = options.now();
   const webSha = options.webCommitAtOrBefore(options.expectedSha).toLowerCase();
   const target =
@@ -382,7 +395,7 @@ export async function waitForBuild(options: WaitForBuildOptions): Promise<BuildW
     }
   };
   const found = await poll<Look>({
-    awaiting: `Production did not serve ${target} or a commit after it`,
+    awaiting: missed(target),
     look,
     done: result => result.ready,
     capMs: timeoutMs,

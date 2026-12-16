@@ -450,8 +450,8 @@ describe('web-acceptance-leak-check.cjs on a fixture directory (HAR-126)', () =>
 });
 
 describe('web-acceptance-leak-check.cjs TOTP windows, on a fixed clock', () => {
-  it('finds a code from 30 min before the check, and the secret normalized from how it is stored', () => {
-    const codeFile = diag('code-chromium', `${CLEAN}\nthe code was ${totp(NOW - 30 * 60)[0]}.`);
+  it('finds a code from 45 min before the check (the job timeout, #917), and the secret normalized from how it is stored', () => {
+    const codeFile = diag('code-chromium', `${CLEAN}\nthe code was ${totp(NOW - 45 * 60)[0]}.`);
     const secretFile = diag('secret-chromium', `${CLEAN}\nkey ${FAKE_TOTP_SECRET}`);
 
     // Stored as an authenticator app shows it: lower case, in groups.
@@ -467,7 +467,7 @@ describe('web-acceptance-leak-check.cjs TOTP windows, on a fixed clock', () => {
   it('ignores a code from outside the windows, and a code inside a longer number', () => {
     // A code from 3 h before NOW, which equals none of the window's codes.
     const epochs: number[] = [];
-    for (let t = NOW - 35 * 60; t <= NOW + 60; t += 30) epochs.push(t);
+    for (let t = NOW - 50 * 60; t <= NOW + 60; t += 30) epochs.push(t);
     const [old, inWindow, ...window] = totp(NOW - 3 * 60 * 60, NOW, ...epochs);
     expect(window).toContain(inWindow);
     expect(window).not.toContain(old);

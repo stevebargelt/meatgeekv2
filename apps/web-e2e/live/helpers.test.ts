@@ -560,13 +560,12 @@ describe('acceptedBuilds', () => {
       },
     };
   }
-  const wait = (served: string, stagedBuild: boolean, isAncestor?: () => boolean) =>
+  const wait = (served: string, stagedBuild: boolean) =>
     waitForBuild({
       versionUrl: 'https://staging/version.json',
       expectedSha: EXPECTED,
       fetchVersion: async () => JSON.stringify({ sha: served }),
       ...acceptedBuilds(stagedBuild),
-      ...(isAncestor ? { isAncestor } : {}),
       ...clock(),
     });
 
@@ -580,12 +579,13 @@ describe('acceptedBuilds', () => {
 
   it('on the staging host, refuses a later commit: the alias points at the wrong build', async () => {
     await expect(wait(NEWER, true)).rejects.toThrow(
-      `Production did not serve ${EXPECTED} or a commit after it`
+      `The staging host did not serve ${EXPECTED}: not done within the 900 s cap`
     );
   });
 
-  it('on production, keeps #568: a descendant passes, through git', () => {
+  it('on production, keeps #568: a descendant counts, asked of git', () => {
     expect(acceptedBuilds(false).isAncestor).toBe(isAncestorCommit);
+    expect(acceptedBuilds(false).missed).toBeUndefined();
     expect(acceptedBuilds(true).isAncestor(EXPECTED, NEWER)).toBe(false);
   });
 });
