@@ -7,7 +7,10 @@
 // The controller may start after the pusher, or restart, so a unit the
 // controller has not confirmed is sent again after a backoff (1 s, doubling to
 // 30 s) until it answers. A newer unit replaces one still waiting and is sent
-// at once. A unit the controller already confirmed is not sent again.
+// at once. A unit the controller already confirmed is told again every
+// Refresh, because a controller restarted on its own (systemd restarts it on
+// failure) shows its saved unit as "last known" until told; one that does not
+// confirm it then is retried with the backoff.
 package unitsync
 
 import (
@@ -38,6 +41,11 @@ const (
 	MaxBackoff = 30 * time.Second
 )
 
+// Refresh is how often a confirmed unit is told again, so a controller that
+// restarted shows it as told within a minute. The controller does not rewrite
+// its saved file for the unit it already holds.
+const Refresh = time.Minute
+
 // requestTimeout bounds one POST, like the collector's poll.
 const requestTimeout = 10 * time.Second
 
@@ -51,7 +59,7 @@ type Forwarder struct {
 
 	mu   sync.Mutex
 	want string // the newest valid unit from the twin; "" before any
-	told string // the unit the controller last confirmed; "" before any
+	told string // the unit the controller confirmed and has not failed since; "" before any
 
 	wake chan struct{} // capacity 1
 	sig  await.Signal
@@ -88,7 +96,8 @@ func (f *Forwarder) Desired(unit string) {
 	}
 }
 
-// Told is the unit the controller last confirmed ("" before any).
+// Told is the unit the controller confirmed, "" before any and after a
+// refresh of it failed.
 func (f *Forwarder) Told() string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -117,7 +126,7 @@ func (f *Forwarder) Run(ctx context.Context) {
 		default:
 		}
 		unit, ok := f.pending()
-		if !ok {
+		if !ok && unit == "" {
 			select {
 			case <-ctx.Done():
 				return
@@ -125,19 +134,43 @@ func (f *Forwarder) Run(ctx context.Context) {
 				continue
 			}
 		}
+		if !ok {
+			// Confirmed: tell it again after Refresh, in case the controller
+			// restarted since.
+			refresh := f.clock.NewTimer(Refresh)
+			select {
+			case <-ctx.Done():
+				refresh.Stop()
+				return
+			case <-f.wake:
+				refresh.Stop()
+				continue
+			case <-refresh.C():
+			}
+		}
 		err := f.send(ctx, unit)
 		if err == nil {
 			f.mu.Lock()
+			first := f.told != unit
 			f.told = unit
 			f.mu.Unlock()
 			backoff = MinBackoff
-			logrus.WithField("temperatureUnit", unit).Info("unitsync: the controller shows the Device's temperature unit")
+			if first {
+				logrus.WithField("temperatureUnit", unit).Info("unitsync: the controller shows the Device's temperature unit")
+			}
 			f.sig.Notify()
 			continue
 		}
 		if ctx.Err() != nil {
 			return
 		}
+		// Not confirmed now, whatever was before: the controller may have
+		// restarted, so retry with the backoff rather than the refresh.
+		f.mu.Lock()
+		if f.told == unit {
+			f.told = ""
+		}
+		f.mu.Unlock()
 		logrus.WithError(err).WithFields(logrus.Fields{"temperatureUnit": unit, "retryIn": backoff.String()}).
 			Warn("unitsync: the controller did not take the temperature unit; retrying")
 		f.sig.Notify()

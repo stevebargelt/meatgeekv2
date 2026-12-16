@@ -240,9 +240,45 @@ func TestForwarder_NewerUnitReplacesOneStillWaiting(t *testing.T) {
 		t.Fatalf("units sent = %v", got)
 	}
 	// Nothing is left to send: the backoff timer was stopped and no retry of
-	// celsius follows.
-	await.Until(t, "no pending timer", func() bool { return len(clk.Pending()) == 0 },
+	// celsius follows; only fahrenheit's refresh waits.
+	await.Until(t, "only the refresh timer", func() bool { return slices.Equal(clk.Pending(), []time.Duration{Refresh}) },
 		func() any { return clk.Pending() }, clk)
+}
+
+// A controller that restarted on its own shows its saved unit as "last known"
+// until told: a confirmed unit is told again every Refresh, and a refresh the
+// controller does not confirm is retried with the backoff.
+func TestForwarder_ConfirmedUnitIsRefreshed(t *testing.T) {
+	ctrl, url := newFakeController(t)
+	f, clk := startForwarder(t, url)
+
+	f.Desired("celsius")
+	awaitTold(t, f, "celsius")
+	awaitBackoff(t, clk, Refresh)
+	clk.Advance(Refresh)
+	await.Until(t, "celsius told again", func() bool { return slices.Equal(ctrl.units(), []string{"celsius", "celsius"}) },
+		func() any { return ctrl.units() }, ctrl)
+	awaitBackoff(t, clk, Refresh)
+	if f.Told() != "celsius" {
+		t.Fatalf("told = %q after a confirmed refresh", f.Told())
+	}
+
+	// The controller is restarting: the refresh fails and is retried after
+	// MinBackoff, not after another Refresh.
+	ctrl.setAnswer(func(string) (int, string) { return http.StatusServiceUnavailable, "starting" })
+	clk.Advance(Refresh)
+	awaitBackoff(t, clk, MinBackoff)
+	if f.Told() != "" {
+		t.Fatalf("told = %q after a failed refresh", f.Told())
+	}
+	ctrl.setAnswer(func(unit string) (int, string) {
+		return http.StatusOK, controllerResult(map[string]any{"temperatureUnit": unit})
+	})
+	clk.Advance(MinBackoff)
+	awaitTold(t, f, "celsius")
+	if got := ctrl.units(); !slices.Equal(got, []string{"celsius", "celsius", "celsius", "celsius"}) {
+		t.Fatalf("units sent = %v", got)
+	}
 }
 
 // An unreachable controller (not started yet) is retried like a refusal.
