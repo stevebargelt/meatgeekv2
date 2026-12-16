@@ -248,6 +248,31 @@ func TestForwarder_NewerUnitReplacesOneStillWaiting(t *testing.T) {
 		func() any { return clk.Pending() }, clk)
 }
 
+// #1019: the wake-up is atomic with the unit. Reading the unit spends the
+// wake-up that unit queued, so a wake-up left after pending is only ever for
+// a newer unit; Run's backoff never takes a stale one as "a newer unit" and
+// re-sends a unit the controller just refused.
+func TestForwarder_PendingSpendsTheWakeUpOfTheUnitItReads(t *testing.T) {
+	f := New("http://controller.invalid", clocktest.New(time.Unix(1_700_000_000, 0)))
+
+	f.Desired("celsius")
+	if unit, ok := f.pending(); unit != "celsius" || !ok {
+		t.Fatalf("pending = %q, %v, want celsius, true", unit, ok)
+	}
+	select {
+	case <-f.wake:
+		t.Fatal("a wake-up is still queued for celsius after pending read it")
+	default:
+	}
+
+	f.Desired("fahrenheit")
+	select {
+	case <-f.wake:
+	default:
+		t.Fatal("no wake-up queued for fahrenheit, a unit newer than the one pending read")
+	}
+}
+
 // A controller that restarted on its own shows its saved unit as "last known"
 // until told: a confirmed unit is told again every Refresh, and a refresh the
 // controller does not confirm is retried with the backoff.
