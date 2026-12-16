@@ -96,6 +96,13 @@ func (f *Forwarder) Desired(unit string) {
 	}
 }
 
+// Wanted is the newest valid unit the twin named, "" before any.
+func (f *Forwarder) Wanted() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.want
+}
+
 // Told is the unit the controller confirmed, "" before any and after a
 // refresh of it failed.
 func (f *Forwarder) Told() string {

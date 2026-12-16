@@ -289,13 +289,13 @@ func Main(ctx context.Context, env Env) int {
 		}
 		session := cooksession.NewMemory()
 		twinOpts := []iothub.Option{iothub.WithCookTwin(session), iothub.WithTwinTimeout(*timeout), iothub.WithClock(clk)}
-		var units *unitWatch
+		var units *unitsync.Forwarder
 		if deviceURLSet {
-			units = &unitWatch{fwd: unitsync.New(*deviceURL, clk)}
+			units = unitsync.New(*deviceURL, clk)
 			twinOpts = append(twinOpts, iothub.WithUnitTwin(units))
 			fctx, stopForwarder := context.WithCancel(ctx)
 			defer stopForwarder()
-			go units.fwd.Run(fctx)
+			go units.Run(fctx)
 		}
 		tc, err := env.NewTwinClient(dps, clk, twinOpts...)
 		if err != nil {
@@ -430,44 +430,21 @@ type UnitLine struct {
 	TemperatureUnit string `json:"temperatureUnit"`
 }
 
-// unitWatch is the twin's UnitSink with --device-url: it hands the unit to
-// the forwarder and remembers it, so simdevice knows whether the twin named
-// one.
-type unitWatch struct {
-	fwd *unitsync.Forwarder
-
-	mu   sync.Mutex
-	unit string
-}
-
-// Desired implements iothub.UnitSink.
-func (u *unitWatch) Desired(unit string) {
-	u.mu.Lock()
-	u.unit = unit
-	u.mu.Unlock()
-	u.fwd.Desired(unit)
-}
-
-func (u *unitWatch) named() string {
-	u.mu.Lock()
-	defer u.mu.Unlock()
-	return u.unit
-}
-
 // awaitUnit waits, within timeout, until the controller confirmed the unit
 // the twin named, and prints it as one UnitLine. The twin's first sync has
 // already passed its unit on (the twin code does so before it counts as
-// synced), so a twin that named none fails at once.
-func awaitUnit(ctx context.Context, units *unitWatch, clk clock.Clock, timeout time.Duration, deviceURL string, enc *json.Encoder, fail func(code int, format string, a ...any) int) int {
-	want := units.named()
+// synced), so a twin that named none, or one the forwarder refuses (not
+// fahrenheit or celsius), fails at once: the controller is told nothing.
+func awaitUnit(ctx context.Context, units *unitsync.Forwarder, clk clock.Clock, timeout time.Duration, deviceURL string, enc *json.Encoder, fail func(code int, format string, a ...any) int) int {
+	want := units.Wanted()
 	if want == "" {
-		return fail(ExitSendFailed, "the twin names no temperatureUnit, so there is no temperature unit to tell the controller at --device-url")
+		return fail(ExitSendFailed, "the twin names no temperatureUnit that is fahrenheit or celsius, so there is no temperature unit to tell the controller at --device-url")
 	}
 	tctx, cancel := clock.WithTimeout(ctx, clk, timeout)
 	defer cancel()
 	for {
-		changed := units.fwd.Changed()
-		if units.fwd.Told() == want {
+		changed := units.Changed()
+		if units.Told() == want {
 			break
 		}
 		select {

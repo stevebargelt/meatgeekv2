@@ -1,24 +1,33 @@
 package simdevice
 
 import (
+	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
+	"github.com/stevebargelt/meatgeekv2/apps/data-pusher/internal/await"
+	"github.com/stevebargelt/meatgeekv2/apps/data-pusher/internal/clock/clocktest"
 	"github.com/stevebargelt/meatgeekv2/apps/data-pusher/internal/iothub/iothubtest"
 	"github.com/stevebargelt/meatgeekv2/apps/data-pusher/internal/unitsync"
 )
 
 // fakeController answers set_temperature_unit like the device-controller's
-// deviceapi/unit.go and records each unit it was told.
+// deviceapi/unit.go and records each unit it was told. With broken set it
+// answers 500, as a controller that cannot take the unit.
 type fakeController struct {
+	broken bool
+
 	mu   sync.Mutex
 	got  []string
 	path []string
+	sig  await.Signal
 }
 
 func (c *fakeController) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -31,6 +40,11 @@ func (c *fakeController) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	c.got = append(c.got, req.TemperatureUnit)
 	c.path = append(c.path, r.Method+" "+r.URL.Path)
 	c.mu.Unlock()
+	c.sig.Notify()
+	if c.broken {
+		http.Error(w, "broken", http.StatusInternalServerError)
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
 	// gobot's envelope: result is a JSON string.
 	result, _ := json.Marshal(map[string]string{"temperatureUnit": req.TemperatureUnit})
@@ -79,26 +93,122 @@ func TestTwin_DeviceURLTellsTheControllerTheTwinsUnit(t *testing.T) {
 	}
 }
 
-// A twin with no unit leaves the controller nothing to confirm: simdevice
-// exits 1 at once and says why, and prints no unit line.
+// A twin with no unit, or one that is not fahrenheit or celsius, leaves the
+// controller nothing to confirm: simdevice exits 1 at once (the clock never
+// moves, so no timeout can fire) and says why, and prints no unit line.
 func TestTwin_DeviceURLWithoutAUnitExits1(t *testing.T) {
+	for name, desired := range map[string]map[string]any{
+		"no unit": {"activeCookId": "c1"},
+		"kelvin":  {"activeCookId": "c1", "temperatureUnit": "kelvin"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := iothubtest.NewBroker(t)
+			b.SetDesiredQuietly(desired)
+			ctl := &fakeController{}
+			srv := httptest.NewServer(ctl)
+			defer srv.Close()
+			res := runTwinMain(t, b, "--twin", "--count", "0", "--timeout", "5s", "--device-url", srv.URL)
+			if res.code != ExitSendFailed {
+				t.Fatalf("exit %d, want %d; stderr: %s", res.code, ExitSendFailed, res.stderr)
+			}
+			if strings.Contains(res.stdout, `"event":"unit"`) {
+				t.Errorf("printed a unit line: %s", res.stdout)
+			}
+			if !strings.Contains(res.stderr, "the twin names no temperatureUnit that is fahrenheit or celsius") {
+				t.Errorf("stderr does not say the twin names no unit: %s", res.stderr)
+			}
+			if got, _ := ctl.told(); len(got) != 0 {
+				t.Errorf("controller was told %v, want nothing", got)
+			}
+		})
+	}
+}
+
+// syncBuffer is stdout a test reads while Main writes it.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+	sig await.Signal
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	n, err := b.buf.Write(p)
+	b.mu.Unlock()
+	b.sig.Notify()
+	return n, err
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+// A controller that does not confirm the unit: once --timeout has passed on
+// simdevice's clock after the twin line, it exits 1, says the controller did
+// not confirm it, and prints no unit line. The test advances the clock by the
+// timeout whenever one of that length is armed after the twin line, until
+// Main returns.
+func TestTwin_DeviceURLControllerNeverConfirmsExits1(t *testing.T) {
+	const timeout = 300 * time.Millisecond
 	b := iothubtest.NewBroker(t)
-	b.SetDesiredQuietly(map[string]any{"activeCookId": "c1"})
-	ctl := &fakeController{}
+	b.SetDesiredQuietly(map[string]any{"activeCookId": "c1", "temperatureUnit": "celsius"})
+	ctl := &fakeController{broken: true}
 	srv := httptest.NewServer(ctl)
 	defer srv.Close()
-	res := runTwinMain(t, b, "--twin", "--count", "0", "--timeout", "5s", "--device-url", srv.URL)
+	clk := clocktest.New(clockStart)
+	var (
+		stdout syncBuffer
+		mu     sync.Mutex
+		done   bool
+		res    runResult
+		sig    await.Signal
+	)
+	go func() {
+		r := twinMainTo(t, b, clk, &stdout, "--twin", "--count", "0", "--timeout", "300ms", "--device-url", srv.URL)
+		mu.Lock()
+		done, res = true, r
+		mu.Unlock()
+		sig.Notify()
+	}()
+	finished := func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return done
+	}
+	armed := func() bool {
+		if !strings.Contains(stdout.String(), `"event":"twin"`) {
+			return false
+		}
+		for _, d := range clk.Pending() {
+			if d == timeout {
+				return true
+			}
+		}
+		return false
+	}
+	for !finished() {
+		await.Until(t, "Main to arm its unit timeout or return", func() bool { return finished() || armed() },
+			func() any { return clk.Pending() }, clk, &sig, &stdout.sig)
+		if !finished() {
+			clk.Advance(timeout)
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
 	if res.code != ExitSendFailed {
 		t.Fatalf("exit %d, want %d; stderr: %s", res.code, ExitSendFailed, res.stderr)
 	}
-	if strings.Contains(res.stdout, `"event":"unit"`) {
-		t.Errorf("printed a unit line: %s", res.stdout)
+	want := fmt.Sprintf("the controller at %s did not confirm the temperature unit \"celsius\" within 300ms", srv.URL)
+	if !strings.Contains(res.stderr, want) {
+		t.Errorf("stderr:\n got %s\nwant it to contain %s", res.stderr, want)
 	}
-	if !strings.Contains(res.stderr, "temperature unit") {
-		t.Errorf("stderr does not say the unit was not confirmed: %s", res.stderr)
+	if out := stdout.String(); strings.Contains(out, `"event":"unit"`) {
+		t.Errorf("printed a unit line: %s", out)
 	}
-	if got, _ := ctl.told(); len(got) != 0 {
-		t.Errorf("controller was told %v, want nothing", got)
+	if got, _ := ctl.told(); len(got) == 0 || got[0] != "celsius" {
+		t.Errorf("controller was told %v, want celsius first", got)
 	}
 }
 
@@ -109,6 +219,8 @@ func TestTwin_DeviceURLBadFlags(t *testing.T) {
 		{"--device-url", "http://127.0.0.1:3000"},
 		{"--twin", "--device-url", "127.0.0.1:3000"},
 		{"--twin", "--device-url", ""},
+		{"--twin", "--device-url", "ftp://127.0.0.1:3000"},
+		{"--twin", "--device-url", "http:///api"},
 	} {
 		if res := runTwinMain(t, b, args...); res.code != ExitUsage {
 			t.Errorf("%v: exit %d, want %d (stderr %q)", args, res.code, ExitUsage, res.stderr)
