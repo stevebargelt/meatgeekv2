@@ -19,10 +19,13 @@ import (
 	"github.com/stevebargelt/meatgeekv2/apps/device-controller/internal/rtd"
 )
 
-// main.go runs Sample every SampleEvery and Window every WindowEvery.
+// main.go runs Sample every SampleEvery and Window every WindowEvery. They
+// are plain nanosecond literals: a constant expression never shows in Go's
+// coverage, so Gremlins would report its mutants as uncovered;
+// TestController_Schedule pins both.
 const (
-	SampleEvery = 10 * time.Millisecond
-	WindowEvery = 5 * time.Second
+	SampleEvery time.Duration = 10_000_000    // 10 ms
+	WindowEvery time.Duration = 5_000_000_000 // 5 s
 )
 
 // windowSize is how many samples a Port's window holds (1 s at SampleEvery).
