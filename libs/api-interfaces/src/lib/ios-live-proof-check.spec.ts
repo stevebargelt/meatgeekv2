@@ -16,6 +16,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import * as yaml from 'js-yaml';
+import { liveProofHelpers } from './ios-live-proof-helpers.testing';
 import { readWorkflow } from './workflow-file.testing';
 
 const REPO_ROOT = path.resolve(__dirname, '../../../../');
@@ -93,28 +94,29 @@ describe('#907: the `live-proof` job', () => {
   it('watches the same paths ios-live-proof.yml’s push runs on', () => {
     const re = new RegExp(diffStep?.env?.['LIVE_PROOF_PATHS'] ?? '^$');
     const paths = proof.on.push?.paths ?? [];
-    expect(paths.length).toBe(4);
+    expect(paths.length).toBe(5);
     for (const p of paths) {
-      const example = p.replace(/\*\*$/, 'X.swift').replace(/\*\.mjs$/, 'x.mjs');
-      expect([p, re.test(example)]).toEqual([p, true]);
+      expect([p, re.test(p.replace(/\*\*$/, 'X.swift'))]).toEqual([p, true]);
     }
   });
 
-  // #936: the helper scripts the proof runs are part of it.
-  it('watches every helper script in apps/ios/scripts/, and not its tests', () => {
+  // #936: the helper scripts the proof runs are part of it; other scripts are not.
+  it('watches every helper script the proof runs, and no other script', () => {
     const re = new RegExp(diffStep?.env?.['LIVE_PROOF_PATHS'] ?? '^$');
-    const helpers = fs
-      .readdirSync(path.join(REPO_ROOT, 'apps/ios/scripts'))
-      .filter(f => f.endsWith('.mjs'))
-      .map(f => `apps/ios/scripts/${f}`);
-    expect(helpers.length).toBeGreaterThan(0);
-    for (const f of [...helpers, 'apps/ios/scripts/api-warm.mjs']) {
+    expect(liveProofHelpers()).toEqual(
+      expect.arrayContaining([
+        'apps/ios/scripts/api-warm.mjs',
+        'apps/ios/scripts/sign-in-metrics.mjs',
+      ])
+    );
+    for (const f of liveProofHelpers()) {
       expect([f, re.test(f)]).toEqual([f, true]);
     }
     for (const f of [
+      'apps/ios/scripts/live-activity-push.mjs',
       'apps/ios/scripts/sentry-upload-dsyms.sh',
-      'apps/ios/scripts/test/run-live-proof.test.mjs',
-      'apps/ios/scripts/x.mjs.bak',
+      'apps/ios/scripts/test/api-warm.test.mjs',
+      'apps/ios/scripts/api-warm.mjs.bak',
     ]) {
       expect([f, re.test(f)]).toEqual([f, false]);
     }
@@ -213,6 +215,8 @@ describe('#907: the `changes` step decides live_proof', () => {
     'apps/ios/scripts/run-live-proof.sh.bak',
     'apps/ios/scripts/test/run-live-proof.test.mjs',
     'apps/ios/scripts/sentry-upload-dsyms.sh',
+    // #936: the owner's hand tool, which the proof never runs.
+    'apps/ios/scripts/live-activity-push.mjs',
     '.github/staged-workflows/ios-live-proof.yml',
     'apps/web-e2e/live/proof.spec.ts',
   ])('says false when the pull request changes only %s', f => {

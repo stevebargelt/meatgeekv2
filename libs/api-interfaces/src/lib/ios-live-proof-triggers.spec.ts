@@ -16,6 +16,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import * as yaml from 'js-yaml';
+import { liveProofHelpers } from './ios-live-proof-helpers.testing';
 import { readWorkflow, workflowPath } from './workflow-file.testing';
 
 const REPO_ROOT = path.resolve(__dirname, '../../../../');
@@ -56,12 +57,13 @@ const wf = load('ios-live-proof.yml');
 const deployDev = load('app-deploy-dev.yml');
 const targetStep = wf.jobs['resolve']?.steps?.find(s => s.id === 'target');
 
-// The paths of the proof itself: its tests, its runner, the runner's helper
-// scripts (#936: apps/ios/scripts/*.mjs, not test/) and its workflow.
+// The paths of the proof itself: its tests, its runner, the helper scripts the
+// runner and the workflow run (#932, #936) and its workflow.
 const PROOF_PATHS = [
   'apps/ios/MeatGeekLiveUITests/**',
   'apps/ios/scripts/run-live-proof.sh',
-  'apps/ios/scripts/*.mjs',
+  'apps/ios/scripts/api-warm.mjs',
+  'apps/ios/scripts/sign-in-metrics.mjs',
   '.github/workflows/ios-live-proof.yml',
 ];
 
@@ -77,15 +79,6 @@ function globToRegExp(glob: string): RegExp {
     )
     .join('.*');
   return new RegExp(`^${body}$`);
-}
-
-/** The helper scripts run-live-proof.sh and ios-live-proof.yml run (#936). */
-function proofHelpers(): string[] {
-  const dir = path.join(REPO_ROOT, 'apps/ios/scripts');
-  return fs
-    .readdirSync(dir)
-    .filter(f => f.endsWith('.mjs'))
-    .map(f => `apps/ios/scripts/${f}`);
 }
 
 const MAIN_SHA = 'a'.repeat(40);
@@ -144,10 +137,6 @@ describe('#900: ios-live-proof.yml runs on a change to the proof', () => {
 
   it('each proof path names files that exist', () => {
     for (const p of wf.on.push?.paths ?? []) {
-      if (p === 'apps/ios/scripts/*.mjs') {
-        expect([p, proofHelpers().length > 0]).toEqual([p, true]);
-        continue;
-      }
       // The workflow (the one .yml path) exists once installed; until then its
       // staged copy does.
       const real = p.endsWith('.yml')
@@ -157,18 +146,25 @@ describe('#900: ios-live-proof.yml runs on a change to the proof', () => {
     }
   });
 
-  // #936: a merge that changes only a helper (api-warm.mjs, sign-in-metrics.mjs,
-  // live-activity-push.mjs) still runs the proof on main.
-  it('starts on a push that changes any helper script, and not on its tests', () => {
+  // #936: a merge that changes only a helper the proof runs (api-warm.mjs,
+  // sign-in-metrics.mjs) still runs the proof on main; other scripts do not.
+  it('starts on a push that changes any helper script the proof runs, and no other script', () => {
     const filters = (wf.on.push?.paths ?? []).map(globToRegExp);
     const matched = (f: string) => filters.some(re => re.test(f));
-    expect(proofHelpers().length).toBeGreaterThan(0);
-    for (const f of [...proofHelpers(), 'apps/ios/scripts/api-warm.mjs']) {
+    expect(liveProofHelpers()).toEqual(
+      expect.arrayContaining([
+        'apps/ios/scripts/api-warm.mjs',
+        'apps/ios/scripts/sign-in-metrics.mjs',
+      ])
+    );
+    for (const f of liveProofHelpers()) {
       expect([f, matched(f)]).toEqual([f, true]);
     }
     for (const f of [
+      'apps/ios/scripts/live-activity-push.mjs',
       'apps/ios/scripts/sentry-upload-dsyms.sh',
       'apps/ios/scripts/test/run-live-proof.test.mjs',
+      'apps/ios/scripts/api-warm.mjs.bak',
     ]) {
       expect([f, matched(f)]).toEqual([f, false]);
     }
