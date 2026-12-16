@@ -226,7 +226,7 @@ with Gobot's SSD1306 I2C driver at `0x3C`, or `0x3D` if nothing answers there
 
 ```text
 S 225 F          the Smoker, 3× (21 px tall)
-F default        the unit's status line, 1× (7 px), only when not told this run
+F default        the unit's status line, 1× (7 px): blank when told this run, or just the letter when the Smoker is unplugged
 1 161      2 99  Food 1 and 2, 2× (14 px tall)
 3 -40     4 ---  Food 3 and 4
 ```

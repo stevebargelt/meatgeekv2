@@ -61,7 +61,7 @@ func TestRequestLines_CarryTheRequestSpanIDs(t *testing.T) {
 	t.Cleanup(func() { _ = tp.Shutdown(context.Background()) })
 
 	manager := gobot.NewManager()
-	robot := NewRobot(fixedSource{}, nil, nil, nil)
+	robot := NewRobot(fixedSource{}, ignoreUnit, nil, nil, nil)
 	robot.AddCommand("explode", func(map[string]interface{}) interface{} {
 		panic("probe on fire")
 	})

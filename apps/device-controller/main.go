@@ -142,12 +142,11 @@ func main() {
 		gobot.Every(controller.SampleEvery, probes.Sample)
 		gobot.Every(controller.WindowEvery, probes.Window)
 	}
-	robot := deviceapi.NewRobot(smoker,
+	robot := deviceapi.NewRobot(smoker, units.Set,
 		[]gobot.Connection{a},
 		[]gobot.Device{adc},
 		work,
 	)
-	deviceapi.AddUnitCommand(robot, units.Set)
 
 	manager.AddRobot(robot)
 	if err := manager.Start(); err != nil {

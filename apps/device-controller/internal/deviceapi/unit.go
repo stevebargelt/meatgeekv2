@@ -10,7 +10,7 @@ import (
 	"github.com/stevebargelt/meatgeekv2/apps/device-controller/internal/tempunit"
 )
 
-// AddUnitCommand adds set_temperature_unit: POST
+// addUnitCommand adds set_temperature_unit: POST
 // /api/robots/MeatGeekBot/commands/set_temperature_unit with
 // {"temperatureUnit":"celsius"} (the contract's TemperatureUnit) tells the
 // controller the Device's unit, which its displays show (#1009). set takes
@@ -20,7 +20,7 @@ import (
 // gobot answers every command 200 with {"result": …}, so the result says
 // what happened: {"temperatureUnit":"celsius"}, with "saved":false when set
 // failed, or {"error":"…"} for a body that is not a unit (set is not called).
-func AddUnitCommand(robot *gobot.Robot, set func(tempunit.Unit) error) {
+func addUnitCommand(robot *gobot.Robot, set func(tempunit.Unit) error) {
 	robot.AddCommand("set_temperature_unit", func(params map[string]interface{}) interface{} {
 		name, _ := params["temperatureUnit"].(string)
 		u, ok := tempunit.ParseUnit(name)

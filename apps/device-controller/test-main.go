@@ -18,6 +18,7 @@ import (
 
 	"github.com/stevebargelt/meatgeekv2/apps/device-controller/internal/deviceapi"
 	"github.com/stevebargelt/meatgeekv2/apps/device-controller/internal/logging"
+	"github.com/stevebargelt/meatgeekv2/apps/device-controller/internal/tempunit"
 )
 
 // mockSource is a StatusSource with made-up temperatures that move with now:
@@ -44,11 +45,19 @@ func (m mockSource) Status() deviceapi.Status {
 	}
 }
 
+// mockSetUnit takes the Device's unit as the real controller's
+// set_temperature_unit does (#1009). The mock has no displays, so it only
+// logs it.
+func mockSetUnit(u tempunit.Unit) error {
+	slog.Info("set_temperature_unit: the mock has no displays", "temperatureUnit", u.String())
+	return nil
+}
+
 // newMockHandler is the real controller's API over a robot reading the mock
 // source, with no hardware.
 func newMockHandler(now func() time.Time) http.Handler {
 	manager := gobot.NewManager()
-	manager.AddRobot(deviceapi.NewRobot(mockSource{now: now}, nil, nil, nil))
+	manager.AddRobot(deviceapi.NewRobot(mockSource{now: now}, mockSetUnit, nil, nil, nil))
 	return deviceapi.NewHandler(manager, deviceapi.Config{Debug: true})
 }
 
