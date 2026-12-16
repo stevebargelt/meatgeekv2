@@ -52,7 +52,10 @@ on:
     paths:
       - 'apps/ios/MeatGeekLiveUITests/**'
       - 'apps/ios/scripts/run-live-proof.sh'
+      # #936: the helpers the proof runs: the runner's API warm-up and the
+      # sign-in metrics step below. live-activity-push.mjs is a hand tool.
       - 'apps/ios/scripts/api-warm.mjs'
+      - 'apps/ios/scripts/sign-in-metrics.mjs'
       - 'libs/live-proofs/**'
       - '.github/workflows/ios-live-proof.yml'
   workflow_dispatch:
