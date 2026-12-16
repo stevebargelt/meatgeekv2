@@ -108,6 +108,9 @@ test('Gremlins mixed statuses: only changed lines count; uncovered first, with t
     score: 50,
     runtimeMs: 83400,
     missing: [],
+    failing: 2,
+    static: 0,
+    suppressed: 0,
   });
 });
 
@@ -116,12 +119,13 @@ test('the Gremlins comment: the same table, and how to treat an equivalent Go mu
   assert.equal(comment.split('\n')[0], COMMENT_MARKER);
   assert.match(comment, /\*\*1 uncovered, 1 survived\*\* on changed lines in `data-pusher`/);
   assert.match(comment, /Score: 50%\. Runtime: 1m 23s\./);
-  const rows = comment.split('\n').filter(l => /^\| (uncovered|survived) /.test(l));
+  const rows = comment.split('\n').filter(l => /^\| \*\*fails\*\* /.test(l));
   assert.deepEqual(rows, [
-    `| uncovered | \`${FILE}\` | 21 | <code>total += r.Temp</code> | <code>total -= r.Temp</code> |`,
-    `| survived | \`${FILE}\` | 10 | <code>if r.Temp &gt;= 0 {</code> | <code>if r.Temp &gt; 0 {</code> |`,
+    `| **fails** | uncovered | \`${FILE}\` | 21 | INVERT_ASSIGNMENTS | <code>total += r.Temp</code> | <code>total -= r.Temp</code> |`,
+    `| **fails** | survived | \`${FILE}\` | 10 | CONDITIONALS_BOUNDARY | <code>if r.Temp &gt;= 0 {</code> | <code>if r.Temp &gt; 0 {</code> |`,
   ]);
   assert.match(comment, /Gremlins \(Go\) has no suppression comment/);
+  assert.match(comment, /docs\/development\/mutation-testing\.md`, which this check reads/);
 });
 
 test('Gremlins all killed: no findings, and the comment says so', () => {
@@ -137,6 +141,9 @@ test('Gremlins all killed: no findings, and the comment says so', () => {
     score: 100,
     runtimeMs: 12000,
     missing: [],
+    failing: 0,
+    static: 0,
+    suppressed: 0,
   });
   assert.match(
     renderComment(plan, result),
