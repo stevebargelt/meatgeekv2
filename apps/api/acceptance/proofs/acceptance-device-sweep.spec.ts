@@ -206,8 +206,13 @@ describe('live acceptance runner (against an in-process stub)', () => {
       failRoute: { route: 'PATCH /devices/{id}', status: 503 },
     });
 
-    // #1024: the device unit group PATCHes too; its failures are its own spec's.
-    expect(result.failures.filter(f => f.startsWith('FAIL devices ›'))).toHaveLength(1);
+    // #1024: the device unit group PATCHes too: its PATCH fails, and its
+    // always-run restore still runs and fails on the same 503. Nothing else fails.
+    expect(result.failures.map(f => f.split(' — ')[0])).toEqual([
+      "FAIL device unit › PATCH /devices/{id} sets the simulated device's temperature unit to the other unit: 200",
+      "FAIL device unit › the simulated device's temperature unit is restored",
+      'FAIL devices › PATCH /devices/{id} changes the location',
+    ]);
     expect(result.lines).toContain(
       'PASS devices › always: acceptance-device-<runId> is released and its enrollment and hub identity deleted'
     );

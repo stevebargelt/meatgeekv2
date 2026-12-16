@@ -31,7 +31,7 @@
     "@typescript-eslint/consistent-type-assertions": 1
   },
   "apps/api/acceptance/lib/stub-harness.testing.ts": {
-    "@typescript-eslint/consistent-type-assertions": 30,
+    "@typescript-eslint/consistent-type-assertions": 29,
     "@typescript-eslint/no-non-null-assertion": 10
   },
   "apps/api/acceptance/lib/telemetry.ts": {

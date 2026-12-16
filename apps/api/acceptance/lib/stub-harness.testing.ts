@@ -57,6 +57,8 @@ import { AddressInfo } from 'net';
 import { tmpdir } from 'os';
 import { basename, dirname, join } from 'path';
 import { PassThrough } from 'stream';
+import type { DeviceConfiguration } from '@meatgeekv2/api-interfaces';
+import { validateUpdateDevice } from '../../src/functions/devices/device-requests';
 import { REQUEST_CHARGE_HEADER } from '../../src/shared/cosmos/request-charge';
 import { DEFAULT_USER_PREFERENCES } from '../../src/shared/cosmos/users-repository';
 import { traceIdOf } from '../../src/shared/telemetry/trace-request-id';
@@ -75,6 +77,8 @@ import { ROUNDTRIP_POLL } from '../proofs/telemetry-roundtrip.proof';
 import { WINDOW } from '../proofs/history-cookid.proof';
 import { VOLUME } from '../proofs/telemetry-volume.proof';
 import { CHART } from '../proofs/volume-cook-chart.proof';
+
+type TemperatureUnit = DeviceConfiguration['temperatureUnit'];
 
 /**
  * HAR-120: the clock every test runs on. Time stands still unless a proof
@@ -377,7 +381,7 @@ export interface StubOptions {
   /** #1024: the standing simulated device's stored
    *  `configuration.temperatureUnit`, which its claim wrote to its twin. Default none
    *  stored, and the twin says `fahrenheit` (the API's unit for it). */
-  readonly simUnit?: 'fahrenheit' | 'celsius';
+  readonly simUnit?: TemperatureUnit;
   /** #1024: how the Device's unit fails to reach the controller.
    *  `twin-skipped`: PATCH /devices/{id} stores the unit but never writes it
    *  to the twin. `not-passed-on`: the fake `simdevice --device-url` prints
@@ -635,7 +639,7 @@ interface StubDevice {
   /** HAR-140: set on a device claimed through POST /devices/claim. */
   claimedAt?: string;
   /** #1024: the stored configuration, merged field by field by a PATCH. */
-  configuration?: { temperatureUnit?: string; pollingInterval?: number };
+  configuration?: Partial<DeviceConfiguration>;
 }
 
 export interface Stub {
@@ -654,7 +658,7 @@ export interface Stub {
   /** HAR-68: the arguments of each `simdevice --twin` run the fake reported. */
   readonly twinRuns: string[][];
   /** #1024: the simulated device's stored `configuration.temperatureUnit`. */
-  readonly simUnit: () => string | undefined;
+  readonly simUnit: () => TemperatureUnit | undefined;
   /** HAR-45: the arguments of each top-up the fake simdevice reported. */
   readonly topups: string[][];
   /** HAR-63: how many SignalR connections each `--count 1` send was pushed to. */
@@ -973,7 +977,7 @@ export async function startStub(options: StubOptions = {}): Promise<Stub> {
   const twinRuns: string[][] = [];
   /** #1024: the twin's desired temperatureUnit, which a claim and a PATCH of
    *  the simulated device write (device-unit-step.ts). */
-  let twinUnit: string = options.simUnit ?? 'fahrenheit';
+  let twinUnit: TemperatureUnit = options.simUnit ?? 'fahrenheit';
   let unitPatches = 0;
   /** HAR-68: the reading the last `simdevice --twin --count 1` sent, served as
    *  the simulated device's current reading until another send replaces it. */
@@ -2438,8 +2442,15 @@ export async function startStub(options: StubOptions = {}): Promise<Stub> {
           return;
         }
         if (route === 'PATCH /devices/{id}') {
-          const body = (await readJson(request)) as Partial<StubDevice>;
-          if (body.configuration) {
+          // #1024: the route's own validation (update-device.ts), so the stub
+          // refuses what the API refuses, a unit other than °F/°C above all.
+          const validated = validateUpdateDevice(await readJson(request));
+          if (!validated.ok) {
+            send(400, errorBody('VALIDATION_ERROR', validated.message), route);
+            return;
+          }
+          const body = validated.value;
+          if (body.configuration && device.id === SIM_DEVICE) {
             unitPatches += 1;
             if (options.unitFault === 'patch-fails' && unitPatches > 1) {
               send(500, errorBody('INTERNAL_ERROR'), route);
