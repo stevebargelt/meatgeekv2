@@ -10,7 +10,9 @@
 // (internal/dpsmode). There is no other mode. `simdevice identity init`
 // creates that identity and prints only its certificate. With --twin it also
 // mints and reports a claim code exactly as the Pi does (internal/claim), and
-// `simdevice claim-code` prints the current code.
+// `simdevice claim-code` prints the current code. With --twin --device-url it
+// also tells the controller at that URL the twin's temperature unit through
+// the pusher's own forwarder (internal/unitsync, #1009).
 // The cmd/simdevice binary is a thin wrapper around Main.
 package simdevice
 
@@ -22,6 +24,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"net/url"
 	"sync"
 	"time"
 
@@ -30,6 +33,7 @@ import (
 	"github.com/stevebargelt/meatgeekv2/apps/data-pusher/internal/dpsmode"
 	"github.com/stevebargelt/meatgeekv2/apps/data-pusher/internal/iothub"
 	"github.com/stevebargelt/meatgeekv2/apps/data-pusher/internal/publish"
+	"github.com/stevebargelt/meatgeekv2/apps/data-pusher/internal/unitsync"
 	"github.com/stevebargelt/meatgeekv2/apps/data-pusher/internal/wire"
 
 	"go.opentelemetry.io/otel"
@@ -163,8 +167,9 @@ func Main(ctx context.Context, env Env) int {
 	step := fs.Duration("step", 0, "with --start, the gap between consecutive readings' timestamps (Go duration, at least 1ms)")
 	smoker := fs.Float64("smoker", 0, "send this smoker temperature (°F) on every reading instead of the synthetic one, so a reader can tell this run's readings from older ones")
 	noFood := fs.Int("no-food", 0, "send no temperature for this Food Port (1-4) on every reading, as an unplugged probe")
+	deviceURL := fs.String("device-url", "", "with --twin, tell the controller at this URL (the pusher's DEVICE_URL) the twin's temperature unit, and print the unit line once it confirms")
 	fs.Usage = func() {
-		fmt.Fprintf(fs.Output(), "usage: simdevice [--twin [--timeout DURATION]] [--count N] [--interval DURATION] [--inflight N] [--start RFC3339 --step DURATION] [--smoker °F] [--no-food PORT]\n"+
+		fmt.Fprintf(fs.Output(), "usage: simdevice [--twin [--timeout DURATION]] [--count N] [--interval DURATION] [--inflight N] [--start RFC3339 --step DURATION] [--smoker °F] [--no-food PORT] [--device-url URL]\n"+
 			"       simdevice identity init --device-id <id> [--state-dir <dir>]\n"+
 			"       simdevice claim-code [--state-dir <dir>]\n"+
 			"Sends synthetic readings as the IoT Hub device $%s, connecting in DPS mode (ID scope $%s) with the device's own X.509 identity under $%s.\n", dpsmode.EnvDeviceID, dpsmode.EnvIDScope, dpsmode.EnvStateDir)
@@ -184,6 +189,16 @@ func Main(ctx context.Context, env Env) int {
 	}
 	if !*twinMode && *count < 1 {
 		return fail(ExitUsage, "--count must be at least 1, got %d", *count)
+	}
+	deviceURLSet := false
+	fs.Visit(func(f *flag.Flag) { deviceURLSet = deviceURLSet || f.Name == "device-url" })
+	if deviceURLSet {
+		if !*twinMode {
+			return fail(ExitUsage, "--device-url needs --twin")
+		}
+		if u, err := url.Parse(*deviceURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			return fail(ExitUsage, "--device-url must be an http(s) URL, got %q", *deviceURL)
+		}
 	}
 	if *timeout <= 0 {
 		return fail(ExitUsage, "--timeout must be positive, got %s", *timeout)
@@ -274,6 +289,14 @@ func Main(ctx context.Context, env Env) int {
 		}
 		session := cooksession.NewMemory()
 		twinOpts := []iothub.Option{iothub.WithCookTwin(session), iothub.WithTwinTimeout(*timeout), iothub.WithClock(clk)}
+		var units *unitWatch
+		if deviceURLSet {
+			units = &unitWatch{fwd: unitsync.New(*deviceURL, clk)}
+			twinOpts = append(twinOpts, iothub.WithUnitTwin(units))
+			fctx, stopForwarder := context.WithCancel(ctx)
+			defer stopForwarder()
+			go units.fwd.Run(fctx)
+		}
 		tc, err := env.NewTwinClient(dps, clk, twinOpts...)
 		if err != nil {
 			return fail(ExitUsage, "create IoT Hub client: %v", err)
@@ -281,6 +304,11 @@ func Main(ctx context.Context, env Env) int {
 		defer tc.Close()
 		if code := readTwin(ctx, tc, clk, *timeout, enc, fail); code != ExitOK {
 			return code
+		}
+		if units != nil {
+			if code := awaitUnit(ctx, units, clk, *timeout, *deviceURL, enc, fail); code != ExitOK {
+				return code
+			}
 		}
 		snap := session.Snapshot()
 		sender.Client = tc
@@ -390,6 +418,65 @@ func readTwin(ctx context.Context, tc TwinClient, clk clock.Clock, timeout time.
 		line.ApplyLagMs = &ms
 	}
 	if err := enc.Encode(line); err != nil {
+		return fail(ExitSendFailed, "write stdout: %v", err)
+	}
+	return ExitOK
+}
+
+// UnitLine is the stdout line --device-url prints once the controller
+// confirmed the twin's temperature unit.
+type UnitLine struct {
+	Event           string `json:"event"` // always "unit"
+	TemperatureUnit string `json:"temperatureUnit"`
+}
+
+// unitWatch is the twin's UnitSink with --device-url: it hands the unit to
+// the forwarder and remembers it, so simdevice knows whether the twin named
+// one.
+type unitWatch struct {
+	fwd *unitsync.Forwarder
+
+	mu   sync.Mutex
+	unit string
+}
+
+// Desired implements iothub.UnitSink.
+func (u *unitWatch) Desired(unit string) {
+	u.mu.Lock()
+	u.unit = unit
+	u.mu.Unlock()
+	u.fwd.Desired(unit)
+}
+
+func (u *unitWatch) named() string {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return u.unit
+}
+
+// awaitUnit waits, within timeout, until the controller confirmed the unit
+// the twin named, and prints it as one UnitLine. The twin's first sync has
+// already passed its unit on (the twin code does so before it counts as
+// synced), so a twin that named none fails at once.
+func awaitUnit(ctx context.Context, units *unitWatch, clk clock.Clock, timeout time.Duration, deviceURL string, enc *json.Encoder, fail func(code int, format string, a ...any) int) int {
+	want := units.named()
+	if want == "" {
+		return fail(ExitSendFailed, "the twin names no temperatureUnit, so there is no temperature unit to tell the controller at --device-url")
+	}
+	tctx, cancel := clock.WithTimeout(ctx, clk, timeout)
+	defer cancel()
+	for {
+		changed := units.fwd.Changed()
+		if units.fwd.Told() == want {
+			break
+		}
+		select {
+		case <-changed:
+		case <-tctx.Done():
+			return fail(ExitSendFailed, "the controller at %s did not confirm the temperature unit %q within %s", deviceURL, want, timeout)
+		}
+	}
+	if err := enc.Encode(UnitLine{Event: "unit", TemperatureUnit: want}); err != nil {
 		return fail(ExitSendFailed, "write stdout: %v", err)
 	}
 	return ExitOK
