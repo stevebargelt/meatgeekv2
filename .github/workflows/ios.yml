@@ -21,10 +21,11 @@ name: iOS
 #
 # #907: a pull request from a branch of this repository that changes the live
 # iOS proof (apps/ios/MeatGeekLiveUITests/, apps/ios/scripts/run-live-proof.sh,
-# .github/workflows/ios-live-proof.yml) runs that proof on its branch: the
-# `live-proof` job dispatches ios-live-proof.yml from main with ref=<branch>,
-# waits for that run and finishes with its result, so the required `ios` check
-# is red until the proof passes. A fork's pull request never dispatches it (its
+# apps/ios/scripts/api-warm.mjs (#932), .github/workflows/ios-live-proof.yml)
+# runs that proof on its branch: the `live-proof` job dispatches
+# ios-live-proof.yml from main with ref=<branch>, waits for that run and
+# finishes with its result, so the required `ios` check is red until the proof
+# passes. A fork's pull request never dispatches it (its
 # token cannot, and the proof holds the acceptance user's secrets); `ios` fails
 # then and says why.
 on:
@@ -79,7 +80,7 @@ jobs:
           # #916: the two scripts the macOS jobs run are iOS paths too.
           IOS_PATHS: '^(apps/ios/|libs/api-specs/spec/|\.github/workflows/ios\.yml$|\.github/scripts/ios-(check-targets|pick-simulator)\.sh$)'
           # #907: the live proof's paths, ios-live-proof.yml's push paths.
-          LIVE_PROOF_PATHS: '^(apps/ios/MeatGeekLiveUITests/|apps/ios/scripts/run-live-proof\.sh$|\.github/workflows/ios-live-proof\.yml$)'
+          LIVE_PROOF_PATHS: '^(apps/ios/MeatGeekLiveUITests/|apps/ios/scripts/run-live-proof\.sh$|apps/ios/scripts/api-warm\.mjs$|\.github/workflows/ios-live-proof\.yml$)'
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
           REPO: ${{ github.repository }}
         run: |
