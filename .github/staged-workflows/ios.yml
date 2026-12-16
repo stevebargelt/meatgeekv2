@@ -560,6 +560,10 @@ jobs:
   # too when `build` said the UI tests run (#916). When a live proof path
   # changed (#907), `live-proof` must have succeeded; on a fork's pull request
   # it never runs, so `ios` fails. With neither, it passes.
+  # A run the concurrency group cancelled because a newer push superseded it
+  # passes (#1001): only when every job that did not pass was cancelled or
+  # skipped and the API lists a newer run of this workflow on the same branch
+  # and event. A failed job, or a cancel by hand with no newer run, stays red.
   # Then (#916) it reads this run's job times from the API: a macOS job that
   # used over 70% of its timeout-minutes warns, over 85% fails, so the limits
   # are raised before one cancels a job. LIMITS repeats each job's
@@ -575,10 +579,42 @@ jobs:
       - name: Every iOS job passed, or no iOS path changed
         env:
           NEEDS: ${{ toJSON(needs) }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_NUMBER: ${{ github.run_number }}
+          EVENT: ${{ github.event_name }}
+          BRANCH: ${{ github.head_ref || github.ref_name }}
         run: |
           set -euo pipefail
           printf '%s\n' "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
-          if [ "$(printf '%s\n' "$NEEDS" | jq -r '.changes.result')" != success ]; then
+          # #1001: true when the results given (of the jobs that did not pass)
+          # are all cancelled or skipped, at least one cancelled, and this
+          # workflow has a newer run on the same branch and event: the
+          # concurrency group's newer push cancelled this run. Any failure, a
+          # cancel with no newer run, or runs it cannot read keep it red.
+          superseded() {
+            local r cancelled="" newer
+            for r in "$@"; do
+              case "$r" in
+                cancelled) cancelled=yes ;;
+                skipped) ;;
+                *) return 1 ;;
+              esac
+            done
+            [ -n "$cancelled" ] || return 1
+            case "$RUN_NUMBER" in '' | *[!0-9]*) return 1 ;; esac
+            if ! newer="$(gh api -X GET "repos/$REPO/actions/workflows/ios.yml/runs" \
+              -f branch="$BRANCH" -f event="$EVENT" -f per_page=20 \
+              --jq "[.workflow_runs[] | select(.run_number > $RUN_NUMBER)] | max_by(.run_number) | .id // empty")"; then
+              echo "Could not read this workflow's runs, so whether a newer run superseded this one is unknown."
+              return 1
+            fi
+            [ -n "$newer" ] || return 1
+            echo "This run was cancelled, superseded by run $newer on $BRANCH: the newer run's ios check is the one that counts."
+          }
+          changes_result="$(printf '%s\n' "$NEEDS" | jq -r '.changes.result')"
+          if [ "$changes_result" != success ]; then
+            if superseded "$changes_result"; then exit 0; fi
             echo "::error::changes did not succeed, so whether an iOS path changed is unknown."
             exit 1
           fi
@@ -618,11 +654,17 @@ jobs:
             exit 0
           fi
           failed=""
+          results=()
           for job in $required; do
             result="$(printf '%s\n' "$NEEDS" | jq -r --arg j "$job" '.[$j].result // "missing"')"
-            if [ "$result" != success ]; then failed="$failed $job ($result)"; fi
+            if [ "$result" != success ]; then
+              failed="$failed $job ($result)"
+              results+=("$result")
+            fi
           done
           if [ -n "$failed" ]; then
+            echo "iOS jobs that did not pass:$failed"
+            if superseded "${results[@]}"; then exit 0; fi
             echo "::error::iOS jobs that did not pass:$failed"
             exit 1
           fi
