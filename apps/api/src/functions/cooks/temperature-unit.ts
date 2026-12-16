@@ -1,4 +1,4 @@
-import type { DeviceConfiguration } from '@meatgeekv2/api-interfaces';
+import type { Device, DeviceConfiguration } from '@meatgeekv2/api-interfaces';
 
 import { getDeviceOwnership, type DeviceOwnership } from '../../shared/cosmos/devices-repository';
 
@@ -26,12 +26,20 @@ export async function deviceTemperatureUnit(
   try {
     const ownership = await lookup(userId, deviceId);
     if (ownership.status === 'owned') {
-      return ownership.device.configuration?.temperatureUnit ?? 'fahrenheit';
+      return unitOfDevice(ownership.device);
     }
   } catch {
     // Shown in °F.
   }
   return 'fahrenheit';
+}
+
+/**
+ * The unit a stored Device names, `fahrenheit` when it names none. #1009: the
+ * same answer is copied into the Device's twin (devices/device-unit-step.ts).
+ */
+export function unitOfDevice(device: Pick<Device, 'configuration'>): TemperatureUnit {
+  return device.configuration?.temperatureUnit ?? 'fahrenheit';
 }
 
 /**

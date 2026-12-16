@@ -256,6 +256,14 @@ The device then belongs to your account and appears under **Devices**.
 A code works once. After a claim, running the command again prints
 "already claimed".
 
+The claim, and every later change to the Device in the app, also writes the
+Device's temperature unit (`fahrenheit` or `celsius`) to the twin's desired
+`temperatureUnit` (#1009). The API logs `deviceUnitTwin patched (celsius)`,
+`unchanged` or `noTwin`, or `deviceUnitTwin failed: <code>` as a warning; a
+failure never fails the claim or the change, and the next change writes the
+unit again. The Device's displays do not read it yet: until the data-pusher
+passes it to the controller, they show the last unit they were told, else °F.
+
 ## Release
 
 In the web app, go to **Devices**. Press **Release** on the device's row and
