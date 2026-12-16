@@ -17,9 +17,12 @@ import { startSteadySender } from '../lib/device/sender';
  *
  *   device-driver claim-code --simdevice BIN --device-id ID --state-dir DIR
  *   device-driver sync-twin  --simdevice BIN --device-id ID --state-dir DIR --id-scope S [--dps-endpoint URL]
- *   device-driver burst      <the same> --count N --smoker F --step-ms MS [--start RFC3339]
+ *   device-driver burst      <the same> --count N --smoker F --step-ms MS --start RFC3339
  *   device-driver steady     <the same> --interval-ms MS --count N [--first-reading-cap-ms MS]
- *   device-driver redact     (stdin to one {"text":…} line per line, Claim Codes masked)
+ *   device-driver redact     (stdin to one {"op":"redact","text":…} line per line, Claim Codes masked)
+ *
+ * `burst --start` is required: the caller stamps from the Claim's time
+ * (#891), never the adapter from now.
  *
  * `steady` runs until SIGTERM or SIGINT: it then stops simdevice and exits 0
  * once simdevice has exited, or 1 when that cannot be confirmed.
@@ -39,7 +42,8 @@ export interface CliIo {
   err(line: string): void;
   /** All of stdin, for `redact`. */
   readStdin(): Promise<string>;
-  /** Call `stop` on the first SIGTERM or SIGINT. */
+  /** Call `stop` on every SIGTERM or SIGINT; a later signal must not end the
+   *  process while a stop waits for simdevice. */
   onStopSignal(stop: () => void): void;
 }
 
@@ -97,11 +101,6 @@ function device(values: Values, io: CliIo) {
   return { bin, deviceId, stateDir, env };
 }
 
-/** `2026-12-16T10:00:00Z`: whole seconds, as simdevice's --start takes it. */
-function rfc3339Seconds(ms: number): string {
-  return new Date(Math.floor(ms / 1000) * 1000).toISOString().replace('.000Z', 'Z');
-}
-
 /** Run one command; resolves with the process's exit code. */
 export async function runCli(argv: readonly string[], io: CliIo): Promise<number> {
   const [command, ...rest] = argv;
@@ -147,7 +146,7 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
           deviceId: d.deviceId,
           count: number(values, 'count'),
           smokerF: number(values, 'smoker'),
-          start: values.start ?? rfc3339Seconds(io.clock.now()),
+          start: required(values, 'start'),
           stepMs: number(values, 'step-ms'),
           clock: io.clock,
         });

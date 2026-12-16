@@ -40,8 +40,8 @@ function reading(n: number): string {
 
 /**
  * A long-running fake simdevice the test drives: it prints what the test
- * says, and answers a signal the way `onSignal` says. By default it exits on
- * SIGTERM, as simdevice does.
+ * says, and answers a signal the way `onSignal` says. By default it answers
+ * SIGTERM as simdevice does: an "interrupted" line on stderr, then exit 1.
  */
 function steadySimDevice() {
   const spawns: { bin: string; args: readonly string[]; env: NodeJS.ProcessEnv }[] = [];
@@ -54,7 +54,13 @@ function steadySimDevice() {
     /** Whether the fake process is still running. */
     running: () => child !== undefined && !closed,
     onSignal: (signal: string) => {
-      if (signal === 'SIGTERM' || signal === 'SIGKILL') fake.exit(null, signal);
+      // apps/data-pusher/internal/simdevice: SIGTERM cancels the send loop,
+      // which says so on stderr and exits ExitSendFailed (1).
+      if (signal === 'SIGTERM') {
+        fake.say('simdevice: interrupted after 1 of 900 readings\n');
+        fake.exit(1, null);
+      }
+      if (signal === 'SIGKILL') fake.exit(null, signal);
     },
     print: (text: string) => child?.stdout.write(text),
     say: (text: string) => child?.stderr.write(text),
@@ -129,14 +135,16 @@ describe('the steady sender', () => {
     expect(fake.signals).toEqual(['SIGTERM']);
     expect(await settled(stopping)).toBe(false);
     fake.print(reading(1));
-    fake.exit(0, null);
+    // As simdevice does once SIGTERM interrupts it: exit 1, and the stop
+    // still succeeds, since it asked for that exit.
+    fake.exit(1, null);
     await expect(stopping).resolves.toEqual({
       count: 2,
       first: '2026-12-16T10:00:00Z',
       last: '2026-12-16T10:00:02Z',
     });
     expect(fake.running()).toBe(false);
-    await expect(sender.exited).resolves.toMatchObject({ code: 0, stopped: true });
+    await expect(sender.exited).resolves.toMatchObject({ code: 1, stopped: true });
   });
 
   it('#935: a stop never resolves while simdevice is still running, and fails at its bound naming the process', async () => {

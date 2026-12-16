@@ -17,9 +17,12 @@ void runCli(process.argv.slice(2), {
     for await (const chunk of process.stdin) chunks.push(Buffer.from(chunk));
     return Buffer.concat(chunks).toString('utf8');
   },
+  // `on`, not `once`: a second SIGTERM (a trap and a cancel both signalling)
+  // must not get Node's default handling and kill the adapter while it waits
+  // for simdevice to exit. `stop` is idempotent.
   onStopSignal: stop => {
-    process.once('SIGTERM', stop);
-    process.once('SIGINT', stop);
+    process.on('SIGTERM', stop);
+    process.on('SIGINT', stop);
   },
 }).then(code => {
   process.exitCode = code;

@@ -81,7 +81,7 @@ a usage error exits 2. Every simdevice it starts gets PATH, HOME and the Device'
 D="--simdevice $BIN --device-id $ID --state-dir $DIR --id-scope $SCOPE"   # plus --dps-endpoint URL when needed
 node libs/live-proofs/bin/device-driver.cjs claim-code $D   # {"op":"claim-code","state":"unclaimed","claimCode":…} or {"state":"no-claim-yet"}
 node libs/live-proofs/bin/device-driver.cjs sync-twin $D    # {"op":"sync-twin","deviceId":…,"exitCode":0}
-node libs/live-proofs/bin/device-driver.cjs burst $D --count 5 --smoker 150 --step-ms 200 [--start 2026-12-16T10:01:02Z]
+node libs/live-proofs/bin/device-driver.cjs burst $D --count 5 --smoker 150 --step-ms 200 --start 2026-12-16T10:01:02Z
                                                             # {"op":"burst","deviceId":…,"count":5,"first":…,"last":…}
 node libs/live-proofs/bin/device-driver.cjs steady $D --interval-ms 2000 --count 900 [--first-reading-cap-ms 60000]
 node libs/live-proofs/bin/device-driver.cjs redact < log    # {"op":"redact","text":…} per line
@@ -89,7 +89,8 @@ node libs/live-proofs/bin/device-driver.cjs redact < log    # {"op":"redact","te
 
 `steady` is long-lived. It prints `{"event":"started","pid":<simdevice's pid>}`, then `{"event":"sending",…}` at the
 first Reading. On SIGTERM or SIGINT it stops simdevice and prints `{"event":"stopped",…,"count","first","last"}`, and
-exits 0 only once simdevice has exited; exit 1 if that is not seen within 10 s. If simdevice exits on its own it
+exits 0 only once simdevice has exited (a second signal while it waits does not cut that short); exit 1 if that is
+not seen within 10 s. `burst --start` is required: the caller stamps from the Claim's time (#891), never from now. If simdevice exits on its own it
 prints `{"event":"exited","code":…}` and exits 1; with no Reading by the cap it stops simdevice and exits 1.
 
 The end-to-end test (`src/cli/commands.spec.ts`) runs the adapter as its own process against a fake simdevice

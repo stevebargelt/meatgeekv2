@@ -1,9 +1,14 @@
 #!/usr/bin/env node
 // #966: a fake simdevice for the command-line adapter's end-to-end test
-// (commands.spec.ts). It reads the state dir (--state-dir, or
-// MEATGEEK_STATE_DIR) for what to do, appends each run's arguments and
-// environment names to <state dir>/runs.jsonl, and prints what simdevice
-// prints: JSON lines on stdout, logs on stderr.
+// (commands.spec.ts). It stands in for apps/data-pusher/cmd/simdevice
+// (internal/simdevice/simdevice.go) and mirrors what the adapter relies on:
+// one JSON line on stdout per Reading sent ({messageId, deviceId, timestamp,
+// sentAt}, timestamps with milliseconds), logs on stderr prefixed
+// `simdevice: `, exit 2 when a sending run lacks its DPS environment
+// (MEATGEEK_DPS_ID_SCOPE, MEATGEEK_DEVICE_ID, MEATGEEK_STATE_DIR), and, on
+// SIGTERM, "interrupted after i of N readings" and exit 1. It reads the state
+// dir (--state-dir, or MEATGEEK_STATE_DIR) for what to do, and appends each
+// run's arguments and environment names to <state dir>/runs.jsonl.
 'use strict';
 const fs = require('fs');
 const path = require('path');
@@ -15,7 +20,7 @@ const flag = name => {
 };
 const stateDir = flag('--state-dir') ?? process.env.MEATGEEK_STATE_DIR;
 const has = file => fs.existsSync(path.join(stateDir, file));
-const say = line => process.stderr.write(`${line}\n`);
+const say = line => process.stderr.write(`simdevice: ${line}\n`);
 const print = value => process.stdout.write(`${JSON.stringify(value)}\n`);
 fs.appendFileSync(
   path.join(stateDir, 'runs.jsonl'),
@@ -36,6 +41,13 @@ if (args[0] === 'claim-code') {
   }
   process.stdout.write(fs.readFileSync(path.join(stateDir, 'claim.json')));
   process.exit(0);
+}
+// Every sending run connects as a DPS device (simdevice.go: "DPS mode: …").
+for (const name of ['MEATGEEK_DPS_ID_SCOPE', 'MEATGEEK_DEVICE_ID', 'MEATGEEK_STATE_DIR']) {
+  if (!process.env[name]) {
+    say(`DPS mode: ${name} is not set`);
+    process.exit(2);
+  }
 }
 if (args.includes('--twin')) {
   say('iothub: hub assigned');
@@ -60,11 +72,20 @@ if (has('steady-dies')) {
   say('provision: refused (code 9QXR-7K3M-2HTV)');
   process.exit(1);
 }
+const count = Number(flag('--count'));
 fs.writeFileSync(path.join(stateDir, 'steady.pid'), String(process.pid));
-process.on('SIGTERM', () => {
+const interrupted = () => {
   fs.writeFileSync(path.join(stateDir, 'steady.exited'), 'SIGTERM');
-  process.exit(0);
+  say(`interrupted after 2 of ${count} readings`);
+  process.exit(1);
+};
+process.on('SIGTERM', () => {
+  // `slow-stop`: wind down only when the test says so (SIGUSR2), so it can
+  // signal the adapter again while the stop is waiting.
+  if (!has('slow-stop')) interrupted();
+  process.on('SIGUSR2', interrupted);
+  fs.writeFileSync(path.join(stateDir, 'steady.stopping'), 'SIGTERM');
 });
-print(reading(0, '2026-12-16T10:00:00Z'));
-print(reading(1, '2026-12-16T10:00:02Z'));
+print(reading(0, '2026-12-16T10:00:00.000Z'));
+print(reading(1, '2026-12-16T10:00:02.000Z'));
 setInterval(() => {}, 1 << 30);

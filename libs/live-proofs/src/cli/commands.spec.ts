@@ -1,5 +1,5 @@
 import { type ChildProcessByStdio, spawn } from 'child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, watch, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { createInterface } from 'readline';
@@ -74,6 +74,21 @@ function run(args: readonly string[], stdin = ''): Promise<Finished> {
   const driver = start(args);
   driver.stdin.end(stdin);
   return finished(driver);
+}
+
+/** Resolves once `file` exists in the state dir: on a file-system event. */
+function appears(file: string): Promise<void> {
+  return new Promise(resolve => {
+    const watcher = watch(stateDir, () => {
+      if (!existsSync(join(stateDir, file))) return;
+      watcher.close();
+      resolve();
+    });
+    if (existsSync(join(stateDir, file))) {
+      watcher.close();
+      resolve();
+    }
+  });
 }
 
 /** What the fake simdevice was run with, one entry per run. */
@@ -180,14 +195,14 @@ describe('device-driver', () => {
     const result = await run([
       'burst',
       ...deviceArgs(),
-      ...['--count', '5', '--smoker', '150', '--step-ms', '200'],
+      ...['--count', '5', '--smoker', '150', '--step-ms', '200', '--start', '2026-12-16T10:01:02Z'],
     ]);
     expect(result).toEqual({
       code: 1,
       lines: [],
       stderr:
         `device-driver: burst: simdevice burst of 5 Readings as ${DEVICE} exited 1, expected 0: ` +
-        'iothub: refused (code [redacted])',
+        'simdevice: iothub: refused (code [redacted])',
     });
   });
 
@@ -196,6 +211,15 @@ describe('device-driver', () => {
       code: 2,
       lines: [],
       stderr: 'device-driver: burst: --count is required',
+    });
+    // #891: the burst is stamped from the Claim's time the caller passes,
+    // never from the adapter's now.
+    await expect(
+      run(['burst', ...deviceArgs(), '--count', '5', '--smoker', '150', '--step-ms', '200'])
+    ).resolves.toEqual({
+      code: 2,
+      lines: [],
+      stderr: 'device-driver: burst: --start is required',
     });
     await expect(run(['nope'])).resolves.toMatchObject({ code: 2 });
   });
@@ -214,7 +238,11 @@ describe('device-driver', () => {
     expect(existsSync(join(stateDir, 'steady.exited'))).toBe(false);
     driver.kill('SIGTERM');
     const result = await done;
-    const sent = { count: 2, first: '2026-12-16T10:00:00Z', last: '2026-12-16T10:00:02Z' };
+    const sent = {
+      count: 2,
+      first: '2026-12-16T10:00:00.000Z',
+      last: '2026-12-16T10:00:02.000Z',
+    };
     expect(result).toEqual({
       code: 0,
       lines: [
@@ -240,6 +268,26 @@ describe('device-driver', () => {
     ]);
   });
 
+  it('steady: a second SIGTERM while simdevice winds down does not cut the stop short', async () => {
+    writeFileSync(join(stateDir, 'slow-stop'), '');
+    const driver = start(['steady', ...deviceArgs(), '--interval-ms', '2000', '--count', '900']);
+    driver.stdin.end();
+    const done = finished(driver);
+    await appears('steady.pid');
+    driver.kill('SIGTERM');
+    // simdevice has its SIGTERM and has not exited yet.
+    await appears('steady.stopping');
+    driver.kill('SIGTERM');
+    const pid = Number(readFileSync(join(stateDir, 'steady.pid'), 'utf8'));
+    process.kill(pid, 'SIGUSR2');
+    const result = await done;
+    expect(result.code).toBe(0);
+    expect(result.lines).toContainEqual(
+      expect.objectContaining({ op: 'steady', event: 'stopped', pid, count: 2 })
+    );
+    expect(() => process.kill(pid, 0)).toThrow(expect.objectContaining({ code: 'ESRCH' }));
+  });
+
   it('steady: exits 1, saying so, when simdevice exits on its own', async () => {
     writeFileSync(join(stateDir, 'steady-dies'), '');
     const result = await run([
@@ -256,7 +304,7 @@ describe('device-driver', () => {
       expect.objectContaining({ op: 'steady', event: 'exited', code: 1, count: 0 }),
     ]);
     expect(result.stderr).toMatch(
-      /^device-driver: steady: simdevice \(pid \d+\) exited 1 before it was stopped: provision: refused \(code \[redacted\]\)$/
+      /^device-driver: steady: simdevice \(pid \d+\) exited 1 before it was stopped: simdevice: provision: refused \(code \[redacted\]\)$/
     );
   });
 });
