@@ -73,8 +73,8 @@ the iOS live proof's script moves onto it, through the command-line adapter belo
   reports what it sent; it fails naming the Device and what simdevice said, or when it reports another count.
 
 Its clock, `DriverClock`, is the poll's plus `after` (a cancellable deadline for a child's kill). The acceptance
-suite passes `driverClock()` from `apps/api/acceptance/lib/clock.ts`. The tests (`device.spec.ts`) run against a
-fake simdevice installed at the seam and a fake clock.
+suite passes `driverClock()` from `apps/api/acceptance/lib/clock.ts`. The tests (`device.spec.ts`; the steady sender's and
+the burst's in `send.spec.ts`) run against a fake simdevice installed at the seam and a fake clock.
 
 ```sh
 npx nx test live-proofs
@@ -86,7 +86,8 @@ npx nx lint live-proofs
 `bin/device-driver.cjs` runs the driver from source (through ts-node, a root devDependency) for the iOS live proof's
 script (#954), which keeps only simulator and xcodebuild work. One command per operation; every stdout line is one
 JSON object with `op`. A failure prints `device-driver: <command>: <why>` (Claim Codes masked) on stderr and exits 1;
-a usage error exits 2. Every simdevice it starts gets PATH, HOME and the Device's `MEATGEEK_*` variables only.
+a usage error exits 2. Every simdevice it starts gets PATH and HOME only, plus, for a sending run, the Device's
+`MEATGEEK_*` variables.
 
 ```sh
 D="--simdevice $BIN --device-id $ID --state-dir $DIR --id-scope $SCOPE"   # plus --dps-endpoint URL when needed
@@ -95,6 +96,8 @@ node libs/live-proofs/bin/device-driver.cjs sync-twin $D    # {"op":"sync-twin",
 node libs/live-proofs/bin/device-driver.cjs burst $D --count 5 --smoker 150 --step-ms 200 --start 2026-12-16T10:01:02Z
                                                             # {"op":"burst","deviceId":…,"count":5,"first":…,"last":…}
 node libs/live-proofs/bin/device-driver.cjs steady $D --interval-ms 2000 --count 900 [--first-reading-cap-ms 60000]
+node libs/live-proofs/bin/device-driver.cjs chart-minute --claimed-at 2026-12-16T10:00:41Z
+                                                            # waits, then {"op":"chart-minute","waitedMs":…,"firstMinute":"2026-12-16T10:01:00.000Z"}
 node libs/live-proofs/bin/device-driver.cjs redact < log    # {"op":"redact","text":…} per line
 ```
 
@@ -104,8 +107,10 @@ exits 0 only once simdevice has exited (a second signal while it waits does not 
 not seen within 10 s. If simdevice exits on its own it prints `{"event":"exited","code":…}` and exits 1; with no
 Reading by the cap it stops simdevice and exits 1.
 
-`burst --start` is required: the caller picks the stamp once its wait past the Claim's minute is over (#891); the
-adapter never picks one.
+`chart-minute` is `waitForFirstChartMinute`: it waits until the first minute the stored chart shows for a Claim that
+answered at `--claimed-at` (the caller's clock), and prints that minute; a Claim ahead of the clock exits 1.
+`burst --start` is required: the caller picks the stamp, such as `chart-minute`'s `firstMinute`, once that wait is
+over (#891); the adapter never picks one.
 
 The end-to-end test (`src/cli/commands.spec.ts`) runs the adapter as its own process against a fake simdevice
 (`src/cli/fake-simdevice.cjs`): each command's lines and exit codes, and SIGTERM leaving no simdevice running.

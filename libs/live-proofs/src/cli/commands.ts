@@ -1,5 +1,6 @@
 import { parseArgs } from 'util';
 
+import { waitForFirstChartMinute } from '../lib/device/chart-minute';
 import { readClaimCode } from '../lib/device/claim-code';
 import type { DriverClock } from '../lib/device/clock';
 import { syncTwin } from '../lib/device/enrol';
@@ -19,10 +20,12 @@ import { startSteadySender } from '../lib/device/sender';
  *   device-driver sync-twin  --simdevice BIN --device-id ID --state-dir DIR --id-scope S [--dps-endpoint URL]
  *   device-driver burst      <the same> --count N --smoker F --step-ms MS --start RFC3339
  *   device-driver steady     <the same> --interval-ms MS --count N [--first-reading-cap-ms MS]
+ *   device-driver chart-minute --claimed-at RFC3339   (waits, then {"op":"chart-minute","waitedMs":…,"firstMinute":…})
  *   device-driver redact     (stdin to one {"op":"redact","text":…} line per line, Claim Codes masked)
  *
  * `burst --start` is required: the caller picks the stamp, once its wait
- * past the Claim's minute is over (#891); the adapter never picks one.
+ * past the Claim's minute is over (#891; `chart-minute` is that wait, and
+ * prints the minute); the adapter never picks one.
  *
  * `steady` runs until SIGTERM or SIGINT: it then stops simdevice and exits 0
  * once simdevice has exited, or 1 when that cannot be confirmed.
@@ -65,6 +68,7 @@ const OPTIONS = {
   start: { type: 'string' },
   'interval-ms': { type: 'string' },
   'first-reading-cap-ms': { type: 'string' },
+  'claimed-at': { type: 'string' },
 } as const;
 
 /** How long `steady` waits for its first Reading when not told. */
@@ -155,9 +159,24 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
       }
       case 'steady':
         return await steady(values, io, json);
+      case 'chart-minute': {
+        const text = required(values, 'claimed-at');
+        const claimedAt = Date.parse(text);
+        if (!Number.isFinite(claimedAt)) {
+          throw new UsageError(
+            `--claimed-at must be an RFC 3339 time, not ${JSON.stringify(text)}`
+          );
+        }
+        const { waitedMs, firstMinute } = await waitForFirstChartMinute({
+          claimedAt,
+          clock: io.clock,
+        });
+        json({ waitedMs, firstMinute: new Date(firstMinute).toISOString() });
+        return EXIT_OK;
+      }
       default:
         throw new UsageError(
-          `unknown command ${JSON.stringify(command ?? '')}; one of claim-code, sync-twin, burst, steady, redact`
+          `unknown command ${JSON.stringify(command ?? '')}; one of claim-code, sync-twin, burst, steady, chart-minute, redact`
         );
     }
   } catch (error) {

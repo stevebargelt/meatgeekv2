@@ -143,6 +143,53 @@ describe('device-driver', () => {
     });
   });
 
+  it('claim-code: exits 1, Claim Code masked, when simdevice prints no claim-code line', async () => {
+    writeFileSync(join(stateDir, 'claim-garbled'), '');
+    const result = await run(['claim-code', ...deviceArgs()]);
+    expect(result.code).toBe(1);
+    expect(result.lines).toEqual([]);
+    expect(result.stderr).toMatch(/^device-driver: claim-code: \S/);
+    expect(result.stderr).not.toContain(CODE);
+  });
+
+  it('chart-minute: no wait for a Claim long past; the first minute the chart shows', async () => {
+    // 10:00:59 plus the 2 s skew allowance is past 10:01, so 10:02.
+    await expect(
+      run(['chart-minute', '--claimed-at', '2020-06-01T10:00:59.000Z'])
+    ).resolves.toEqual({
+      code: 0,
+      lines: [
+        {
+          op: 'chart-minute',
+          waitedMs: expect.any(Number),
+          firstMinute: '2020-06-01T10:02:00.000Z',
+        },
+      ],
+      stderr: '',
+    });
+  });
+
+  it('chart-minute: exits 1 on a Claim ahead of the clock, and 2 without a time', async () => {
+    const ahead = await run(['chart-minute', '--claimed-at', '2999-01-01T00:00:00Z']);
+    expect(ahead).toEqual({
+      code: 1,
+      lines: [],
+      stderr: expect.stringMatching(
+        /^device-driver: chart-minute: the claim's time is \d+ ms ahead of the clock it is waited on$/
+      ),
+    });
+    await expect(run(['chart-minute'])).resolves.toEqual({
+      code: 2,
+      lines: [],
+      stderr: 'device-driver: chart-minute: --claimed-at is required',
+    });
+    await expect(run(['chart-minute', '--claimed-at', 'soon'])).resolves.toEqual({
+      code: 2,
+      lines: [],
+      stderr: 'device-driver: chart-minute: --claimed-at must be an RFC 3339 time, not "soon"',
+    });
+  });
+
   it("sync-twin: one twin sync, with only the Device's environment", async () => {
     await expect(run(['sync-twin', ...deviceArgs()])).resolves.toEqual({
       code: 0,
