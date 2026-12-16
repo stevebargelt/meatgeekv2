@@ -452,35 +452,31 @@ final class Proof {
         // #899: each poll logs the state; the wait turns the run loop, or
         // `state` never changes from `.runningForeground` (`turningRunLoop`).
         let home = Date()
-        var attempts = [Attempt(how: "Home", state: "")]
+        var tries = BackgroundTries()
         // #978, #1003: a Home press at times does nothing on CI's simulator,
         // and once bringing Springboard forward did nothing either. Each
         // third of the bound with the app still in the foreground, try the
         // next escape: Springboard, then another app (Settings).
-        let bound = LiveBound.background
         let (away, _) = LivePoll.holds(
-            by: home.addingTimeInterval(bound),
-            escalatingAt: Escape.allCases.indices.map { home.addingTimeInterval(bound * Double($0 + 1) / 3) },
+            by: home.addingTimeInterval(LiveBound.background),
+            escalatingAt: BackgroundTries.escalations(from: home, bound: LiveBound.background),
             from: home, sleep: LivePoll.turningRunLoop,
             escalate: { index, after in
-                guard Self.stillForeground(attempts[attempts.count - 1].state) else { return false }
-                let escape = Escape.allCases[index]
-                let how = escape.attempt(after: after)
-                log("6b. still in the foreground: \(how)")
-                XCUIApplication(bundleIdentifier: escape.bundleID).activate()
-                attempts.append(Attempt(how: how, state: ""))
-                return true
+                tries.escape(index, after: after) { escape, how in
+                    log("6b. still in the foreground: \(how)")
+                    XCUIApplication(bundleIdentifier: escape.bundleID).activate()
+                }
             }
         ) {
             let state = self.app.state
             log("6b. \(LiveSteps.seconds(since: home)) s after Home, the app's state is \(Self.name(state))")
-            attempts[attempts.count - 1].state = Self.name(state)
+            tries.read(Self.name(state))
             return [.runningBackground, .runningBackgroundSuspended].contains(state)
         }
         guard away else {
-            throw LiveFailure(Self.notInBackground(attempts))
+            throw LiveFailure(Self.notInBackground(tries.attempts))
         }
-        log(Self.reachedBackground(attempts))
+        log(Self.reachedBackground(tries.attempts))
         try handshake.sayBackgrounded(at: Date())
         log("The app is in the background; the runner sends the burst")
 
@@ -634,6 +630,37 @@ final class Proof {
     struct Attempt: Equatable {
         let how: String
         var state: String
+    }
+
+    /// #1003: step 6b's tries so far (Home first), each with the app's last
+    /// state read after it. Step 6b and its offline tests drive this same
+    /// code: which escape comes next, and only while the app is still in the
+    /// foreground.
+    struct BackgroundTries {
+        private(set) var attempts = [Attempt(how: "Home", state: "")]
+
+        /// When each `Escape` is offered: each third of `bound` after `home`.
+        nonisolated static func escalations(from home: Date, bound: TimeInterval) -> [Date] {
+            let steps = Double(Escape.allCases.count + 1)
+            return Escape.allCases.indices.map { home.addingTimeInterval(bound * Double($0 + 1) / steps) }
+        }
+
+        /// A state read after the latest try.
+        mutating func read(_ state: String) {
+            attempts[attempts.count - 1].state = state
+        }
+
+        /// Escalation `index`, `after` seconds after Home: while the last
+        /// state read is `runningForeground`, `open`s `Escape.allCases[index]`
+        /// (with its log text), records it, and answers true; otherwise false.
+        mutating func escape(_ index: Int, after: TimeInterval, open: (Escape, String) -> Void) -> Bool {
+            guard Proof.stillForeground(attempts[attempts.count - 1].state) else { return false }
+            let escape = Escape.allCases[index]
+            let how = escape.attempt(after: after)
+            open(escape, how)
+            attempts.append(Attempt(how: how, state: ""))
+            return true
+        }
     }
 
     /// #978, #1003: step 6b's failure names each try and the state the app

@@ -483,32 +483,30 @@ final class LiveOfflineTests: XCTestCase {
     /// says so.
     func testStep6bPassesWhenSettingsMovesTheAppAfterHomeAndSpringboardDidNot() {
         let clock = FakeClock()
-        var escaped: [Proof.Escape] = []
+        var opened: [String] = []
         var settingsAt: TimeInterval?
-        var attempts = [Proof.Attempt(how: "Home", state: "")]
+        var tries = Proof.BackgroundTries()
+        let home = Date(timeIntervalSince1970: 0)
         let (held, escalatedAfter) = LivePoll.holds(
-            by: Date(timeIntervalSince1970: 15),
-            escalatingAt: [Date(timeIntervalSince1970: 5), Date(timeIntervalSince1970: 10)],
-            from: Date(timeIntervalSince1970: 0), now: { clock.now }, sleep: clock.advance,
+            by: home.addingTimeInterval(LiveBound.background),
+            escalatingAt: Proof.BackgroundTries.escalations(from: home, bound: LiveBound.background),
+            from: home, now: { clock.now }, sleep: clock.advance,
             escalate: { index, after in
-                guard Proof.stillForeground(attempts[attempts.count - 1].state) else { return false }
-                let escape = Proof.Escape.allCases[index]
-                escaped.append(escape)
-                if escape == .settings { settingsAt = clock.seconds }
-                attempts.append(Proof.Attempt(how: escape.attempt(after: after), state: ""))
-                return true
+                tries.escape(index, after: after) { escape, _ in
+                    opened.append(escape.bundleID)
+                    if escape == .settings { settingsAt = clock.seconds }
+                }
             }
         ) {
             let away = settingsAt.map { clock.seconds >= $0 + 1 } ?? false
-            attempts[attempts.count - 1].state = away ? "runningBackground" : "runningForeground"
+            tries.read(away ? "runningBackground" : "runningForeground")
             return away
         }
         XCTAssertTrue(held)
-        XCTAssertEqual(escaped, [.springboard, .settings])
+        XCTAssertEqual(opened, ["com.apple.springboard", "com.apple.Preferences"])
         XCTAssertEqual(escalatedAfter, [5, 10])
-        XCTAssertEqual(Proof.Escape.settings.bundleID, "com.apple.Preferences")
         XCTAssertEqual(
-            Proof.reachedBackground(attempts),
+            Proof.reachedBackground(tries.attempts),
             "PASS 6b. the app reached the background: Settings opened after 10.0 s moved it to runningBackground"
         )
     }
@@ -534,6 +532,24 @@ final class LiveOfflineTests: XCTestCase {
         XCTAssertTrue(Proof.stillForeground(Proof.name(.runningForeground)))
         XCTAssertFalse(Proof.stillForeground(Proof.name(.runningBackground)))
         XCTAssertFalse(Proof.stillForeground(Proof.name(.notRunning)))
+
+        // Step 6b's own tries: nothing opens before a state is read, nor for
+        // a state on its way out; a foreground read opens the next escape.
+        var tries = Proof.BackgroundTries()
+        var opened: [Proof.Escape] = []
+        XCTAssertFalse(tries.escape(0, after: 5) { escape, _ in opened.append(escape) })
+        tries.read(Proof.name(.runningBackgroundSuspended))
+        XCTAssertFalse(tries.escape(0, after: 5.25) { escape, _ in opened.append(escape) })
+        tries.read(Proof.name(.runningForeground))
+        XCTAssertTrue(tries.escape(0, after: 5.5) { escape, _ in opened.append(escape) })
+        XCTAssertEqual(opened, [.springboard])
+        XCTAssertEqual(
+            tries.attempts,
+            [
+                Proof.Attempt(how: "Home", state: "runningForeground"),
+                Proof.Attempt(how: "Springboard activated after 5.5 s", state: ""),
+            ]
+        )
     }
 
     /// #1003: step 6b's FAIL line names each try and the state after it.
