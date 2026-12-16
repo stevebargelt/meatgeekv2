@@ -22,6 +22,7 @@ import {
 } from '../../shared/iothub/device-twin';
 import { deviceClaimTwinFailedBody, deviceTwinFailureReason } from '../cooks/device-twin-step';
 import { validateClaimDevice } from './device-requests';
+import { copyUnitToTwin } from './device-unit-step';
 import {
   correlationIdOf,
   deviceConflict,
@@ -56,6 +57,9 @@ import {
  *     decides again from step 3.
  *  6. Create the device document (the register shape plus `claimedAt`). If the
  *     id exists: the caller's → 200 with it; anyone else's → refused.
+ *  7. #1009: on 201 and 200, copy the stored Device's temperature unit into
+ *     the twin's desired `temperatureUnit` (device-unit-step.ts). A failure
+ *     there is logged and never changes the answer.
  *
  * Answers: 201 the stored Device; 200 a retry by the same caller; 400
  * VALIDATION_ERROR; 401 (no principal); 403 CLAIM_REFUSED; 409
@@ -289,9 +293,11 @@ async function claimDevice(
     switch (result.outcome) {
       case 'created':
         outcome('created');
+        await copyUnitToTwin(() => deps.getDeviceTwin(), result.device, context);
         return jsonResponse(201, result.device, correlationId, result.requestCharge);
       case 'ownedByCaller':
         outcome('retried');
+        await copyUnitToTwin(() => deps.getDeviceTwin(), result.device, context);
         return jsonResponse(200, result.device, correlationId, result.requestCharge);
       case 'nameConflict':
         outcome('name_conflict');

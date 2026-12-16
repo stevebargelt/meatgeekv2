@@ -855,6 +855,156 @@ describe('PATCH /devices/{id}', () => {
   });
 });
 
+describe('#1009: PATCH /devices/{id} copies the Device unit into the twin', () => {
+  it('a change to celsius sets desired.temperatureUnit, leaving the cook properties alone', async () => {
+    const { fake, deps, twins } = setup();
+    fake.seed(device());
+    twins.addDevice('smoker-1', { activeCookId: 'cook-1', temperatureUnit: 'fahrenheit' });
+    const { ctx, logs } = context();
+
+    const response = await updateDeviceHandler(
+      request({
+        params: { id: 'smoker-1' },
+        body: { configuration: { temperatureUnit: 'celsius' } },
+      }),
+      ctx,
+      deps
+    );
+
+    expect(response.status).toBe(200);
+    expect(twins.desired('smoker-1')).toEqual({
+      activeCookId: 'cook-1',
+      temperatureUnit: 'celsius',
+    });
+    expect(logs).toContain('deviceUnitTwin patched (celsius)');
+  });
+
+  it('a Device with no configuration sends the fahrenheit default', async () => {
+    const { fake, deps, twins } = setup();
+    fake.seed(device());
+    twins.addDevice('smoker-1');
+
+    const response = await updateDeviceHandler(
+      request({ params: { id: 'smoker-1' }, body: { location: 'Patio' } }),
+      context().ctx,
+      deps
+    );
+
+    expect(response.status).toBe(200);
+    expect(twins.desired('smoker-1')).toEqual({ temperatureUnit: 'fahrenheit' });
+  });
+
+  it('sends no PATCH when the twin already has the unit', async () => {
+    const { fake, deps, twins } = setup();
+    fake.seed(device({ configuration: { temperatureUnit: 'celsius', pollingInterval: 30 } }));
+    twins.addDevice('smoker-1', { temperatureUnit: 'celsius' });
+    const { ctx, logs } = context();
+
+    await updateDeviceHandler(
+      request({ params: { id: 'smoker-1' }, body: { location: 'Patio' } }),
+      ctx,
+      deps
+    );
+
+    expect(twins.patches).toEqual([]);
+    expect(logs).toContain('deviceUnitTwin unchanged (celsius)');
+  });
+
+  it('a Device with no twin still answers 200', async () => {
+    const { fake, deps } = setup();
+    fake.seed(device());
+    const { ctx, logs } = context();
+
+    const response = await updateDeviceHandler(
+      request({ params: { id: 'smoker-1' }, body: { location: 'Patio' } }),
+      ctx,
+      deps
+    );
+
+    expect(response.status).toBe(200);
+    expect(logs).toContain('deviceUnitTwin noTwin (fahrenheit)');
+  });
+
+  it.each([
+    [
+      'a failed twin read',
+      (twins: FakeTwinHub) => twins.failNext('get_twin', 503),
+      'iothub_get_twin_status_503',
+    ],
+    [
+      'a failed twin write',
+      (twins: FakeTwinHub) => twins.failNext('patch_twin'),
+      'iothub_patch_twin_failed',
+    ],
+  ])(
+    '%s still answers 200 with the stored Device and warns with its fixed code',
+    async (_case, fail, code) => {
+      const { fake, deps, twins } = setup();
+      fake.seed(device());
+      twins.addDevice('smoker-1');
+      fail(twins);
+      const { ctx, warnings } = context();
+
+      const response = await updateDeviceHandler(
+        request({
+          params: { id: 'smoker-1' },
+          body: { configuration: { temperatureUnit: 'celsius' } },
+        }),
+        ctx,
+        deps
+      );
+
+      expect(response.status).toBe(200);
+      expect(fake.stored('smoker-1')?.['configuration']).toMatchObject({
+        temperatureUnit: 'celsius',
+      });
+      expect(warnings).toEqual([`deviceUnitTwin failed: ${code}`]);
+    }
+  );
+
+  it('a missing hub setting still answers 200', async () => {
+    const { fake, deps } = setup();
+    fake.seed(device());
+    deps.getDeviceTwin = () => {
+      throw new DeviceTwinError('configuration');
+    };
+    const { ctx, warnings } = context();
+
+    const response = await updateDeviceHandler(
+      request({ params: { id: 'smoker-1' }, body: { location: 'Patio' } }),
+      ctx,
+      deps
+    );
+
+    expect(response.status).toBe(200);
+    expect(warnings).toEqual(['deviceUnitTwin failed: iothub_configuration_failed']);
+  });
+
+  it('no twin call on 404, 409 or 400', async () => {
+    const { fake, deps, twins } = setup();
+    fake.seed(device());
+    fake.seed(device({ id: 'smoker-2', name: 'Patio' }));
+
+    await updateDeviceHandler(
+      request({ params: { id: 'nobody' }, body: { location: 'x' } }),
+      context().ctx,
+      deps
+    );
+    await updateDeviceHandler(
+      request({ params: { id: 'smoker-1' }, body: { name: 'Patio' } }),
+      context().ctx,
+      deps
+    );
+    await updateDeviceHandler(
+      request({ params: { id: 'smoker-1' }, body: {} }),
+      context().ctx,
+      deps
+    );
+
+    expect(twins.gets).toEqual([]);
+  });
+});
+
 describe('DELETE /devices/{id} (HAR-85)', () => {
   it('answers 204 with no body, deletes the device, and carries every read and the delete RU', async () => {
     const { fake, deps } = setup();
