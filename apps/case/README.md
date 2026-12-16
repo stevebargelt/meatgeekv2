@@ -83,8 +83,8 @@ will be; the tests check each piece is exactly the base within its bounds.
   plate fits the same lid. A display mounts one of two ways:
   - **screws** (the LCD): it hangs on four posts on the plate's back, held by M2.5 countersunk screws
     through the plate's front and nuts behind the display's board;
-  - **clips** (the OLED and the e-ink, whose glass covers their own mounting holes, so no screw can
-    pass from the front): four posts stand beside the board's edges, and on each a printed clip, a
+  - **clips** (the OLEDs and the e-ink, whose glass covers their own mounting holes or comes too close to
+    them for a post, so no screw can pass from the front): four posts stand beside the board's edges, and on each a printed clip, a
     turn button on an M2.5 × 6 mm pan head screw, lies on the board's back over the corner round its
     hole. Turned off the board, the clips let the display in and out.
 
@@ -97,11 +97,12 @@ lid's opening, rebate and room inside are sized for the largest profile, and the
 for every one, `plate-<name>`. Adding a display means adding a profile; the tests run for every
 profile.
 
-| Profile                                                                              | Board              | Holes                                                                                 | Viewing / active area                                                                               | Depth behind the board                                   | Cable to                | Confirmed                                                                                                                                          |
-| ------------------------------------------------------------------------------------ | ------------------ | ------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- | -------------------------------------------------------- | ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `lcd-2004`: TC2004A-01 with a PCF8574 backpack                                       | 98.0 × 60.0        | 4× Ø3.0, 93.0 × 55.0 apart                                                            | 76.0 × 26.0 / 70.4 × 20.8, centred                                                                  | 2.0 of rear parts; 12.0 at the backpack                  | J8, straight 4-wire     | Yes (#534's numbers)                                                                                                                               |
-| `oled-242`: 2.42″ SSD1309 OLED, I2C, Waveshare SKU 25742; clips, mounted upside down | 61.5 × 39.5, R1.25 | 4× M2.5, 55.5 × 32.5 apart, 3.0 from the sides and 3.5 from the top                   | 57.01 × 29.49 / 55.01 × 27.49, 1.75 / 1.08 and 2.75 / 2.08 in from the 60.5 × 37.0 glass's top-left | 3.0 at the right-angle header (4.0 in front, 8.6 in all) | J8, SDA and SCL crossed | No: [Waveshare's drawing](https://files.waveshare.com/wiki/2.42inch%20OLED%20Module/2_42inch_oled_module-sku25742.pdf), not yet checked on a print |
-| `eink-213`: Waveshare 2.13″ e-Paper HAT V4; clips                                    | 65.0 × 30.2        | assumed 4× M2.5 in the Pi Zero pattern, 58 × 23 apart; Waveshare doesn't publish them | active area 1 mm round / 48.55 × 23.71, centred on the 59.2 × 29.2 panel                            | 8.5 at the 40-pin socket on its back                     | J9, by label            | No: [Waveshare's wiki](https://www.waveshare.com/wiki/2.13inch_e-Paper_HAT_Manual), not yet checked on a print                                     |
+| Profile                                                                                     | Board              | Holes                                                                                   | Viewing / active area                                                                                                                                                                        | Depth behind the board                                                              | Cable to                | Confirmed                                                                                                                                          |
+| ------------------------------------------------------------------------------------------- | ------------------ | --------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- | ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `lcd-2004`: TC2004A-01 with a PCF8574 backpack                                              | 98.0 × 60.0        | 4× Ø3.0, 93.0 × 55.0 apart                                                              | 76.0 × 26.0 / 70.4 × 20.8, centred                                                                                                                                                           | 2.0 of rear parts; 12.0 at the backpack                                             | J8, straight 4-wire     | Yes (#534's numbers)                                                                                                                               |
+| `oled-242`: 2.42″ SSD1309 OLED, I2C, Waveshare SKU 25742; clips, mounted upside down        | 61.5 × 39.5, R1.25 | 4× M2.5, 55.5 × 32.5 apart, 3.0 from the sides and 3.5 from the top                     | 57.01 × 29.49 / 55.01 × 27.49, 1.75 / 1.08 and 2.75 / 2.08 in from the 60.5 × 37.0 glass's top-left                                                                                          | 3.0 at the right-angle header (4.0 in front, 8.6 in all)                            | J8, SDA and SCL crossed | No: [Waveshare's drawing](https://files.waveshare.com/wiki/2.42inch%20OLED%20Module/2_42inch_oled_module-sku25742.pdf), not yet checked on a print |
+| `oled-242-iic`: 2.42″ SSD1309 OLED, I2C, generic 2.42OLED-IIC V1.1; clips, the right way up | 70.0 × 48.0        | 4×, 63.0 × 43.0 apart, centred: 3.5 from the sides and 2.5 from the top; Ø3.0 estimated | 59.6 × 32.0 / 57.6 × 30.0, centred on the 62.3 × 39.0 glass, taken as centred on the board; the window is 1 mm round the active area so it shows it all with the glass up to 1 mm off centre | 3.0 at the right-angle header and the inductor, estimated (4.0 in front, estimated) | J8, SDA and SCL crossed | No: the owner's ruler measurements (#1011), not yet checked on a print                                                                             |
+| `eink-213`: Waveshare 2.13″ e-Paper HAT V4; clips                                           | 65.0 × 30.2        | assumed 4× M2.5 in the Pi Zero pattern, 58 × 23 apart; Waveshare doesn't publish them   | active area 1 mm round / 48.55 × 23.71, centred on the 59.2 × 29.2 panel                                                                                                                     | 8.5 at the 40-pin socket on its back                                                | J9, by label            | No: [Waveshare's wiki](https://www.waveshare.com/wiki/2.13inch_e-Paper_HAT_Manual), not yet checked on a print                                     |
 
 A profile is confirmed once a test print of its plate has been checked against the real panel:
 then correct its numbers in `case/displays.py` and set `confirmed=True`.
@@ -114,19 +115,25 @@ that a straight path from the plug to its header (J8 or J9) is clear.
 
 ### Which plate, and its cable
 
-| Display                          | Plate            | Clips                | Cable                                                                                                                                                                                                                                       |
-| -------------------------------- | ---------------- | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 20×4 LCD with a PCF8574 backpack | `plate-lcd-2004` | none                 | A straight 10 cm 4-wire female-to-female Dupont cable to J8, GND to GND through to SCL to SCL                                                                                                                                               |
-| 2.42″ SSD1309 OLED               | `plate-oled-242` | four `clip-oled-242` | A 10 cm 4-wire female-to-female Dupont cable to J8 with SDA and SCL crossed over: the module's order is GND VCC SCL SDA and J8's is GND VCC SDA SCL, so GND and VCC run straight and the module's SCL goes to J8's SCL, its SDA to J8's SDA |
-| Waveshare 2.13″ e-Paper HAT V4   | `plate-eink-213` | four `clip-eink-213` | The PH2.0 8-pin cable Waveshare ships with it, into the HAT's PH2.0 socket; its Dupont ends onto J9 by label (VCC, GND, DIN, CLK, CS, DC, RST, BUSY), each to the pin of the same name on J9's silkscreen                                   |
+| Display                          | Plate                | Clips                    | Cable                                                                                                                                                                                                                                       |
+| -------------------------------- | -------------------- | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 20×4 LCD with a PCF8574 backpack | `plate-lcd-2004`     | none                     | A straight 10 cm 4-wire female-to-female Dupont cable to J8, GND to GND through to SCL to SCL                                                                                                                                               |
+| 2.42″ SSD1309 OLED               | `plate-oled-242`     | four `clip-oled-242`     | A 10 cm 4-wire female-to-female Dupont cable to J8 with SDA and SCL crossed over: the module's order is GND VCC SCL SDA and J8's is GND VCC SDA SCL, so GND and VCC run straight and the module's SCL goes to J8's SCL, its SDA to J8's SDA |
+| 2.42″ SSD1309 OLED, 2.42OLED-IIC | `plate-oled-242-iic` | four `clip-oled-242-iic` | A 10 cm 4-wire female-to-female Dupont cable to J8, wired by name: GND to GND, VDD to VCC, SCL to SCL, SDA to SDA. The module's order is GND VDD SCL SDA and J8's is GND VCC SDA SCL, so SDA and SCL cross                                  |
+| Waveshare 2.13″ e-Paper HAT V4   | `plate-eink-213`     | four `clip-eink-213`     | The PH2.0 8-pin cable Waveshare ships with it, into the HAT's PH2.0 socket; its Dupont ends onto J9 by label (VCC, GND, DIN, CLK, CS, DC, RST, BUSY), each to the pin of the same name on J9's silkscreen                                   |
+
+The `oled-242-iic` module clips rather than screws: centred, its glass starts 4.5 mm down from the
+top edge and a hole's edge ends at 4.0, so a plate post round the hole (5 mm across) would stand on
+the glass, and with the glass 1 mm off centre the hole itself would be under it.
 
 Wire every cable by its labels, not by position, and check them against J8's or J9's silkscreen
 before power: Waveshare's wiki lists the OLED's pins as VCC GND DIN CLK CS DC RES, which may not be
 the order on the module in hand.
 
-The OLED mounts upside down from its drawing, so its header and plug sit on the left, toward J8 at
+The Waveshare OLED mounts upside down from its drawing, so its header and plug sit on the left, toward J8 at
 the HAT's left end; the display driver (#390) turns the image back (the SSD1309's segment remap and
-COM scan direction; `rotate=2` in luma.oled).
+COM scan direction; `rotate=2` in luma.oled). The generic 2.42OLED-IIC module's header is already on
+its left edge seen from the front, so it mounts the right way up and its image needs no turn.
 
 Like `apps/hat`, this is not an Nx project.
 
@@ -150,8 +157,8 @@ print orientation:
 - `button-wall-test-piece.stl`, `button-wall-test-piece.3mf`
 - `button-cap.stl`, `button-cap.3mf`
 - `lid.stl`, `lid.3mf`
-- `plate-lcd-2004`, `plate-oled-242`, `plate-eink-213` (`.stl` and `.3mf`): one plate per display profile
-- `clip-oled-242`, `clip-eink-213` (`.stl` and `.3mf`): the clip for each clipped display; print four
+- `plate-lcd-2004`, `plate-oled-242`, `plate-oled-242-iic`, `plate-eink-213` (`.stl` and `.3mf`): one plate per display profile
+- `clip-oled-242`, `clip-oled-242-iic`, `clip-eink-213` (`.stl` and `.3mf`): the clip for each clipped display; print four
 
 `build/` is git-ignored: print files are never committed.
 
@@ -260,8 +267,9 @@ For the OLED or the e-ink, steps 1–3 are instead:
 
 1. Drive an M2.5 × 6 mm pan head screw through each clip's hole into a post on the plate's back, a
    few turns, so the clip still turns. Turn each clip to point away from the board's place.
-2. Lay the plate face down and set the display in, glass first, between the four posts: the OLED
-   upside down (its pin header on the left, seen from the front), the e-ink with its 40-pin socket at
+2. Lay the plate face down and set the display in, glass first, between the four posts: either OLED
+   with its pin header on the left, seen from the front (the Waveshare one upside down, the
+   2.42OLED-IIC the right way up), the e-ink with its 40-pin socket at
    the top. The glass lies against the plate and the window shows the screen.
 3. Turn each clip over the board's corner and tighten its screw until the clip holds the board
    without bending it. Plug the cable onto the display: for the OLED, a 4-wire cable onto VCC, GND,
@@ -376,10 +384,12 @@ The official Pi 4 drawing doesn't give these; the test piece is where they get c
 - the LCD's bezel height (10.4 mm: the module's 14.0 mm less its 1.6 mm board and an estimated 2.0 mm
   of rear parts), and where its viewing and active areas sit (centred on the board), which place the
   plate's window and posts;
-- every number in the OLED and e-ink profiles, until a test print of each plate has been checked
+- every number in the OLED and e-ink profiles but the 2.42OLED-IIC's measured board, holes, glass and
+  active area, until a test print of each plate has been checked
   against its panel (see [Display profiles](#display-profiles)): above all the e-ink's mounting holes
   (assumed, not published), where its panel, PH2.0 socket and 40-pin socket sit, its panel's
-  thickness (1.2 mm with its tape), the OLED's header and rear parts, and the 7 × 7 mm corners each
+  thickness (1.2 mm with its tape), the OLEDs' headers, rear parts and glass thickness, where the
+  2.42OLED-IIC's glass and active area sit on its board (taken as centred), and the 7 × 7 mm corners each
   board is taken to keep free round its holes for the clips;
 - the PCF8574 backpack's size and place (41.5 × 19.3 mm along the LCD's top edge) and where its
   I2C plug sits, which the lid's room and the cable path are checked against;
