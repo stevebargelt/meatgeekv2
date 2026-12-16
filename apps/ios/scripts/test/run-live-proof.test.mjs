@@ -55,7 +55,9 @@ const DRIVER = {
     'wait $t',
   ].join('\n'),
   'chart-minute': `echo '{"op":"chart-minute","waitedMs":12000,"firstMinute":"${FIRST_MINUTE}"}'`,
-  burst: `echo "$*" >> "$root/burst-calls.txt"; echo '{"op":"burst","deviceId":"ios-device","count":5,"first":"${FIRST_MINUTE}","last":"2026-12-11T06:31:00.800Z"}'`,
+  // One device id holds one IoT Hub connection: a burst sent while the
+  // steady sender still runs fails, as it would against the hub.
+  burst: `[ -e "$root/steady-stops.txt" ] || { echo 'device-driver: burst: the steady sender is still running' >&2; exit 1; }; echo '{"op":"burst","deviceId":"ios-device","count":5,"first":"${FIRST_MINUTE}","last":"2026-12-11T06:31:00.800Z"}'`,
   redact: `while IFS= read -r l; do printf '{"op":"redact","text":"%s"}\\n' "$(printf '%s' "$l" | sed 's/${CLAIM_CODE}/[redacted]/g')"; done`,
 };
 
@@ -356,6 +358,22 @@ describe('run-live-proof.sh: the burst while the app is in the background (#879,
       assert.ok(output.includes(`run-live-proof:   device-driver: ${command}: boom`), output);
     });
   }
+
+  it('a chart-minute line without firstMinute or a whole waitedMs: answers failed and sends no burst', () => {
+    for (const line of [
+      '{"op":"chart-minute"}',
+      `{"op":"chart-minute","waitedMs":1.5,"firstMinute":"${FIRST_MINUTE}"}`,
+    ]) {
+      const { output, answer, driverCalls } = runBurst({ 'chart-minute': `echo '${line}'` });
+      assert.ok(
+        answer.startsWith(
+          "failed: the driver's chart-minute line has no firstMinute or whole waitedMs (its stderr is in the runner log)"
+        ),
+        `${line}\n${answer}\n${output}`
+      );
+      assert.ok(!driverCalls.some(call => call.startsWith('burst ')), driverCalls.join('\n'));
+    }
+  });
 
   it('a stop the driver cannot confirm: answers failed and sends no burst', () => {
     const { output, answer, driverCalls } = runBurst({

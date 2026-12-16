@@ -301,7 +301,7 @@ burst_failed() {
 # step 7 sees the live panel leave Live once 3 reading intervals have passed
 # (its wait starts during step 6's rollup wait).
 send_burst() {
-  local backgrounded first_minute
+  local backgrounded first_minute waited_ms
   driver_env
   # #891, #953: the burst starts at the first chart minute after the Claim.
   # The test claimed before it wrote `backgrounded`, so the time in it is
@@ -313,7 +313,14 @@ send_burst() {
     return
   fi
   first_minute="$(json_value "$work/minute.jsonl" firstMinute)"
-  note "burst: waited $(( $(json_value "$work/minute.jsonl" waitedMs) / 1000 )) s, to $first_minute, past the minute of the claim (#891)"
+  waited_ms="$(json_value "$work/minute.jsonl" waitedMs)"
+  # A line without them would end the script mid-test (an empty or non-integer
+  # value is an arithmetic error under set -e), not answer the test.
+  if [ -z "$first_minute" ] || ! [[ "$waited_ms" =~ ^[0-9]+$ ]]; then
+    burst_failed "the driver's chart-minute line has no firstMinute or whole waitedMs" "$work/minute.err"
+    return
+  fi
+  note "burst: waited $((waited_ms / 1000)) s, to $first_minute, past the minute of the claim (#891)"
   if ! stop_sender; then
     burst_failed "the steady sender could not confirm simdevice stopped" "$work/steady.err"
     return
