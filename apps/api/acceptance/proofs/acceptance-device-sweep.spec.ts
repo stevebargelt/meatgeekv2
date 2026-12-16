@@ -206,7 +206,8 @@ describe('live acceptance runner (against an in-process stub)', () => {
       failRoute: { route: 'PATCH /devices/{id}', status: 503 },
     });
 
-    expect(result.failures).toHaveLength(1);
+    // #1024: the device unit group PATCHes too; its failures are its own spec's.
+    expect(result.failures.filter(f => f.startsWith('FAIL devices ›'))).toHaveLength(1);
     expect(result.lines).toContain(
       'PASS devices › always: acceptance-device-<runId> is released and its enrollment and hub identity deleted'
     );

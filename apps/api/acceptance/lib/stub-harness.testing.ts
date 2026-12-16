@@ -374,6 +374,17 @@ export interface StubOptions {
    *  desired activeCookId that is not the active cook; `reported-version`, a
    *  reported appliedDesiredVersion one behind desired.$version. */
   readonly twinFault?: 'desired-cook' | 'reported-version' | 'no-apply-lag' | 'negative-apply-lag';
+  /** #1024: the standing simulated device's stored
+   *  `configuration.temperatureUnit`, which its claim wrote to its twin. Default none
+   *  stored, and the twin says `fahrenheit` (the API's unit for it). */
+  readonly simUnit?: 'fahrenheit' | 'celsius';
+  /** #1024: how the Device's unit fails to reach the controller.
+   *  `twin-skipped`: PATCH /devices/{id} stores the unit but never writes it
+   *  to the twin. `not-passed-on`: the fake `simdevice --device-url` prints
+   *  the unit line without telling the controller. `controller-wrong`: it
+   *  tells the controller the other unit. `patch-fails`: every PATCH of the
+   *  simulated device's configuration is a 500 after the first. */
+  readonly unitFault?: 'twin-skipped' | 'not-passed-on' | 'controller-wrong' | 'patch-fails';
   /** The Milestone rule (#294): after `simdevice --twin --count 2`, each
    *  pending Milestone of the cook's Cuts under the simulated readings is
    *  reached at the second reading. `never`: nothing is recorded;
@@ -623,6 +634,8 @@ interface StubDevice {
   isActive: boolean;
   /** HAR-140: set on a device claimed through POST /devices/claim. */
   claimedAt?: string;
+  /** #1024: the stored configuration, merged field by field by a PATCH. */
+  configuration?: { temperatureUnit?: string; pollingInterval?: number };
 }
 
 export interface Stub {
@@ -640,6 +653,8 @@ export interface Stub {
   }>;
   /** HAR-68: the arguments of each `simdevice --twin` run the fake reported. */
   readonly twinRuns: string[][];
+  /** #1024: the simulated device's stored `configuration.temperatureUnit`. */
+  readonly simUnit: () => string | undefined;
   /** HAR-45: the arguments of each top-up the fake simdevice reported. */
   readonly topups: string[][];
   /** HAR-63: how many SignalR connections each `--count 1` send was pushed to. */
@@ -821,6 +836,7 @@ export async function startStub(options: StubOptions = {}): Promise<Stub> {
     name: 'Simulated smoker (acceptance)',
     model: 'simdevice',
     isActive: true,
+    ...(options.simUnit ? { configuration: { temperatureUnit: options.simUnit } } : {}),
   });
   for (const deviceId of options.activeCookAtStartOn ?? []) {
     cooks.push({
@@ -955,6 +971,10 @@ export async function startStub(options: StubOptions = {}): Promise<Stub> {
     }
   };
   const twinRuns: string[][] = [];
+  /** #1024: the twin's desired temperatureUnit, which a claim and a PATCH of
+   *  the simulated device write (device-unit-step.ts). */
+  let twinUnit: string = options.simUnit ?? 'fahrenheit';
+  let unitPatches = 0;
   /** HAR-68: the reading the last `simdevice --twin --count 1` sent, served as
    *  the simulated device's current reading until another send replaces it. */
   let twinReading: { timestamp: string; cookId: string | null } | undefined;
@@ -1675,10 +1695,16 @@ export async function startStub(options: StubOptions = {}): Promise<Stub> {
         response.end(
           JSON.stringify({
             desired,
+            // #1024: the twin's desired unit, which `--device-url` forwards.
+            // simdevice's twin line does not print it (TwinDesired).
+            temperatureUnit: twinUnit,
             reported,
             applyLagMs,
             now: new Date(fakeClock.now()).toISOString(),
             ...(timestamps === undefined ? {} : { timestamps }),
+            ...(options.unitFault === 'not-passed-on' || options.unitFault === 'controller-wrong'
+              ? { unitFault: options.unitFault }
+              : {}),
           })
         );
         return;
@@ -2413,9 +2439,29 @@ export async function startStub(options: StubOptions = {}): Promise<Stub> {
         }
         if (route === 'PATCH /devices/{id}') {
           const body = (await readJson(request)) as Partial<StubDevice>;
+          if (body.configuration) {
+            unitPatches += 1;
+            if (options.unitFault === 'patch-fails' && unitPatches > 1) {
+              send(500, errorBody('INTERNAL_ERROR'), route);
+              return;
+            }
+          }
           Object.assign(device, body.name ? { name: body.name } : {}, {
             location: body.location ?? device.location,
+            ...(body.configuration
+              ? { configuration: { ...device.configuration, ...body.configuration } }
+              : {}),
           });
+          // #1024: the stored unit is copied into the twin (device-unit-step.ts).
+          const unit = device.configuration?.temperatureUnit ?? 'fahrenheit';
+          if (
+            device.id === SIM_DEVICE &&
+            options.unitFault !== 'twin-skipped' &&
+            unit !== twinUnit
+          ) {
+            twinUnit = unit;
+            twin.version += 1;
+          }
         }
         // HAR-143: only the GET carries the live connection.
         send(200, route === 'GET /devices/{id}' ? withConnection(device) : device, route);
@@ -2621,6 +2667,7 @@ export async function startStub(options: StubOptions = {}): Promise<Stub> {
     baseUrl: `http://127.0.0.1:${port}/api`,
     requests,
     twinRuns,
+    simUnit: () => devices.get(SIM_DEVICE)?.configuration?.temperatureUnit,
     signalRRequests,
     topups,
     livePushes,
@@ -2760,7 +2807,7 @@ const chartHandedOver = dpsHandedOver && dpsDevice === ${JSON.stringify(CHART_DE
 // HAR-87: a chart top-up, stamped start + i × step.
 const chartTopup = /^--count ([1-9][0-9]*) --start ([^ ]+) --step ([1-9][0-9]*)s --inflight [1-9][0-9]* --interval [0-9]+ms$/.exec(args);
 const topup = /^--count ([1-9][0-9]*) --inflight [1-9][0-9]* --interval [0-9]+ms$/.exec(args);
-const twin = /^--twin --count ([0-9]+)(?: --interval (?:1s|2s|30s))?(?: --start [^ ]+ --step [1-9][0-9]*s)?(?: --smoker [0-9]+)?(?: --no-food [1-4])? --timeout 60s$/.exec(args);
+const twin = /^--twin --count ([0-9]+)(?: --interval (?:1s|2s|30s))?(?: --start [^ ]+ --step [1-9][0-9]*s)?(?: --smoker [0-9]+)?(?: --no-food [1-4])? --timeout (?:60s|3m --device-url (http:[^ ]+))$/.exec(args);
 // HAR-140: a fresh device. identity init makes a state dir; in DPS mode a
 // --twin --count 0 registers through the stub's fake DPS (which mints the
 // claim code); claim-code prints the stub's claim state. In every mode.
@@ -2859,9 +2906,35 @@ if (handledFresh) {
     body: JSON.stringify({ args: process.argv.slice(2) }),
   })
     .then(r => r.json())
-    .then(({ desired, reported, applyLagMs, now, timestamps }) => {
+    .then(({ desired, reported, applyLagMs, now, timestamps, temperatureUnit, unitFault }) => {
       sentAt = now;
       line({ event: 'twin', desired, reported, ...(applyLagMs === undefined ? {} : { applyLagMs }) });
+      if (twin[2]) {
+        // #1024: --device-url, as unitsync does: POST the twin's unit to the
+        // controller's set_temperature_unit, then print the unit line once it
+        // confirms (simdevice's awaitUnit).
+        const unit = temperatureUnit;
+        if (unit !== 'fahrenheit' && unit !== 'celsius') {
+          process.stderr.write('simdevice: the twin names no temperatureUnit that is fahrenheit or celsius\\n');
+          process.exit(1);
+        }
+        if (unitFault === 'not-passed-on') {
+          line({ event: 'unit', temperatureUnit: unit });
+          return;
+        }
+        const sent = unitFault === 'controller-wrong' ? (unit === 'celsius' ? 'fahrenheit' : 'celsius') : unit;
+        return fetch(twin[2] + '/api/robots/MeatGeekBot/commands/set_temperature_unit', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ temperatureUnit: sent }),
+        }).then(r => r.json()).then(body => {
+          if (JSON.parse(body.result).temperatureUnit !== sent) {
+            process.stderr.write('simdevice: the controller did not confirm the temperature unit\\n');
+            process.exit(1);
+          }
+          line({ event: 'unit', temperatureUnit: unit });
+        });
+      }
       if (timestamps) {
         // #296: the stub stamps --interval 30s readings.
         for (const timestamp of timestamps) line(reading(timestamp));
