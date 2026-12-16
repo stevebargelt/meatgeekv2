@@ -349,6 +349,34 @@ Owner setup, once:
 4. Actions → Deploy Web Production → Run workflow on `main`. It worked when
    `curl -s https://meatgeekv2-web.vercel.app/version.json` shows the `main` tip's sha.
 
+#### Prod web by promotion (#917, built in part)
+
+Prod moves to promotion ([Kit ADR 0006](https://github.com/stevebargelt/stevieb-kit/blob/main/docs/adr/0006-verified-merge-promoted-prod.md)):
+prod web serves only a commit dev proved, as the same build. The Kit's `agent-promote.yml` records `dev-proven` on the
+commit dev runs and, for the newest one, runs the `prod` environment's `PROMOTE_COMMAND`. The web half is in place;
+it is off until the repository variable `WEB_PROMOTION` is `true`:
+
+- **Stage.** With `WEB_PROMOTION`, `web-deploy-prod.yml` builds every green `main` commit (the CI'd commit, no
+  `should-deploy.sh` skip; each commit has its own `concurrency` group, so none is cancelled) and runs `vercel deploy
+--prebuilt --prod --skip-domain`: a production build the production domain does not point at yet. It records the
+  deployment URL as the commit status `web-staged`. A manual run (workflow_dispatch) stages too: with
+  `WEB_PROMOTION` on, nothing but `promote-web.sh` moves the production domain.
+- **Promote.** `tools/vercel/promote-web.sh <sha>` reads the newest `web-staged` of the commit, refuses when there
+  is none (or it failed, or its URL is not a `*.vercel.app` deployment), runs `vercel promote` on it (no rebuild),
+  and fails unless production's `/version.json` then names the commit. Tests: `tools/vercel/promote-web.test.sh`
+  (fake `gh` and `vercel`, no network), run by `ci.yml`'s `shellcheck` job.
+- **Not yet.** Deploy Dev App's `web-acceptance` still proves production, which would not move to a commit before
+  its proof: it has to prove the staged build first, and a staged URL is not a sign-in redirect URI nor a CORS
+  origin of the dev API. So `WEB_PROMOTION` stays unset until that lands (#917's "Left for the next run").
+
+When it is switched on, the `prod` environment holds:
+
+- the variable `PROMOTE_COMMAND`, `gh api "repos/$GITHUB_REPOSITORY/contents/tools/vercel/promote-web.sh?ref=$SHA" -H
+'Accept: application/vnd.github.raw' > "$RUNNER_TEMP/promote-web.sh" && bash "$RUNNER_TEMP/promote-web.sh" "$SHA"`
+  (the promote job has no checkout; this reads the script as the proven commit holds it);
+- the secret `PROMOTE_SECRET`, dotenv lines `VERCEL_TOKEN=…`, `VERCEL_ORG_ID=…`, `VERCEL_PROJECT_ID=…` (the
+  `vercel-production` values). The script reads only those three.
+
 ### Prod
 
 Production deployment is **not** in `ci.yml`. It lives in two standalone workflows so infrastructure and the app can be deployed independently:
