@@ -184,6 +184,9 @@ func TestController_Schedule(t *testing.T) {
 	if SampleEvery != 10*time.Millisecond || WindowEvery != 5*time.Second {
 		t.Errorf("SampleEvery %v, WindowEvery %v; want 10ms, 5s", SampleEvery, WindowEvery)
 	}
+	if span := windowSize * SampleEvery; span != time.Second {
+		t.Errorf("a window of %d samples spans %v; want 1s", windowSize, span)
+	}
 }
 
 // A failed ADC read is logged at ERROR, and the Port has no reading.
@@ -191,7 +194,7 @@ func TestController_ADCReadFailureIsLogged(t *testing.T) {
 	r := newRig(&fakeOLED{}, &fakeLCD{})
 	r.readErr = errors.New("spi: transfer failed")
 	r.window()
-	if n := strings.Count(r.log.String(), "ADC read failed"); n != windowSize*rtd.Ports {
+	if n := strings.Count(r.log.String(), `"level":"error","msg":"ADC read failed"`); n != windowSize*rtd.Ports {
 		t.Errorf("%d 'ADC read failed' lines; want %d (every read)", n, windowSize*rtd.Ports)
 	}
 	if !math.IsNaN(r.store.Status().Temps.SmokerTemp) {

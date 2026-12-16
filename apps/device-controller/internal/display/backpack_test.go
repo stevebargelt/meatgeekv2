@@ -21,10 +21,11 @@ func (b *fakeBus) Write(buf []byte) (int, error) {
 	return len(buf), nil
 }
 
-// fakePanel is dc_i2c's Lcd behind dcLCD: it records the rows written.
+// fakePanel is dc_i2c's Lcd behind main.go's dcLCD: it records the rows
+// written, and SetRow refuses a row outside 1 to 4 as main.go's SetPosition
+// does.
 type fakePanel struct {
 	resets  int
-	rowErr  error
 	row     int
 	printed []string
 }
@@ -32,8 +33,11 @@ type fakePanel struct {
 func (p *fakePanel) Reset() { p.resets++ }
 
 func (p *fakePanel) SetRow(row int) error {
+	if row < 1 || row > 4 {
+		return errors.New("invalid position value")
+	}
 	p.row = row
-	return p.rowErr
+	return nil
 }
 
 func (p *fakePanel) Print(text string) error {
@@ -56,7 +60,8 @@ func newBackpackRig() *backpackRig {
 		Dial: func() (LCDBus, error) {
 			r.dials++
 			if r.dialErr != nil {
-				return nil, r.dialErr
+				// dc_i2c.New fails with a nil *I2C: a non-nil LCDBus.
+				return (*fakeBus)(nil), r.dialErr
 			}
 			return r.bus, nil
 		},
@@ -90,8 +95,16 @@ func TestBackpack_OpenFailsWhenTheBusCannotOpen(t *testing.T) {
 	if err := r.dev.Open(); !errors.Is(err, r.dialErr) {
 		t.Fatalf("Open = %v; want the dial error", err)
 	}
-	if r.dev.bus != nil || r.starts != 0 {
-		t.Errorf("bus %v, starts %d after a failed dial; want nil, 0", r.dev.bus, r.starts)
+	if r.starts != 0 {
+		t.Errorf("starts = %d after a failed dial; want 0", r.starts)
+	}
+	// The failed dial's bus is not kept: the next Open dials again.
+	r.dialErr = nil
+	if err := r.dev.Open(); err != nil {
+		t.Fatalf("Open after the bus came back: %v", err)
+	}
+	if r.dials != 2 {
+		t.Errorf("dials = %d; want 2 (a failed dial is retried)", r.dials)
 	}
 }
 
@@ -109,12 +122,14 @@ func TestBackpack_OpenFailsWhenNothingAnswers(t *testing.T) {
 func TestBackpack_OpenFailsWhenStartFails(t *testing.T) {
 	r := newBackpackRig()
 	errStart := errors.New("lcd init failed")
-	r.dev.Start = func(LCDBus) (LCDPanel, error) { return nil, errStart }
+	// main.go's Start returns dcLCD{lcd} with NewLcd's error: a panel that
+	// must not be reset or kept.
+	r.dev.Start = func(LCDBus) (LCDPanel, error) { return r.panel, errStart }
 	if err := r.dev.Open(); !errors.Is(err, errStart) {
 		t.Fatalf("Open = %v; want %v", err, errStart)
 	}
-	if r.dev.panel != nil {
-		t.Errorf("panel kept after a failed start")
+	if r.panel.resets != 0 || r.dev.panel != nil {
+		t.Errorf("resets %d, panel kept %v after a failed start; want 0, false", r.panel.resets, r.dev.panel != nil)
 	}
 }
 
@@ -129,8 +144,8 @@ func TestBackpack_WriteLine(t *testing.T) {
 	if r.panel.row != 3 || !slices.Equal(r.panel.printed, []string{"Smoker 225 F"}) {
 		t.Errorf("row %d, printed %q; want 3, [Smoker 225 F]", r.panel.row, r.panel.printed)
 	}
-	if len(r.bus.writes) != 2 {
-		t.Errorf("bus writes = %v; want the backlight byte before Open and before the row", r.bus.writes)
+	if !slices.Equal(r.bus.writes, []byte{lcdBacklight, lcdBacklight}) {
+		t.Errorf("bus writes = %v; want the backlight byte once in Open and once in WriteLine", r.bus.writes)
 	}
 }
 
@@ -153,9 +168,8 @@ func TestBackpack_WriteLineFailsOnABadRow(t *testing.T) {
 	if err := r.dev.Open(); err != nil {
 		t.Fatalf("Open: %v", err)
 	}
-	r.panel.rowErr = errors.New("invalid position value")
-	if err := r.dev.WriteLine(5, "x"); !errors.Is(err, r.panel.rowErr) {
-		t.Fatalf("WriteLine = %v; want the row error", err)
+	if err := r.dev.WriteLine(5, "x"); err == nil {
+		t.Fatal("WriteLine(5) = nil; want the row error")
 	}
 	if len(r.panel.printed) != 0 {
 		t.Errorf("printed %q after a bad row", r.panel.printed)

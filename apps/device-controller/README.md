@@ -180,8 +180,9 @@ Every 5 s window the controller shows the five Ports on whichever displays
 answered at start (`internal/display`). With none it runs exactly the same:
 a missing display is one `display not found` line at start, never an error.
 A display plugged in after start is not looked for: restart the controller
-(`sudo systemctl restart meatgeek-controller`) to drive it. A display that stops answering mid-run is one `display stopped answering`
-line (and one `display answering again` if it comes back), never one per frame,
+(`sudo systemctl restart meatgeek-controller`) to drive it. A display that
+stops answering mid-run is one `display stopped answering` line (and one
+`display answering again` if it comes back), never one per frame,
 and the probe loop carries on. A display is redrawn at most once a second, and
 only when its text changed.
 
