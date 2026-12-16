@@ -62,8 +62,9 @@ function fakeClock() {
 interface FakeRun {
   readonly stdout?: string;
   readonly stderr?: string;
-  /** Exit code; `'hang'` never exits until killed. */
-  readonly exit: number | 'hang';
+  /** Exit code; `null` is a run killed from outside (no exit code); `'hang'`
+   *  never exits until killed. */
+  readonly exit: number | null | 'hang';
   readonly takesMs?: number;
 }
 
@@ -292,6 +293,33 @@ describe('readClaimCode', () => {
     const error = await reading;
     expect(error).toBeInstanceOf(ClaimCodeError);
     expect(error.message).toBe('simdevice claim-code did not finish in 30000 ms');
+  });
+
+  // #1005: the web proof's helpers tests checked this before #1002 moved them here.
+  const LONG_STDERR = `${CODE} ${'x'.repeat(600)}\n`;
+  const CAPPED = `[redacted] ${'x'.repeat(489)}`;
+
+  it('fails on a kill from outside (no exit code), with stderr masked and capped at 500 characters', async () => {
+    restore = fakeSimDevice(() => ({ stderr: LONG_STDERR, exit: null })).restore;
+    const error = await failureOf(readClaimCode('/opt/simdevice', STATE, fakeClock()));
+    expect(error).toBeInstanceOf(ClaimCodeError);
+    expect(error).toMatchObject({ exitCode: null, stderr: CAPPED });
+    expect(CAPPED).toHaveLength(500);
+    expect(error.message).toBe(`simdevice claim-code exited (killed): ${CAPPED}`);
+    expect(error.message).not.toContain(CODE);
+  });
+
+  it('fails on the 30 s kill with stderr masked and capped at 500 characters', async () => {
+    const clock = fakeClock();
+    restore = fakeSimDevice(() => ({ stderr: LONG_STDERR, exit: 'hang' })).restore;
+    const reading = failureOf(readClaimCode('/opt/simdevice', STATE, clock));
+    await new Promise(resolve => setImmediate(resolve));
+    clock.advance(30_000);
+    const error = await reading;
+    expect(error).toBeInstanceOf(ClaimCodeError);
+    expect(error).toMatchObject({ exitCode: null, stderr: CAPPED });
+    expect(error.message).toBe(`simdevice claim-code did not finish in 30000 ms: ${CAPPED}`);
+    expect(error.message).not.toContain(CODE);
   });
 });
 

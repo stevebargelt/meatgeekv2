@@ -80,6 +80,18 @@ describe('waitForFirstChartMinute (#891, #894)', () => {
     expect(c.sleeps).toEqual([]);
   });
 
+  it('a drop already in the first chart minute does not wait (#1005)', async () => {
+    // The clock is exactly on the first minute the chart shows for the claim.
+    const claimedAt = at('2026-12-11T05:08:13.300Z');
+    const c = clockAt(at('2026-12-11T05:09:00.000Z'));
+    expect(await waitForFirstChartMinute({ claimedAt, clock: c })).toEqual({
+      waitedMs: 0,
+      firstMinute: at('2026-12-11T05:09:00.000Z'),
+    });
+    expect(c.sleeps).toEqual([]);
+    expect(c.now()).toBe(at('2026-12-11T05:09:00.000Z'));
+  });
+
   it("a claim early in a minute (run 48724193493): waits to the next minute, so step 6's Readings are in a minute the chart shows", async () => {
     const claimedAt = at('2026-12-11T06:01:26.000Z');
     const c = clockAt(at('2026-12-11T06:01:26.400Z'));
