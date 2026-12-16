@@ -172,7 +172,7 @@
     "@typescript-eslint/consistent-type-assertions": 4
   },
   "apps/api/src/functions/cooks/stop-cook.spec.ts": {
-    "@typescript-eslint/consistent-type-assertions": 26,
+    "@typescript-eslint/consistent-type-assertions": 25,
     "@typescript-eslint/no-non-null-assertion": 4
   },
   "apps/api/src/functions/cooks/targets-harness.testing.ts": {
