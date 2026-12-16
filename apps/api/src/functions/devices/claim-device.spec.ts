@@ -235,7 +235,8 @@ describe('POST /devices/claim — success', () => {
       { deviceId: DEVICE_ID, desired: { temperatureUnit: 'fahrenheit' }, etag: 'etag-2' },
     ]);
     expect(createsAtPatch).toEqual([0]);
-    expect(fake.calls.map(call => call.operation)).toEqual(['query', 'create']);
+    // #1009: the unit copy reads the stored Device back after its twin write.
+    expect(fake.calls.map(call => call.operation)).toEqual(['query', 'create', 'read']);
     expect(hub.desired(DEVICE_ID)).toMatchObject({
       claimConsumedCodeHash: CODE_HASH,
       claimClaimantHash: MY_HASH,
@@ -358,6 +359,8 @@ describe('POST /devices/claim — success', () => {
     const response = await claimDeviceHandler(request(), context().ctx, deps);
 
     expect(response.status).toBe(201);
+    // The claim step reads twice (the 412 re-read); #1009's unit copy reads once more.
+    expect(hub.gets).toEqual([DEVICE_ID, DEVICE_ID, DEVICE_ID]);
     expect(claimPatches(hub).map(patch => patch.etag)).toEqual(['etag-1', 'etag-2']);
     expect(hub.desired(DEVICE_ID)).toMatchObject({
       activeCookId: 'cook-1',

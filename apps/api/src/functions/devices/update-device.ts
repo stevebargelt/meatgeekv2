@@ -59,7 +59,12 @@ export async function updateDeviceHandler(
     context.log(`updateDevice ${result.outcome} (requestCharge=${result.requestCharge} RU)`);
     switch (result.outcome) {
       case 'updated':
-        await copyUnitToTwin(() => deps.getDeviceTwin(), result.device, context);
+        await copyUnitToTwin(
+          () => deps.getDeviceTwin(),
+          () => deps.getRepository().getDeviceOwnership(result.device.userId, deviceId),
+          result.device,
+          context
+        );
         return jsonResponse(200, result.device, correlationId, result.requestCharge);
       case 'notFound':
         return deviceNotFound(correlationId, context, result.requestCharge);

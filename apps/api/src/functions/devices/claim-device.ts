@@ -94,7 +94,7 @@ type ClaimRefusal =
  *  and a recording tracer. */
 export interface ClaimDeviceDeps {
   resolvePrincipal(request: HeaderReader): PrincipalResult;
-  getRepository(): Pick<DevicesRepository, 'claimDevice'>;
+  getRepository(): Pick<DevicesRepository, 'claimDevice' | 'getDeviceOwnership'>;
   getDeviceTwin(): DeviceTwinPort;
   /** The time a claim code's expiry is checked against, and `claimedAt`. */
   now(): Date;
@@ -293,11 +293,21 @@ async function claimDevice(
     switch (result.outcome) {
       case 'created':
         outcome('created');
-        await copyUnitToTwin(() => deps.getDeviceTwin(), result.device, context);
+        await copyUnitToTwin(
+          () => deps.getDeviceTwin(),
+          () => deps.getRepository().getDeviceOwnership(result.device.userId, deviceId),
+          result.device,
+          context
+        );
         return jsonResponse(201, result.device, correlationId, result.requestCharge);
       case 'ownedByCaller':
         outcome('retried');
-        await copyUnitToTwin(() => deps.getDeviceTwin(), result.device, context);
+        await copyUnitToTwin(
+          () => deps.getDeviceTwin(),
+          () => deps.getRepository().getDeviceOwnership(result.device.userId, deviceId),
+          result.device,
+          context
+        );
         return jsonResponse(200, result.device, correlationId, result.requestCharge);
       case 'nameConflict':
         outcome('name_conflict');

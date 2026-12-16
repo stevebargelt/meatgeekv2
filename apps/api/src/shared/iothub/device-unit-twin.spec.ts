@@ -1,18 +1,10 @@
 import { DeviceTwinError } from './device-twin';
-import {
-  DEVICE_UNIT_TWIN_MAX_ATTEMPTS,
-  TEMPERATURE_UNIT_DESIRED_KEY,
-  writeTemperatureUnit,
-} from './device-unit-twin';
+import { DEVICE_UNIT_TWIN_MAX_ATTEMPTS, writeTemperatureUnit } from './device-unit-twin';
 import { FakeTwinHub } from './fake-device-twin.testing';
 
 const DEVICE_ID = 'smoker-1';
 
 describe('#1009: writeTemperatureUnit puts the Device unit in the twin', () => {
-  it('names the desired property the data-pusher reads', () => {
-    expect(TEMPERATURE_UNIT_DESIRED_KEY).toBe('temperatureUnit');
-  });
-
   it('patches desired.temperatureUnit under the etag it read, and leaves the cook properties alone', async () => {
     const hub = new FakeTwinHub().addDevice(DEVICE_ID, { activeCookId: 'cook-1' });
 

@@ -23,9 +23,6 @@ import { DeviceTwinError, type DeviceTwin, type DeviceTwinPort } from './device-
  * throws its {@link DeviceTwinError}, whose `code` is safe to log.
  */
 
-/** The desired property the device reads its unit from. */
-export const TEMPERATURE_UNIT_DESIRED_KEY = 'temperatureUnit';
-
 /** Attempts (each a twin read and at most one PATCH) per write. */
 export const DEVICE_UNIT_TWIN_MAX_ATTEMPTS = 3;
 
@@ -48,11 +45,11 @@ export async function writeTemperatureUnit(
       }
       throw error;
     }
-    if (twin.desired[TEMPERATURE_UNIT_DESIRED_KEY] === unit) {
+    if (twin.desired['temperatureUnit'] === unit) {
       return 'unchanged';
     }
     try {
-      await twins.patchDesired(deviceId, { [TEMPERATURE_UNIT_DESIRED_KEY]: unit }, twin.etag);
+      await twins.patchDesired(deviceId, { temperatureUnit: unit }, twin.etag);
       return 'patched';
     } catch (error) {
       if (
