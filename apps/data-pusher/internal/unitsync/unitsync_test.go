@@ -7,9 +7,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/sirupsen/logrus"
 
 	"github.com/stevebargelt/meatgeekv2/apps/data-pusher/internal/await"
 	"github.com/stevebargelt/meatgeekv2/apps/data-pusher/internal/clock/clocktest"
@@ -291,5 +294,59 @@ func TestForwarder_UnreachableControllerIsRetried(t *testing.T) {
 	awaitBackoff(t, clk, MinBackoff)
 	if f.Told() != "" {
 		t.Fatalf("told = %q", f.Told())
+	}
+}
+
+// logLines captures the standard logger's output for one test.
+type logLines struct {
+	mu  sync.Mutex
+	buf strings.Builder
+}
+
+func (l *logLines) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.buf.Write(p)
+}
+
+func (l *logLines) count(msg string) int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return strings.Count(l.buf.String(), msg)
+}
+
+func captureLogs(t *testing.T) *logLines {
+	t.Helper()
+	l := &logLines{}
+	std := logrus.StandardLogger()
+	out := std.Out
+	std.SetOutput(l)
+	t.Cleanup(func() { std.SetOutput(out) })
+	return l
+}
+
+// The runbook greps for the confirmation line: it is logged when the
+// controller first confirms a unit, not on every refresh.
+func TestForwarder_LogsTheConfirmationOncePerUnit(t *testing.T) {
+	const shown = "unitsync: the controller shows the Device's temperature unit"
+	logs := captureLogs(t)
+	ctrl, url := newFakeController(t)
+	f, clk := startForwarder(t, url)
+
+	f.Desired("celsius")
+	awaitTold(t, f, "celsius")
+	awaitBackoff(t, clk, Refresh)
+	clk.Advance(Refresh)
+	await.Until(t, "celsius told again", func() bool { return len(ctrl.units()) == 2 },
+		func() any { return ctrl.units() }, ctrl)
+	awaitBackoff(t, clk, Refresh)
+	if n := logs.count(shown); n != 1 {
+		t.Fatalf("%q logged %d times after a confirmation and a refresh, want 1", shown, n)
+	}
+
+	f.Desired("fahrenheit")
+	awaitTold(t, f, "fahrenheit")
+	if n := logs.count(shown); n != 2 {
+		t.Fatalf("%q logged %d times after a second unit, want 2", shown, n)
 	}
 }
