@@ -163,6 +163,65 @@ OLED_242_DRAWN = Display(
 )
 OLED_242 = _turned(OLED_242_DRAWN)
 
+# --- 2.42" SSD1309 OLED, I2C, the generic "2.42OLED-IIC VER:1.1" module (#1011) ----------------------
+# Not Waveshare's: the owner's module, measured with a ruler, no drawing. Measured: the 70 x 48 board,
+# its holes 63 x 43 apart, the 62.3 x 39 glass and the 57.6 x 30 active area. Every other number is
+# an estimate, marked below, and chosen to err toward room: confirmed=False until a test print.
+# The header is on the board's back along its left edge seen from the front, its pins pointing left
+# toward J8, so the module mounts the right way up: no turn, and the driver turns nothing.
+# Why clips, not screws: centred, the glass starts 4.5 down from the top and a hole's edge ends at
+# 4.0, but a screw's post (5 mm round the hole) would stand on the glass to 5.0, and with the glass
+# 1 mm off centre the hole's own edge would be under it.
+_IIC_BOARD = (70.0, 48.0)
+_IIC_HOLES_APART = (63.0, 43.0)
+_IIC_HOLE_X0 = (_IIC_BOARD[0] - _IIC_HOLES_APART[0]) / 2  # 3.5: the holes taken as centred
+_IIC_HOLE_Y0 = (_IIC_BOARD[1] - _IIC_HOLES_APART[1]) / 2  # 2.5
+# The glass's place on the board isn't measured: taken as centred. Its top edge has a raised hump,
+# 38 to 40 wide, where the flex folds over; the plate's back is flat there, so it needs no room.
+_IIC_GLASS = _centred(_IIC_BOARD, 62.3, 39.0)
+# The active area's place isn't measured either: taken as centred on the glass. The window is the
+# active area and 1 mm round it, so it still shows every pixel with the glass up to 1 mm off centre
+# either way; it stays inside the glass (1.35 to spare each side, 3.5 above and below), so the plate's back still
+# lies on the glass all round.
+_IIC_ACTIVE = _centred(_IIC_BOARD, 57.6, 30.0)
+_IIC_OFF_CENTRE = 1.0
+# The 4-pin right-angle header: from the photo, GND (pin 1) about 20 down from the top edge, SDA about
+# 28 (2.54 apart: 27.6), the pins about 2 in from the left edge. Its plastic is taken as 3.0 wide and
+# 3.0 deep, from 0.5 to 3.5 in, and the Dupont housing on its pins runs left from the plastic's outer
+# side, 14 long, past the board's edge. Estimates.
+_IIC_PIN1_Y = 20.0
+_IIC_HEADER_X = 0.5
+OLED_242_IIC = Display(
+    name="oled-242-iic",
+    title='2.42" SSD1309 OLED, I2C (generic 2.42OLED-IIC V1.1, 70 x 48 board)',
+    source="the owner's ruler measurements of the module on meatgeek-proto2; the rest estimated (#1011)",
+    confirmed=False,
+    board=_IIC_BOARD,
+    corner_radius=0.0,  # not measured; square is the larger outline
+    board_thickness=1.6,  # an estimate: the usual PCB
+    active_area=_IIC_ACTIVE,
+    viewing_area=(_IIC_ACTIVE[0] - _IIC_OFF_CENTRE, _IIC_ACTIVE[1] - _IIC_OFF_CENTRE,
+                  _IIC_ACTIVE[2] + _IIC_OFF_CENTRE, _IIC_ACTIVE[3] + _IIC_OFF_CENTRE),
+    bezel=_IIC_GLASS,
+    front_height=4.0,  # an estimate: the glass and its tape, as on Waveshare's 2.42" module
+    hole_diameter=3.0,  # an estimate: it looks like M3 in the photo; the clips don't use it
+    holes=tuple((x, y) for y in (_IIC_HOLE_Y0, _IIC_BOARD[1] - _IIC_HOLE_Y0)
+                for x in (_IIC_HOLE_X0, _IIC_BOARD[0] - _IIC_HOLE_X0)),
+    rear_depth=3.0,  # an estimate: the inductor, the tallest part, 2 to 3 by eye; the top of that
+    depth=3.0,  # the right-angle header's plastic, an estimate as for oled-242
+    backpack=_box(_IIC_HEADER_X, _IIC_PIN1_Y - _PITCH / 2, 3.0, 4 * _PITCH),
+    plug=(_box(_IIC_HEADER_X - p.DUPONT_HOUSING_LENGTH, _IIC_PIN1_Y - _PITCH / 2, p.DUPONT_HOUSING_LENGTH,
+               4 * _PITCH), 0.23, 2.77),
+    cable_exit=(_IIC_HEADER_X - p.DUPONT_HOUSING_LENGTH, _IIC_PIN1_Y + 1.5 * _PITCH, 1.5),
+    header="J8",
+    cable="a 10 cm 4-wire female-to-female Dupont cable wired by name: GND to GND, VDD to VCC, SCL to SCL, "
+          "SDA to SDA (the module's order is GND VDD SCL SDA and J8's is GND VCC SDA SCL, so SDA and SCL cross)",
+    mount="clips",
+    # An estimate: the back's SMD parts, the inductor and the flex connector, are taken as clear of a
+    # 7 x 7 mm corner round each hole, where a clip lies, as on Waveshare's module.
+    rear_parts=_clear_corners(_IIC_BOARD),
+)
+
 # --- Waveshare 2.13" e-Paper HAT V4 ------------------------------------------------------------------
 # https://www.waveshare.com/wiki/2.13inch_e-Paper_HAT_Manual (#540): board 65.0 x 30.2, panel 59.2 x
 # 29.2, active area 48.55 x 23.71. Waveshare doesn't publish the holes; they're taken as the Pi Zero
@@ -200,7 +259,7 @@ EINK_213 = Display(
     rear_parts=_clear_corners(_EINK_BOARD),
 )
 
-PROFILES: dict[str, Display] = {pr.name: pr for pr in (LCD_2004, OLED_242, EINK_213)}
+PROFILES: dict[str, Display] = {pr.name: pr for pr in (LCD_2004, OLED_242, OLED_242_IIC, EINK_213)}
 
 
 def clip_posts(profile: Display) -> list[tuple[float, float]]:

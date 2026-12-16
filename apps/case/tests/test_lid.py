@@ -29,6 +29,7 @@ from case.displays import (  # noqa: E402
     LCD_2004,
     OLED_242,
     OLED_242_DRAWN,
+    OLED_242_IIC,
     PROFILES,
     clip_boxes,
     clip_posts,
@@ -248,6 +249,58 @@ class ProfileTest(unittest.TestCase):
         self.assertGreater(drawn.plug[0][2], w)
         self.assertIn("upside down", o.title)
 
+    def test_the_iic_oled_profile_uses_the_owners_measurements(self):
+        o = OLED_242_IIC
+        self.assertEqual(o.board, (70.0, 48.0))
+        xs = sorted({x for x, _ in o.holes})
+        ys = sorted({y for _, y in o.holes})
+        self.assertEqual(len(o.holes), 4)
+        self.assertAlmostEqual(xs[1] - xs[0], 63.0)
+        self.assertAlmostEqual(ys[1] - ys[0], 43.0)
+        self.assertAlmostEqual(xs[0], 70.0 - xs[1])  # centred on the board
+        self.assertAlmostEqual(ys[0], 48.0 - ys[1])
+        self.assertAlmostEqual(o.bezel[2] - o.bezel[0], 62.3)
+        self.assertAlmostEqual(o.bezel[3] - o.bezel[1], 39.0)
+        self.assertAlmostEqual(o.active_area[2] - o.active_area[0], 57.6)
+        self.assertAlmostEqual(o.active_area[3] - o.active_area[1], 30.0)
+        self.assertEqual(o.header, "J8")
+        self.assertIn("VDD to VCC", o.cable)
+        self.assertFalse(o.confirmed)
+        # Mounted the right way up: its header is on the left edge, its plug past it toward J8.
+        self.assertLess(o.plug[0][0], 0.0, "the plug isn't past the board's left edge")
+        self.assertNotIn("upside down", o.title)
+
+    def test_the_iic_oled_window_shows_the_active_area_with_the_glass_1_mm_off_centre(self):
+        o = OLED_242_IIC
+        x0, y0, x1, y1 = o.active_area
+        for dx in (-1.0, 0.0, 1.0):
+            for dy in (-1.0, 0.0, 1.0):
+                with self.subTest(dx=dx, dy=dy):
+                    self.assertLessEqual(o.viewing_area[0], x0 + dx)
+                    self.assertLessEqual(o.viewing_area[1], y0 + dy)
+                    self.assertGreaterEqual(o.viewing_area[2], x1 + dx)
+                    self.assertGreaterEqual(o.viewing_area[3], y1 + dy)
+        # The window stays inside the glass, so the plate's back still lies on it all round.
+        self.assertLess(o.bezel[0], o.viewing_area[0])
+        self.assertLess(o.bezel[1], o.viewing_area[1])
+        self.assertGreater(o.bezel[2], o.viewing_area[2])
+        self.assertGreater(o.bezel[3], o.viewing_area[3])
+
+    def test_the_iic_oled_clips_because_a_screw_post_round_its_holes_would_stand_on_its_glass(self):
+        # A screwed display's post (DISPLAY_POST_DIAMETER) stands in front of the board round each
+        # hole; here it would overlap the glass, and with the glass 1 mm off centre the hole would too.
+        o = OLED_242_IIC
+        self.assertEqual(o.mount, "clips")
+        gx0, gy0, gx1, gy1 = o.bezel
+        r_post = d.DISPLAY_POST_DIAMETER / 2
+        r_hole = o.hole_diameter / 2
+
+        def under_glass(x, y, r, shift):
+            return x + r > gx0 - shift and x - r < gx1 + shift and y + r > gy0 - shift and y - r < gy1 + shift
+
+        self.assertTrue(any(under_glass(x, y, r_post, 0.0) for x, y in o.holes))
+        self.assertTrue(any(under_glass(x, y, r_hole, 1.0) for x, y in o.holes))
+
     def test_the_eink_profile_uses_waveshares_wiki(self):
         e = EINK_213
         self.assertEqual(e.board, (65.0, 30.2))
@@ -270,7 +323,8 @@ class ProfileTest(unittest.TestCase):
         self.assertTrue(LCD_2004.confirmed)
         self.assertFalse(OLED_242.confirmed)
         self.assertFalse(EINK_213.confirmed)
-        self.assertEqual(set(PROFILES), {"lcd-2004", "oled-242", "eink-213"})
+        self.assertFalse(OLED_242_IIC.confirmed)
+        self.assertEqual(set(PROFILES), {"lcd-2004", "oled-242", "oled-242-iic", "eink-213"})
 
     def test_the_build_writes_a_plate_for_every_profile_and_a_clip_where_it_clips(self):
         for name, pr in PROFILES.items():
@@ -279,6 +333,9 @@ class ProfileTest(unittest.TestCase):
         self.assertEqual(LCD_2004.mount, "screws")
         self.assertEqual(OLED_242.mount, "clips")
         self.assertEqual(EINK_213.mount, "clips")
+        self.assertEqual(OLED_242_IIC.mount, "clips")
+        self.assertIn("plate-oled-242-iic", PARTS)
+        self.assertIn("clip-oled-242-iic", PARTS)
         self.assertIn("lid", PARTS)
         self.assertLessEqual(set(TURN_ABOUT_X) | set(TURN_ABOUT_Y), set(PARTS), "a turn for a part not built")
 
