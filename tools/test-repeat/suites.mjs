@@ -420,4 +420,8 @@ export const droppedEnv = {
   //   NAME: 'why no run needs it, e.g. "a deployed app setting; the specs set their own"',
   STRYKER_MUTATOR_WORKER:
     "set only by Stryker's own workers under `nx run api:mutate`; a repeat run is plain Jest, where it is unset and contract.spec.ts runs its source-text scan",
+  MEATGEEK_STATE_DIR:
+    'read only by libs/live-proofs/src/cli/fake-simdevice.cjs, from the environment the Device driver builds for it (#966); the test sets it, never the runner',
+  MEATGEEK_DEVICE_ID:
+    'read only by libs/live-proofs/src/cli/fake-simdevice.cjs, from the environment the Device driver builds for it (#966); the test sets it, never the runner',
 };
