@@ -86,6 +86,9 @@ process.on('SIGTERM', () => {
   process.on('SIGUSR2', interrupted);
   fs.writeFileSync(path.join(stateDir, 'steady.stopping'), 'SIGTERM');
 });
-print(reading(0, '2026-12-16T10:00:00.000Z'));
-print(reading(1, '2026-12-16T10:00:02.000Z'));
+// `steady-silent`: connected, but no Reading is ever acknowledged.
+if (!has('steady-silent')) {
+  print(reading(0, '2026-12-16T10:00:00.000Z'));
+  print(reading(1, '2026-12-16T10:00:02.000Z'));
+}
 setInterval(() => {}, 1 << 30);

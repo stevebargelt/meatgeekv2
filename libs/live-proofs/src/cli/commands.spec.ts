@@ -288,6 +288,31 @@ describe('device-driver', () => {
     expect(() => process.kill(pid, 0)).toThrow(expect.objectContaining({ code: 'ESRCH' }));
   });
 
+  it('steady: no Reading by the cap stops simdevice and exits 1, naming it', async () => {
+    // The fake never sends, so the cap is the only way out: no race. The
+    // SIGTERM may land before the fake has set up its handler; either way
+    // simdevice must be gone before the adapter exits.
+    writeFileSync(join(stateDir, 'steady-silent'), '');
+    const result = await run([
+      'steady',
+      ...deviceArgs(),
+      ...['--interval-ms', '2000', '--count', '900', '--first-reading-cap-ms', '1'],
+    ]);
+    const started: unknown = result.lines[0];
+    const pid = Number(
+      typeof started === 'object' && started !== null && 'pid' in started ? started.pid : NaN
+    );
+    expect(result).toEqual({
+      code: 1,
+      lines: [
+        { op: 'steady', event: 'started', deviceId: DEVICE, pid },
+        { op: 'steady', event: 'stopped', deviceId: DEVICE, pid, count: 0 },
+      ],
+      stderr: `device-driver: steady: simdevice (pid ${pid}) sending as ${DEVICE} sent no Reading within 0.001 s`,
+    });
+    expect(() => process.kill(pid, 0)).toThrow(expect.objectContaining({ code: 'ESRCH' }));
+  });
+
   it('steady: exits 1, saying so, when simdevice exits on its own', async () => {
     writeFileSync(join(stateDir, 'steady-dies'), '');
     const result = await run([
