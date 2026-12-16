@@ -46,5 +46,7 @@ not export it.
 ## Adding a row
 
 Add it to `cases`, then run `npx nx test api-specs` (the table's own checks) and
-`npx nx test api` (the API over every row). The web and iOS tests pick it up
-too once they read the table.
+`npx nx test api` (the API over every row). iOS's
+`MeatGeekKitTests` (`DeviceStateCasesTests.swift`) run every row through the
+live panel model with no change; the web's tests pick it up too once they read
+the table (#956).

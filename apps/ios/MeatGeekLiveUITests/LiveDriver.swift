@@ -76,8 +76,9 @@ enum LiveBound {
     /// the burst; between pulls it looks every `poll`.
     static let refreshPace: TimeInterval = 10
     /// #881: from the runner's `sent` (the burst, the run's last Reading) to
-    /// the live badge reading Online or Offline. The panel is Live for 3
-    /// reading intervals after the Reading (90 s at the Device's default 30 s:
+    /// the live badge reading Online or Offline. The panel is Live for the
+    /// contract's Live window after the Reading (`LiveWindowIntervals`, 3
+    /// reading intervals, #957; 90 s at the Device's default 30 s:
     /// a claim stores the default), then reads the Device's state at its next
     /// re-read of GET /devices (`deviceRereadInterval`, 30 s): 120 s, and 30 s
     /// for that request on a cold Function App. Step 6's rollup wait and its
