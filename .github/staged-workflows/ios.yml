@@ -21,7 +21,7 @@ name: iOS
 #
 # #907: a pull request from a branch of this repository that changes the live
 # iOS proof (apps/ios/MeatGeekLiveUITests/, apps/ios/scripts/run-live-proof.sh,
-# its helpers apps/ios/scripts/*.mjs (#936), .github/workflows/ios-live-proof.yml)
+# its helper scripts apps/ios/scripts/*.mjs (#936), .github/workflows/ios-live-proof.yml)
 # runs that proof on its branch: the `live-proof` job dispatches
 # ios-live-proof.yml from main with ref=<branch>, waits for that run and
 # finishes with its result, so the required `ios` check is red until the proof
