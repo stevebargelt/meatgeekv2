@@ -371,6 +371,16 @@ export const suites = [
     timeoutSec: 300,
   },
 
+  // --- The live iOS proof's API warm-up (#932) --------------------------------
+  {
+    id: 'ios-api-warm',
+    command: ['node', '--test', 'apps/ios/scripts/test/api-warm.test.mjs'],
+    // A fake fetch and clock: no live API.
+    paths: ['apps/ios/scripts/api-warm.mjs', 'apps/ios/scripts/test/api-warm.test.mjs'],
+    needs: [],
+    timeoutSec: 300,
+  },
+
   // --- The live iOS proof's metrics check (#881) ------------------------------
   {
     id: 'ios-sign-in-metrics',
