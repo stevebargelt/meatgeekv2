@@ -540,6 +540,38 @@ describe('#1009: a claim copies the Device unit into the twin', () => {
     expect(hub.desired(DEVICE_ID)).toMatchObject({ temperatureUnit: 'fahrenheit' });
   });
 
+  it('reads the claimed Device back: a PATCH stored during the unit copy leaves the twin on its unit', async () => {
+    const { fake, hub, deps } = setup();
+    const { ctx, lines } = context();
+    hub.beforePatch = () => {
+      // The claim step's patch; arm the unit copy's next.
+      hub.beforePatch = () => {
+        const claimed = fake.stored(DEVICE_ID);
+        if (!claimed) {
+          throw new Error('the claim stored no Device');
+        }
+        const newer = {
+          ...claimed,
+          configuration: { temperatureUnit: 'fahrenheit', pollingInterval: 30 },
+        };
+        fake.seed(newer);
+      };
+    };
+
+    const response = await claimDeviceHandler(
+      request({ body: claimBody({ configuration: { temperatureUnit: 'celsius' } }) }),
+      ctx,
+      deps
+    );
+
+    expect(response.status).toBe(201);
+    expect(hub.desired(DEVICE_ID)).toMatchObject({ temperatureUnit: 'fahrenheit' });
+    expect(lines.filter(line => line.includes('deviceUnitTwin'))).toEqual([
+      'log: deviceUnitTwin patched (celsius)',
+      'log: deviceUnitTwin patched (fahrenheit)',
+    ]);
+  });
+
   it('a failed unit copy still answers 201 and logs only its fixed code', async () => {
     const { fake, hub, deps } = setup();
     const { ctx, lines } = context();

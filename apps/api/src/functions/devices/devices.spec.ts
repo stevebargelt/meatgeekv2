@@ -1029,12 +1029,10 @@ describe('#1009: PATCH /devices/{id} copies the Device unit into the twin', () =
       { temperatureUnit: 'fahrenheit' },
     ]);
     expect(twins.desired('smoker-1')).toEqual({ temperatureUnit: 'fahrenheit' });
-    expect(logs).toEqual(
-      expect.arrayContaining([
-        'deviceUnitTwin patched (celsius)',
-        'deviceUnitTwin patched (fahrenheit)',
-      ])
-    );
+    expect(logs.filter(line => line.startsWith('deviceUnitTwin'))).toEqual([
+      'deviceUnitTwin patched (celsius)',
+      'deviceUnitTwin patched (fahrenheit)',
+    ]);
     expect(warnings).toEqual([]);
   });
 
