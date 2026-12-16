@@ -1524,8 +1524,8 @@ changes the proof itself, and on `workflow_dispatch` from `main` (see
 [CI/CD → Live iOS proof](ci-cd.md#live-ios-proof-har-169-har-170)).
 
 A pull request that changes the proof (`apps/ios/MeatGeekLiveUITests/`,
-`apps/ios/scripts/run-live-proof.sh`, `apps/ios/scripts/api-warm.mjs` or
-`ios-live-proof.yml`) runs it on its
+`apps/ios/scripts/run-live-proof.sh`, `apps/ios/scripts/api-warm.mjs`, the Device
+driver `libs/live-proofs/` (#1015) or `ios-live-proof.yml`) runs it on its
 branch (#900, #907): `ios.yml`'s `live-proof` job runs
 `gh workflow run ios-live-proof.yml --ref main -f ref=<branch> -f request=<id>`
 with its own token, which builds and proves that branch's head with main's
