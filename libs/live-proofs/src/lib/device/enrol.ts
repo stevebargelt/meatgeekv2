@@ -2,6 +2,7 @@ import { join } from 'path';
 
 import { poll } from '../poll';
 import { type DriverClock, realDriverClock } from './clock';
+import { DeviceDriverError } from './error';
 import type { SimDeviceRun } from './run';
 
 /**
@@ -57,14 +58,8 @@ export type RunSimDevice = (
   timeoutMs: number | undefined
 ) => Promise<SimDeviceRun>;
 
-/** A driver step that failed: it names the step, the Device and the last
- *  thing simdevice said. */
-class DeviceDriverError extends Error {
-  override name = 'DeviceDriverError';
-}
-
 /** How a run ended, and the last thing simdevice said. */
-function describeRun(run: SimDeviceRun): string {
+export function describeRun(run: SimDeviceRun): string {
   const ended =
     run.killedAfterMs !== undefined
       ? `did not exit within its ${run.killedAfterMs} ms limit and was killed`

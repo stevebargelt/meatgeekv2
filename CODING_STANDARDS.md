@@ -81,8 +81,9 @@ A test, gate, alert or health check is shown failing at least once: break the th
 "Could not look", "skipped" and "found nothing" are failures, never a pass. An exit code means one thing.
 
 A changed live proof is shown running, not just compiling. A pull request that changes
-`apps/ios/MeatGeekLiveUITests/`, `apps/ios/scripts/run-live-proof.sh` or a helper it runs (`apps/ios/scripts/api-warm.mjs`, `apps/ios/scripts/sign-in-metrics.mjs`)
-(#936), needs a passing iOS Live Proof run on its branch's head. `ios.yml`'s `live-proof` job starts it on every push to such a pull request from a branch of this
+`apps/ios/MeatGeekLiveUITests/`, `apps/ios/scripts/run-live-proof.sh`, a helper it runs (`apps/ios/scripts/api-warm.mjs`, `apps/ios/scripts/sign-in-metrics.mjs`;
+#936) or `libs/live-proofs/` needs a passing iOS Live Proof run on its
+branch's head. `ios.yml`'s `live-proof` job starts it on every push to such a pull request from a branch of this
 repository (#907), waits for it and links it in its summary; the required `ios` check fails until it passes, so
 review reads that check rather than a link. A fork's pull request fails `ios`: the owner pushes its branch here, or runs
 `gh workflow run ios-live-proof.yml --ref main -f ref=<branch>`. A run on an older commit than the last that changed
@@ -92,11 +93,14 @@ Pull request CI only builds that proof, so #889's change first ran, and failed (
 
 ## Changed lines kill their mutants
 
-Every uncovered or surviving mutant the mutation comment lists on a changed line is a finding. Fix it with a test that
-fails on that mutant, or, only for an equivalent mutant (one that behaves exactly like the original for every input),
-with `// Stryker disable next-line <Mutator>: <why it is equivalent>`, which ignores every mutant that mutator makes on
-the line, so each must be equivalent; never `all`, never file-wide. The review names
-every suppression. See [mutation testing](docs/development/mutation-testing.md).
+A surviving or uncovered mutant on a changed line fails the pull request's `mutation pull request` check (#975), which
+names each by file, line and mutator; the builder fixes it before the review starts. Fix it with a test that fails on
+that mutant, or, only for an equivalent mutant (one that behaves exactly like the original for every input), with
+`// Stryker disable next-line <Mutator>: <why it is equivalent>`, which ignores every mutant that mutator makes on the
+line, so each must be equivalent; never `all`, never file-wide. A suppression with no reason, or naming no mutator, or file-wide (no `Stryker restore` below it), fails the check too. A Go
+mutant is suppressed by a row in its package's table in the mutation testing doc. A static survivor (#965) is listed
+and does not fail it. The comment lists every suppression with its reason. See
+[mutation testing](docs/development/mutation-testing.md).
 
 ## State survives the app's lifecycle
 

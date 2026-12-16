@@ -12,7 +12,7 @@ import {
   InvocationContext,
   type HttpResponseInit,
 } from '@azure/functions';
-import type { Alarm } from '@meatgeekv2/api-interfaces';
+import type { Alarm, Cook } from '@meatgeekv2/api-interfaces';
 
 import { principalFromRequest } from '../../shared/auth/principal';
 import { CooksRepository } from '../../shared/cosmos/cooks-repository';
@@ -23,10 +23,19 @@ import {
   FakeCooksContainer,
 } from '../../shared/cosmos/fake-cooks-container.testing';
 import { REQUEST_CHARGE_HEADER } from '../../shared/cosmos/request-charge';
-import { COOK_CHANGED, signalROutput } from '../signalr/envelope';
+import {
+  buildCookEnvelope,
+  COOK_CHANGED,
+  COOK_STOPPED,
+  signalROutput,
+  type SignalROutputMessage,
+} from '../signalr/envelope';
 import { storedCookRules } from './active-cook/active-cook';
 import {
+  notFoundRefusal,
+  runOwnerCookAction,
   runOwnerCookCommand,
+  type CommandApplied,
   type OwnerCookCommand,
   type OwnerCookCommandDeps,
 } from './owner-cook-command';
@@ -172,6 +181,7 @@ describe('runOwnerCookCommand (#950)', () => {
     const response = await h.run(undefined, null);
 
     expect(response.status).toBe(401);
+    expect(charge(response)).toBeNull();
     expect(h.cosmosCalls()).toBe(0);
     expect(h.outputs()).toEqual([undefined]);
   });
@@ -351,6 +361,200 @@ describe('runOwnerCookCommand (#950)', () => {
     // The Cook and Device reads; the failed write reports no charge of its own.
     expect(charge(response)).toBe(String(COOKS_READ_CHARGE + OWNERSHIP_CHARGE));
     expect(h.errors).toEqual(['testAcknowledge failed: cosmos_update_failed']);
+    expect(h.outputs()).toEqual([undefined]);
+  });
+});
+
+describe('runOwnerCookAction (#950): a command with its own write, as stop', () => {
+  const STOP_LIKE_CHARGE = 3;
+  const AFTER_CHARGE = 2;
+
+  /** A command declaring no 409 whose write answers `applied`. */
+  function action(applied: (cook: string) => CommandApplied) {
+    const calls: string[] = [];
+    return {
+      calls,
+      run: (h: Harness, principal?: string | null) =>
+        runOwnerCookAction(
+          {
+            operation: 'testStop',
+            validate: () => ({ ok: true, value: undefined }),
+            notActiveMessage: null,
+            failedMessage: 'Failed to test-stop',
+            failureClass: 'cosmos_test_failed',
+            apply: async ({ cookId, input }) => {
+              calls.push(`${cookId}:${String(input)}`);
+              return applied(cookId);
+            },
+          },
+          requestFor({ cookId: COOK_ID }, principal),
+          h.context(),
+          h.deps
+        ),
+    };
+  }
+
+  const completed: Cook = {
+    id: COOK_ID,
+    userId: USER_ID,
+    deviceId: 'smoker-1',
+    name: 'Weekend Brisket',
+    status: 'completed',
+    startTime: '2026-12-01T17:00:00.000Z',
+    endTime: NOW,
+  };
+  const message: SignalROutputMessage = {
+    target: COOK_STOPPED,
+    userId: USER_ID,
+    arguments: [buildCookEnvelope(COOK_STOPPED, completed, 'corr-950')],
+  };
+
+  it('runs on a Cook that is not running when its 409 message is null', async () => {
+    const h = new Harness();
+    h.seed({ status: 'completed' });
+    const stop = action(() => ({ outcome: 'alreadyCompleted', requestCharge: 0, cook: completed }));
+
+    const response = await stop.run(h);
+
+    expect(response.status).toBe(200);
+    expect(response.jsonBody).toBe(completed);
+    expect(stop.calls).toEqual([`${COOK_ID}:undefined`]);
+    expect(h.outputs()).toEqual([undefined]);
+    expect(h.logs).toEqual([
+      `testStop outcome=alreadyCompleted requestCharge=${COOKS_READ_CHARGE + OWNERSHIP_CHARGE}`,
+    ]);
+  });
+
+  it('still runs the checks before the write: 401, 404 and 403 never reach it', async () => {
+    const stop = action(() => ({ outcome: 'stopped', requestCharge: 0, cook: completed }));
+    const unauthenticated = new Harness();
+    unauthenticated.seed();
+    const missing = new Harness();
+    const foreign = new Harness();
+    foreign.seed();
+    foreign.ownership = 'foreign';
+
+    const statuses = [
+      (await stop.run(unauthenticated, null)).status,
+      (await stop.run(missing)).status,
+      (await stop.run(foreign)).status,
+    ];
+
+    expect(statuses).toEqual([401, 404, 403]);
+    expect(stop.calls).toEqual([]);
+  });
+
+  it("answers the write's refusal with every charge, and sends nothing", async () => {
+    const h = new Harness();
+    h.seed();
+    const context = h.context();
+    const stop = action(() => ({
+      outcome: 'gone',
+      requestCharge: STOP_LIKE_CHARGE,
+      refusal: notFoundRefusal('Cook not found', context),
+    }));
+
+    const response = await stop.run(h);
+
+    expect(response.status).toBe(404);
+    expect(response.jsonBody).toEqual({
+      error: 'NOT_FOUND',
+      message: 'Cook not found',
+      requestId: 'inv-950',
+    });
+    expect(charge(response)).toBe(String(COOKS_READ_CHARGE + OWNERSHIP_CHARGE + STOP_LIKE_CHARGE));
+    expect(h.outputs()).toEqual([undefined, undefined]);
+  });
+
+  it("sets the write's messages, then runs the after-apply step and adds its charge", async () => {
+    const h = new Harness();
+    h.seed();
+    const seenAtAfter: unknown[] = [];
+    const stop = action(() => ({
+      outcome: 'stopped',
+      requestCharge: STOP_LIKE_CHARGE,
+      cook: completed,
+      messages: [message],
+      afterApply: async () => {
+        seenAtAfter.push(...h.outputs());
+        return { requestCharge: AFTER_CHARGE };
+      },
+    }));
+
+    const response = await stop.run(h);
+
+    expect(response.status).toBe(200);
+    expect(response.jsonBody).toBe(completed);
+    expect(seenAtAfter).toEqual([[message]]);
+    expect(charge(response)).toBe(
+      String(COOKS_READ_CHARGE + OWNERSHIP_CHARGE + STOP_LIKE_CHARGE + AFTER_CHARGE)
+    );
+  });
+
+  it("answers the after-apply step's refusal with every charge, the messages still sent", async () => {
+    const h = new Harness();
+    h.seed();
+    const stop = action(() => ({
+      outcome: 'stopped',
+      requestCharge: STOP_LIKE_CHARGE,
+      cook: completed,
+      messages: [message],
+      afterApply: async () => ({
+        requestCharge: AFTER_CHARGE,
+        refusal: { status: 503, body: { error: 'DEVICE_TWIN_UPDATE_FAILED' } },
+      }),
+    }));
+
+    const response = await stop.run(h);
+
+    expect(response.status).toBe(503);
+    expect(response.jsonBody).toEqual({ error: 'DEVICE_TWIN_UPDATE_FAILED' });
+    expect(charge(response)).toBe(
+      String(COOKS_READ_CHARGE + OWNERSHIP_CHARGE + STOP_LIKE_CHARGE + AFTER_CHARGE)
+    );
+    expect(h.outputs()).toEqual([[message]]);
+  });
+
+  it("is 500 with the command's message and failure class when the Device read throws", async () => {
+    const h = new Harness();
+    h.seed();
+    h.deps.getDeviceOwnership = async () => {
+      throw new Error('https://secret-account.documents.azure.com failed');
+    };
+    const stop = action(() => ({ outcome: 'stopped', requestCharge: 0, cook: completed }));
+
+    const response = await stop.run(h);
+
+    expect(response.status).toBe(500);
+    expect(response.jsonBody).toEqual({
+      error: 'INTERNAL_SERVER_ERROR',
+      message: 'Failed to test-stop',
+      requestId: 'inv-950',
+    });
+    expect(charge(response)).toBe(String(COOKS_READ_CHARGE));
+    expect(h.errors).toEqual(['testStop failed: cosmos_test_failed']);
+    expect(stop.calls).toEqual([]);
+    expect(h.outputs()).toEqual([undefined]);
+  });
+
+  it('is 500 with no charge header when the Cook read throws without a charge', async () => {
+    const h = new Harness();
+    const repository = h.repository;
+    h.deps.getRepository = () => ({
+      getCook: async () => {
+        throw new Error('credential unavailable');
+      },
+      updateActiveCook: (...args) => repository.updateActiveCook(...args),
+    });
+    const stop = action(() => ({ outcome: 'stopped', requestCharge: 0, cook: completed }));
+
+    const response = await stop.run(h);
+
+    expect(response.status).toBe(500);
+    expect(response.jsonBody).toMatchObject({ message: 'Failed to test-stop' });
+    expect(charge(response)).toBeNull();
+    expect(h.ownershipReads).toBe(0);
+    expect(stop.calls).toEqual([]);
     expect(h.outputs()).toEqual([undefined]);
   });
 });

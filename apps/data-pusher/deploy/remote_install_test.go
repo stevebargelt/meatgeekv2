@@ -1273,6 +1273,11 @@ func TestUnits(t *testing.T) {
 	if c := string(mustRead(t, "meatgeek-controller.service")); !strings.Contains(c, "\nExecStart=/usr/local/bin/meatgeek-controller\n") {
 		t.Errorf("meatgeek-controller.service: wrong ExecStart")
 	}
+	// The controller saves the Device's temperature unit in STATE_DIRECTORY,
+	// which StateDirectory= sets (internal/unitstore, #1009).
+	if c := string(mustRead(t, "meatgeek-controller.service")); !strings.Contains(c, "\nStateDirectory=meatgeek-controller\n") {
+		t.Errorf("meatgeek-controller.service lacks StateDirectory=meatgeek-controller")
+	}
 	rules := string(mustRead(t, "99-meatgeek.rules"))
 	for _, want := range []string{`KERNEL=="spidev*", GROUP="meatgeek", MODE="0660"`, `KERNEL=="i2c-[0-9]*", GROUP="meatgeek", MODE="0660"`} {
 		if !strings.Contains(rules, want) {

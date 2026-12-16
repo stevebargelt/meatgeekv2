@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/stevebargelt/meatgeekv2/apps/device-controller/internal/deviceapi"
+	"github.com/stevebargelt/meatgeekv2/apps/device-controller/internal/tempunit"
 )
 
 // window returns n copies of r.
@@ -143,7 +144,7 @@ func TestValidThenInvalidReportsNull(t *testing.T) {
 	if !strings.Contains(string(b), `"food3Temp":null`) {
 		t.Fatalf("second window: want food3Temp null, got %s", b)
 	}
-	if got := Format("Food3", temps.Food3Temp); got != "Food3 unplg" {
+	if got := Format("Food3", temps.Food3Temp, tempunit.Fahrenheit); got != "Food3 unplg" {
 		t.Fatalf("second window LCD = %q, want %q", got, "Food3 unplg")
 	}
 }
@@ -177,7 +178,7 @@ func TestFormatCell(t *testing.T) {
 		{math.Inf(-1), "Food1 ---"},
 	}
 	for _, tc := range tests {
-		got := FormatCell("Food1", tc.temp)
+		got := FormatCell("Food1", tc.temp, tempunit.Fahrenheit)
 		if got != tc.want {
 			t.Errorf("FormatCell(%v) = %q, want %q", tc.temp, got, tc.want)
 		}
@@ -201,8 +202,51 @@ func TestFormat(t *testing.T) {
 		{math.Inf(1), "Food1 unplg"},
 	}
 	for _, tc := range tests {
-		if got := Format("Food1", tc.temp); got != tc.want {
+		if got := Format("Food1", tc.temp, tempunit.Fahrenheit); got != tc.want {
 			t.Errorf("Format(%v) = %q, want %q", tc.temp, got, tc.want)
+		}
+	}
+}
+
+// In Celsius the same reading converts before it rounds, and the unit letter
+// is C: the Device's unit, never an assumed °F (#1009).
+func TestFormat_Celsius(t *testing.T) {
+	tests := []struct {
+		temp float64
+		want string
+	}{
+		{225.4, "Food1 107 C"}, // 107.44
+		{212, "Food1 100 C"},
+		{32, "Food1 0 C"},
+		{31.5, "Food1 0 C"}, // -0.28 rounds to 0, not "-0"
+		{-40, "Food1 -40 C"},
+		{800, "Food1 427 C"},
+		{math.NaN(), "Food1 unplg"},
+	}
+	for _, tc := range tests {
+		if got := Format("Food1", tc.temp, tempunit.Celsius); got != tc.want {
+			t.Errorf("Format(%v, tempunit.Celsius) = %q, want %q", tc.temp, got, tc.want)
+		}
+	}
+}
+
+func TestFormatCell_Celsius(t *testing.T) {
+	tests := []struct {
+		temp float64
+		want string
+	}{
+		{225.4, "Food1 107"},
+		{800, "Food1 427"},
+		{-40, "Food1 -40"},
+		{math.Inf(1), "Food1 ---"},
+	}
+	for _, tc := range tests {
+		got := FormatCell("Food1", tc.temp, tempunit.Celsius)
+		if got != tc.want {
+			t.Errorf("FormatCell(%v, tempunit.Celsius) = %q, want %q", tc.temp, got, tc.want)
+		}
+		if len(got) > 9 {
+			t.Errorf("FormatCell(%v, tempunit.Celsius) = %q is %d characters, want at most 9", tc.temp, got, len(got))
 		}
 	}
 }

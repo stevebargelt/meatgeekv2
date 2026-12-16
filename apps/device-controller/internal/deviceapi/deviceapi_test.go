@@ -33,6 +33,7 @@ import (
 	"gobot.io/x/gobot/v2/api"
 
 	"github.com/stevebargelt/meatgeekv2/apps/device-controller/internal/redmetrics"
+	"github.com/stevebargelt/meatgeekv2/apps/device-controller/internal/tempunit"
 )
 
 // goldenFile is shared with the data-pusher's contract test.
@@ -43,6 +44,7 @@ var update = flag.Bool("update", false, "rewrite the golden file from the contro
 const (
 	statusPath = "/api/robots/MeatGeekBot/commands/get_status"
 	tempsPath  = "/api/robots/MeatGeekBot/commands/get_temps"
+	unitPath   = "/api/robots/MeatGeekBot/commands/set_temperature_unit"
 )
 
 // fixedSource is a StatusSource with fixed temperatures: what the owner's Pi
@@ -95,8 +97,17 @@ func newHandler(t *testing.T, extra func(*gobot.Robot)) http.Handler {
 
 func newHandlerWith(t *testing.T, extra func(*gobot.Robot), cfg Config) http.Handler {
 	t.Helper()
+	return newHandlerUnit(t, ignoreUnit, extra, cfg)
+}
+
+// ignoreUnit is a set_temperature_unit setter for tests about other commands.
+func ignoreUnit(tempunit.Unit) error { return nil }
+
+// newHandlerUnit is newHandlerWith with the robot's unit setter.
+func newHandlerUnit(t *testing.T, setUnit func(tempunit.Unit) error, extra func(*gobot.Robot), cfg Config) http.Handler {
+	t.Helper()
 	manager := gobot.NewManager()
-	robot := NewRobot(fixedSource{}, nil, nil, nil)
+	robot := NewRobot(fixedSource{}, setUnit, nil, nil, nil)
 	if extra != nil {
 		extra(robot)
 	}
@@ -165,7 +176,7 @@ func readGolden(t *testing.T) string {
 // fails and the workaround can go.
 func TestUnpatchedGobotAPI_DropsBodylessGET(t *testing.T) {
 	manager := gobot.NewManager()
-	manager.AddRobot(NewRobot(fixedSource{}, nil, nil, nil))
+	manager.AddRobot(NewRobot(fixedSource{}, ignoreUnit, nil, nil, nil))
 	raw := api.NewAPI(manager)
 	raw.AddC3PIORoutes()
 	srv := serve(t, raw)
@@ -368,5 +379,48 @@ func TestNewHandler_MetricsCountRequestsAndRecovered500s(t *testing.T) {
 	}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("request counts = %v, want %v", got, want)
+	}
+}
+
+// set_temperature_unit tells the displays the Device's unit (#1009): the
+// contract's TemperatureUnit, as the data-pusher will post it. NewRobot
+// registers it, so main.go's robot and the mock controller's both serve it.
+func TestSetTemperatureUnit(t *testing.T) {
+	var got []tempunit.Unit
+	srv := serve(t, newHandlerUnit(t, func(u tempunit.Unit) error { got = append(got, u); return nil }, nil, Config{}))
+	post := func(body string) string {
+		req, err := http.NewRequest("POST", srv.URL+unitPath, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		code, resp, _ := do(t, srv, req)
+		if code != http.StatusOK {
+			t.Fatalf("set_temperature_unit %s: status %d, body %q", body, code, resp)
+		}
+		return resp
+	}
+	if resp := post(`{"temperatureUnit":"celsius"}`); resp != `{"result":"{\"temperatureUnit\":\"celsius\"}"}` {
+		t.Errorf("celsius: body %s", resp)
+	}
+	for _, bad := range []string{`{"temperatureUnit":"kelvin"}`, `{"temperatureUnit":1}`, `{}`} {
+		if resp := post(bad); !strings.Contains(resp, `\"error\"`) {
+			t.Errorf("%s: body %s; want an error", bad, resp)
+		}
+	}
+	if len(got) != 1 || got[0] != tempunit.Celsius {
+		t.Errorf("setter got %v; want only celsius", got)
+	}
+}
+
+// A unit the controller could not save is still shown; the answer says so.
+func TestSetTemperatureUnit_SaveFailed(t *testing.T) {
+	srv := serve(t, newHandlerUnit(t, func(tempunit.Unit) error { return errors.New("read-only file system") }, nil, Config{}))
+	req, err := http.NewRequest("POST", srv.URL+unitPath, strings.NewReader(`{"temperatureUnit":"fahrenheit"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, resp, _ := do(t, srv, req)
+	if want := `{"result":"{\"saved\":false,\"temperatureUnit\":\"fahrenheit\"}"}`; resp != want {
+		t.Errorf("body %s; want %s", resp, want)
 	}
 }

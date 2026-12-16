@@ -509,6 +509,12 @@ other failure fails at once. The test is allowed 10 minutes, and the
 `ui-tests` job's summary counts its `starved: retried once` activities (the
 step fails, and calls the count unknown, when it cannot read a UI test's
 activities).
+The long press on a Notification in Notification Center is tried again once
+when it fails in one of two ways (`PressFailure`): the Notification moved
+(`hit point`, #905), or it was no longer there when the press looked it up
+again (`No matches found`, #944; the press then queries it again and opens
+Notification Center again when it is not listed). Each records a `press
+retried once` activity; any other failure of the press fails at once.
 Delivery by APNs and how a Focus shows a Notification are Apple's, not
 tested.
 
@@ -715,10 +721,13 @@ SignalR (HAR-167). It ports the web app's `apps/web/src/live`: `hub.ts`,
   leaves no gap in the chart and no stale cook. A catch-up cook read that
   fails keeps the cook on screen. The badge (#297) is the Device's state and its latest Reading's
   age, as on the Devices list: "Live · last Reading 3 s ago" while the shown
-  reading is at most 3 × the device's `pollingInterval` old (30 s when unset);
-  otherwise "Online · …" or "Offline · …" from the Device's `liveness` as
-  `GET /devices` last said it, or "Status unknown · …" when that said Live or
-  nothing. While connected and not Live, the panel re-reads the devices every
+  reading is at most the Live window old: the contract's `LiveWindowIntervals`
+  (3, read from the bundled spec as `LivePanelModel.liveWindowIntervals`, #957)
+  × the device's `pollingInterval` (30 s when unset); otherwise "Online · …"
+  or "Offline · …" from the Device's `liveness` as `GET /devices` last said
+  it, or "Status unknown · …" when that said Live or nothing. `MeatGeekKitTests`
+  run the panel over every row of the shared table of Device state cases
+  (`libs/api-specs/device-state/cases.json`). While connected and not Live, the panel re-reads the devices every
   30 s for it. "Connecting…", "Reconnecting…" and "Sign in again" are the
   app's own connection. The view re-reads the panel every second
   (`TimelineView`), so the age advances without a new message. `cook_stopped`

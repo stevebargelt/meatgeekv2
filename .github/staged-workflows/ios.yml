@@ -21,7 +21,8 @@ name: iOS
 #
 # #907: a pull request from a branch of this repository that changes the live
 # iOS proof (apps/ios/MeatGeekLiveUITests/, apps/ios/scripts/run-live-proof.sh,
-# its helpers apps/ios/scripts/{api-warm,sign-in-metrics}.mjs (#936),
+# its helpers apps/ios/scripts/{api-warm,sign-in-metrics}.mjs (#932, #936),
+# the Device driver libs/live-proofs/ (#1015),
 # .github/workflows/ios-live-proof.yml)
 # runs that proof on its branch: the `live-proof` job dispatches
 # ios-live-proof.yml from main with ref=<branch>, waits for that run and
@@ -81,7 +82,7 @@ jobs:
           # #916: the two scripts the macOS jobs run are iOS paths too.
           IOS_PATHS: '^(apps/ios/|libs/api-specs/spec/|\.github/workflows/ios\.yml$|\.github/scripts/ios-(check-targets|pick-simulator)\.sh$)'
           # #907: the live proof's paths, ios-live-proof.yml's push paths.
-          LIVE_PROOF_PATHS: '^(apps/ios/MeatGeekLiveUITests/|apps/ios/scripts/run-live-proof\.sh$|apps/ios/scripts/(api-warm|sign-in-metrics)\.mjs$|\.github/workflows/ios-live-proof\.yml$)'
+          LIVE_PROOF_PATHS: '^(apps/ios/MeatGeekLiveUITests/|apps/ios/scripts/run-live-proof\.sh$|apps/ios/scripts/(api-warm|sign-in-metrics)\.mjs$|libs/live-proofs/|\.github/workflows/ios-live-proof\.yml$)'
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
           REPO: ${{ github.repository }}
         run: |

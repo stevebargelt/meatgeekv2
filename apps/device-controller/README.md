@@ -7,7 +7,7 @@ The hardware interface component of the MeatGeek V2 system, running on Raspberry
 This Go application interfaces directly with hardware components to:
 
 - Read temperatures from 5 RTD sensors (1 Smoker Probe + 4 food probes)
-- Display real-time temperatures on an LCD
+- Display real-time temperatures on an OLED, an LCD, or both
 - Provide HTTP API endpoints for temperature data
 - Support the existing MeatGeek V1 functionality while integrating with the V2 cloud system
 
@@ -16,19 +16,25 @@ This Go application interfaces directly with hardware components to:
 - **Raspberry Pi**: Main computing platform
 - **MCP3008 ADC**: Analog-to-digital converter for RTD sensors
 - **RTD Sensors**: 5 resistance temperature detectors
-- **LCD Display**: Local temperature readouts
+- **Displays** (I2C bus 1, either or both, or none): the 2.42" 128 × 64 SSD1309 OLED on the
+  HAT's display header J8, and the 20 × 4 LCD; see [Displays](#displays)
 - **GPIO Pins**: Hardware control interface
 
 ## API Endpoints
 
-The API is gobot's HTTP API on port 3000. The two commands the data-pusher
+The API is gobot's HTTP API on port 3000. The commands the data-pusher
 and you care about:
 
 - `GET /api/robots/MeatGeekBot/commands/get_status` - Complete device status
 - `GET /api/robots/MeatGeekBot/commands/get_temps` - Temperature readings only
+- `POST /api/robots/MeatGeekBot/commands/set_temperature_unit` with
+  `{"temperatureUnit":"celsius"}` - the unit the displays show; see
+  [Temperature unit](#temperature-unit). get_status stays in Fahrenheit.
 
-Both answer `GET` (or `POST`) with `{"result": "<JSON string>"}`; the result is
-a JSON-encoded string, not an object. **A request body is optional.** gobot
+Each answers `GET` (or `POST`) with `{"result": "<JSON string>"}`; the result is
+a JSON-encoded string, not an object. **A request body is optional** for
+get_status and get_temps; set_temperature_unit needs one, and answers
+`{"result":"{\"error\":…}"}` without one. gobot
 reads the body as the command's parameters and panics on an empty one, so the
 controller supplies `{}` when a command request has none; the data-pusher sends
 a plain `GET` with no body. Sending `{}` yourself works too. A panic in any
@@ -40,8 +46,9 @@ curl http://localhost:3000/api/robots/MeatGeekBot/commands/get_status
 ```
 
 The routes, commands and middleware live in `internal/deviceapi`, so the real
-HTTP surface runs in tests without hardware. `main.go` only adds the ADC, LCD
-and work loop.
+HTTP surface runs in tests without hardware. The probe loop lives in
+`internal/controller` and the displays in `internal/display`, so they run in
+tests with a fake ADC and fake displays; `main.go` only adds the hardware.
 
 ### Contract test
 
@@ -171,6 +178,89 @@ The controller parses one command-line flag:
 
 Telemetry is configured from the environment (`OTEL_EXPORTER_OTLP_ENDPOINT`),
 not from flags.
+
+## Displays
+
+Every 5 s window the controller shows the five Ports on whichever displays
+answered at start (`internal/display`). With none it runs exactly the same:
+a missing display is one `display not found` line at start, never an error.
+A display plugged in after start is not looked for: restart the controller
+(`sudo systemctl restart meatgeek-controller`) to drive it. A display that
+stops answering mid-run is one `display stopped answering` line (and one
+`display answering again` if it comes back), never one per frame,
+and the probe loop carries on. A display is redrawn at most once a second, and
+only when its text changed.
+
+Both use the probe text rules of `internal/rtd`: a Port with no reading shows
+`unplg` on the Smoker line and `---` in a Food cell.
+
+### Temperature unit
+
+The displays show temperatures in the Device's unit (`temperatureUnit`, a cloud
+setting), never an assumed °F (#1009). Readings are still measured, logged and
+served by get_status in Fahrenheit. The controller is told the unit by
+`set_temperature_unit` (the contract's `fahrenheit` or `celsius`; any other
+value answers `{"result":"{\"error\":…}"}`, still `200`, and changes nothing) and saves it in
+`$STATE_DIRECTORY/temperature-unit` (`/var/lib/meatgeek-controller`, from the
+unit file's `StateDirectory=`). Until it is told this run, it shows:
+
+| Known                         | OLED status line | LCD Smoker row      |
+| ----------------------------- | ---------------- | ------------------- |
+| told this run                 | (none)           | `Smoker 107 C`      |
+| saved from an earlier run     | `C last known`   | `Smoker 107 C last` |
+| never told (or no saved file) | `F default`      | `Smoker 225 F dflt` |
+
+With no Smoker reading both displays still name the unit the Food Ports are in:
+the LCD row says `Smoker unplg C` when told, `Smoker unplg C last` or
+`Smoker unplg F dflt` when not, and a told unit's OLED status line is just
+the letter, `C`.
+The data-pusher tells it: it reads the twin's desired `temperatureUnit` (which
+the API writes on a claim and on every change of the Device) on each connect
+and patch, and POSTs it here, retrying until the controller answers, then
+again every minute so a restarted controller is told. The controller logs
+`set_temperature_unit: the displays show the Device's unit` only when what the
+displays show changes, not for a unit told again; see
+[the data-pusher's temperature unit](../data-pusher/README.md#temperature-unit).
+
+### The OLED on J8
+
+A 2.42" 128 × 64 OLED with an SSD1309 controller, I2C version (4 pins). The
+SSD1309 takes the SSD1306 command set at 128 × 64, so the controller drives it
+with Gobot's SSD1306 I2C driver at `0x3C`, or `0x3D` if nothing answers there
+(the address jumper on some boards). The frame:
+
+```text
+S 225 F          the Smoker, 3× (21 px tall)
+F default        the unit's status line, 1× (7 px): blank when told this run, or just the letter when the Smoker is unplugged
+1 161      2 99  Food 1 and 2, 2× (14 px tall)
+3 -40     4 ---  Food 3 and 4
+```
+
+`internal/display/testdata/*.txt` are the golden frames, one character per
+pixel; `go test ./internal/display -update` rewrites them after a deliberate
+layout change.
+
+Wiring, with the Pi off. Match each wire **by name**, not by position: J8's
+silkscreen reads **GND VCC SDA SCL** (pins 1 to 4), and these modules often
+print **GND VCC SCL SDA**, so a straight 4-pin cable swaps SDA and SCL.
+
+| J8 pin | J8 label | OLED pin |
+| ------ | -------- | -------- |
+| 1      | GND      | GND      |
+| 2      | VCC      | VCC      |
+| 3      | SDA      | SDA      |
+| 4      | SCL      | SCL      |
+
+J8's VCC comes only from jumper JP1: put the cap on the **3V3** end (pins 2–3).
+With no cap the display gets no power. `i2cdetect -y 1` on the Pi then shows
+`3c` (or `3d`); the controller's start logs `display found` with
+`"display":"oled 0x3C"`.
+
+### The LCD
+
+The 20 × 4 LCD behind a PCF8574 backpack at `0x27` shows Food 1 and 2, Food 3
+and 4, the Smoker, and the date and time to the minute. It can share the bus
+with the OLED.
 
 ## Integration with MeatGeek V2
 

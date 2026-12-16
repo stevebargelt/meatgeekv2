@@ -1,6 +1,7 @@
 // Package deviceapi is the device-controller's HTTP surface: the gobot robot
-// with its get_status and get_temps commands, the gobot API that serves them,
-// and the middleware that keeps that API answering.
+// with its get_status, get_temps and set_temperature_unit commands, the
+// gobot API that serves them, and the middleware that keeps that API
+// answering.
 //
 // It is out of main so the real HTTP surface runs in tests without hardware
 // (HAR-148). main builds the robot with the hardware connections, devices and
@@ -33,6 +34,7 @@ import (
 
 	"github.com/stevebargelt/meatgeekv2/apps/device-controller/internal/httptrace"
 	"github.com/stevebargelt/meatgeekv2/apps/device-controller/internal/redmetrics"
+	"github.com/stevebargelt/meatgeekv2/apps/device-controller/internal/tempunit"
 )
 
 const (
@@ -46,10 +48,12 @@ const (
 )
 
 // NewRobot builds the MeatGeekBot robot with the get_status and get_temps
-// commands, both reading src. connections, devices and work are the hardware
-// (nil in tests).
-func NewRobot(src StatusSource, connections []gobot.Connection, devices []gobot.Device, work func()) *gobot.Robot {
+// commands, both reading src, and set_temperature_unit, which hands the
+// Device's unit to setUnit (#1009; see addUnitCommand). connections, devices
+// and work are the hardware (nil in tests).
+func NewRobot(src StatusSource, setUnit func(tempunit.Unit) error, connections []gobot.Connection, devices []gobot.Device, work func()) *gobot.Robot {
 	robot := gobot.NewRobot(RobotName, connections, devices, work)
+	addUnitCommand(robot, setUnit)
 
 	robot.AddCommand("get_temps", func(map[string]interface{}) interface{} {
 		res, err := json.Marshal(src.Status().Temps)

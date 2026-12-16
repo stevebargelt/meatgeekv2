@@ -69,8 +69,10 @@ model {
         description '''
           Reads the five RTD sensors (the Smoker Probe and four food probes) every 10 ms; every 5 s it
           averages the latest 100 samples of each (about 1 s), and serves the current status on a
-          local HTTP API. At startup it writes a fixed banner to a 20x4 I2C LCD, then every 5 s rewrites it with the four probes, the Smoker Probe,
-          and the time. Its OpenTelemetry Go
+          local HTTP API. Every 5 s it shows the five probes on whichever I2C displays answered
+          at start (internal/display, #1006): the 2.42" 128x64 SSD1309 OLED on the HAT's J8 (0x3C or 0x3D, through
+          Gobot's SSD1306 driver), the 20x4 LCD (0x27) with the time added, both, or neither; a display that is
+          missing or stops answering is logged once and never stops the probe loop. Its OpenTelemetry Go
           SDK samples every span (AlwaysSample), records RED metrics (HTTP requests, probe reads)
           and exports only when
           OTEL_EXPORTER_OTLP_ENDPOINT is set. The HTTP API (internal/deviceapi, HAR-148)
@@ -80,7 +82,7 @@ model {
           libs/api-interfaces/test-vectors/controller-get-status.json, which the pusher also
           parses. RTD validity (internal/rtd, HAR-151): a window (the latest 100 samples) yields a temperature only
           if every sample is non-zero and inside the Pt1000 range for -40 to 800 °F (about 842.7
-          to 2,562.4 Ω); otherwise the probe has no reading (null, and unplg on the LCD), and a
+          to 2,562.4 Ω); otherwise the probe has no reading (null, and unplg or --- on the displays), and a
           previous value is never kept.
         '''
         link https://github.com/stevebargelt/meatgeekv2/tree/main/apps/device-controller 'Source'
@@ -199,6 +201,10 @@ model {
       pusher.collector -> controller 'GET get_status, every 5 s' {
         technology 'HTTP, local'
         description 'GET /api/robots/MeatGeekBot/commands/get_status on DEVICE_URL (default http://localhost:3000).'
+      }
+      pusher.twin -> controller 'POST set_temperature_unit' {
+        technology 'HTTP, local'
+        description 'The twin desired temperatureUnit (fahrenheit or celsius), read on every connect and desired patch that carries it, POSTed by internal/unitsync to /api/robots/MeatGeekBot/commands/set_temperature_unit on DEVICE_URL, so the displays show the Device unit (#1009). Sent again after 1 s, doubling to 30 s, until the controller answers naming it; a newer unit is sent at once; a confirmed unit is told again every minute, for a controller that restarted.'
       }
 
       updater = app 'update agent' {
@@ -873,9 +879,9 @@ model {
     }
     // Claiming a device proves possession through the twin (HAR-130, HAR-133).
     // The GETs read each device's connection from it (HAR-143).
-    cloud.api.devices -> cloud.ingest.iothub 'GET reads connectionState, lastActivityTime and the reported $lastUpdated; claim reads the twin claim hash and sets desired claim properties' {
+    cloud.api.devices -> cloud.ingest.iothub 'GET reads connectionState, lastActivityTime and the reported $lastUpdated; claim reads the twin claim hash and sets desired claim properties; PATCH and claim set desired temperatureUnit' {
       technology 'IoT Hub service REST, managed identity (IoT Hub Twin Contributor)'
-      description 'GET /devices and GET /devices/{id} (HAR-143) read the twin of each device, one GET /twins/{id} per device and at most 8 at once (never an IoT Hub query), for its top-level connectionState (Connected / Disconnected), returned as connection.state, and for connection.lastActivityAt the later of its top-level lastActivityTime (0001-01-01 means never) and properties.reported.$metadata.$lastUpdated, when the device last wrote its reported properties (lastActivityTime alone did not move when an MQTT device synced its twin); never stored; a twin that cannot be read (404, a failure, the 10 s timeout) makes that device unknown and never fails the request; the reads together get 3 s, after which a device still unread is unknown and the request answers without waiting for it (#806); the summary log line carries counts, and each failed or timed-out read logs its device id and a fixed code (the DeviceTwinError code or timeout), never the text of the error. POST /devices/claim reads the twin and compares the reported claimCodeHash (written only by the device, with its own credential) to the hash of the submitted code, in constant time, and checks reported claimGeneration against desired and claimExpiresAt against the clock. It then patches desired claimConsumedCodeHash and claimClaimantHash under the read etag (If-Match), before the Cosmos create, so a code is single-use under concurrency; a 412 re-reads once. A twin read or write failure answers 503 DEVICE_TWIN_UPDATE_FAILED; every refusal is the same 403 CLAIM_REFUSED. Release (DELETE /devices/{id}, HAR-136) reads the twin and patches desired claimGeneration to its value + 1 and claimClaimantHash to null under If-Match (a 412 re-reads once), keeping claimConsumedCodeHash, before the document is deleted, so the device mints a fresh code and the old one can never claim again; a device with no twin (IoT Hub 404) skips it, and any other twin failure answers 503 DEVICE_TWIN_UPDATE_FAILED with the document kept.'
+      description 'GET /devices and GET /devices/{id} (HAR-143) read the twin of each device, one GET /twins/{id} per device and at most 8 at once (never an IoT Hub query), for its top-level connectionState (Connected / Disconnected), returned as connection.state, and for connection.lastActivityAt the later of its top-level lastActivityTime (0001-01-01 means never) and properties.reported.$metadata.$lastUpdated, when the device last wrote its reported properties (lastActivityTime alone did not move when an MQTT device synced its twin); never stored; a twin that cannot be read (404, a failure, the 10 s timeout) makes that device unknown and never fails the request; the reads together get 3 s, after which a device still unread is unknown and the request answers without waiting for it (#806); the summary log line carries counts, and each failed or timed-out read logs its device id and a fixed code (the DeviceTwinError code or timeout), never the text of the error. POST /devices/claim reads the twin and compares the reported claimCodeHash (written only by the device, with its own credential) to the hash of the submitted code, in constant time, and checks reported claimGeneration against desired and claimExpiresAt against the clock. It then patches desired claimConsumedCodeHash and claimClaimantHash under the read etag (If-Match), before the Cosmos create, so a code is single-use under concurrency; a 412 re-reads once. A twin read or write failure answers 503 DEVICE_TWIN_UPDATE_FAILED; every refusal is the same 403 CLAIM_REFUSED. Release (DELETE /devices/{id}, HAR-136) reads the twin and patches desired claimGeneration to its value + 1 and claimClaimantHash to null under If-Match (a 412 re-reads once), keeping claimConsumedCodeHash, before the document is deleted, so the device mints a fresh code and the old one can never claim again; a device with no twin (IoT Hub 404) skips it, and any other twin failure answers 503 DEVICE_TWIN_UPDATE_FAILED with the document kept. After PATCH /devices/{id} (200) and a claim (201 or 200) the unit of the stored Device (configuration.temperatureUnit, else fahrenheit) is copied to desired temperatureUnit under the read etag (If-Match, a 412 re-reads, up to 3 attempts), with no PATCH when the twin already names it (#1009); it then reads the Device back from Cosmos and, when a newer PATCH stored another unit meanwhile, writes that one, up to 3 rounds; a twin or read-back failure there is logged as deviceUnitTwin failed with its fixed code and never changes the answer.'
     }
     cloud.ingest.iothub -> edge.pusher.twin 'desired properties' {
       description 'Read in full on every connect and patched on every change, so a Pi that was offline when the cook started gets it on reconnect.'
@@ -1277,10 +1283,11 @@ model {
       #live
       technology '.github/workflows/mutation.yml, StrykerJS, Gremlins'
       description '''
-        A review signal, never a gate (#413, #417): no required check waits on it. On a pull
-        request that changes `apps/api/src`, `apps/web/src` or a Go file of the data-pusher or the
-        device-controller, it mutates only the changed lines and posts or updates one comment
-        listing the uncovered and surviving mutants. Nightly at 06:47 UTC and by hand, each whole
+        On every pull request, a gate on changed lines (#413, #417, #975): it mutates only the
+        lines the pull request changes in `apps/api/src`, `apps/web/src` or a Go file of the
+        data-pusher or the device-controller, fails on a surviving or uncovered mutant with no
+        suppression that gives its reason, passes with nothing to mutate, and posts or updates one
+        comment listing the mutants and which ones fail. Nightly at 06:47 UTC and by hand, each whole
         TypeScript project, incrementally, and uploads the StrykerJS reports. The repository
         variable `MUTATION_TESTING_DISABLED` turns it off.
       '''

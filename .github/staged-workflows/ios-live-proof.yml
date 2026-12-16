@@ -45,6 +45,8 @@ on:
     # 09:17 UTC daily. Off the hour, as GitHub asks; GitHub may start it late.
     - cron: '17 9 * * *'
   # The proof's own files: a merge that changes them is proven on main at once.
+  # libs/live-proofs (#1015): run-live-proof.sh drives simdevice through its
+  # Device driver CLI, bin/device-driver.cjs.
   push:
     branches: [main]
     paths:
@@ -54,6 +56,7 @@ on:
       # sign-in metrics step below. live-activity-push.mjs is a hand tool.
       - 'apps/ios/scripts/api-warm.mjs'
       - 'apps/ios/scripts/sign-in-metrics.mjs'
+      - 'libs/live-proofs/**'
       - '.github/workflows/ios-live-proof.yml'
   workflow_dispatch:
     inputs:

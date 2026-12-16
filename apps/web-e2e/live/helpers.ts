@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { createGuardrails, generateSync } from 'otplib';
-import { poll } from '@meatgeekv2/live-proofs';
+import { DIP_SMOKER_F, maskClaimCodes, poll, type DeviceCredential } from '@meatgeekv2/live-proofs';
 
 /**
  * The pure parts of the live browser proof (HAR-99): reading its inputs, the
@@ -30,31 +30,6 @@ export const REQUIRED_VARIABLES = [
   'ACCEPTANCE_SIMDEVICE_BIN',
 ] as const;
 
-/** How simdevice gets the web device: its DPS identity. */
-export interface SimDeviceCredential {
-  readonly idScope: string;
-  readonly endpoint: string | undefined;
-  readonly deviceId: string;
-  readonly stateDir: string;
-}
-
-/**
- * The whole environment simdevice runs with: PATH and HOME from `base`, plus
- * MEATGEEK_DPS_ID_SCOPE, MEATGEEK_DEVICE_ID, MEATGEEK_STATE_DIR and, when
- * given, MEATGEEK_DPS_ENDPOINT.
- */
-export function simDeviceEnv(
-  credential: SimDeviceCredential,
-  base: Readonly<Record<string, string | undefined>>
-): Record<string, string> {
-  const env: Record<string, string> = { PATH: base['PATH'] ?? '', HOME: base['HOME'] ?? '' };
-  env['MEATGEEK_DPS_ID_SCOPE'] = credential.idScope;
-  env['MEATGEEK_DEVICE_ID'] = credential.deviceId;
-  env['MEATGEEK_STATE_DIR'] = credential.stateDir;
-  if (credential.endpoint !== undefined) env['MEATGEEK_DPS_ENDPOINT'] = credential.endpoint;
-  return env;
-}
-
 export interface LiveEnv {
   /** The web app's origin, no trailing slash. */
   readonly webBaseUrl: string;
@@ -64,7 +39,7 @@ export interface LiveEnv {
   readonly totpSecret: string;
   readonly deviceId: string;
   /** HAR-138: the web device's DPS identity. */
-  readonly simdevice: SimDeviceCredential;
+  readonly simdevice: DeviceCredential;
   readonly simdeviceBin: string;
   /** Names this run's cook: the GitHub Actions run id, or a timestamp locally. */
   readonly runId: string;
@@ -430,104 +405,6 @@ export function displayTemperature(fahrenheit: number, unit: TemperatureUnit | u
 // ---------------------------------------------------------------------------
 // The dropped connection (#878)
 
-/**
- * The Smoker Probe value (°F) of the Readings sent while the page's connection
- * is down. The run's other Readings are 300.0 to 399.9 °F
- * ({@link distinctiveSmokerF}), so the chart's Smoker line reaches it only
- * through those Readings.
- */
-export const DIP_SMOKER_F = 150;
-
-/**
- * simdevice's arguments for `count` dip Readings, stamped from `fromMs` (when
- * the connection was dropped) 500 ms apart and sent 200 ms apart: inside the
- * down window, and never long ahead of the runner's clock. Step 4 waits
- * past the claim's minute ({@link waitForFirstChartMinute}, #894), so
- * `fromMs` is in a minute the stored chart shows ({@link assertChartShows}).
- */
-export function dipSimDeviceArgs(fromMs: number, count: number): string[] {
-  return [
-    '--count',
-    String(count),
-    '--interval',
-    '200ms',
-    '--smoker',
-    String(DIP_SMOKER_F),
-    '--start',
-    new Date(fromMs).toISOString(),
-    '--step',
-    '500ms',
-  ];
-}
-
-/** The start of the minute `ms` is in: the start of its 60 s chart bucket. */
-export function minuteStart(ms: number): number {
-  return Math.floor(ms / 60_000) * 60_000;
-}
-
-/**
- * The first minute GET /cooks/{cookId}/chart shows for a Device claimed at
- * `claimedAtMs`: the first whole minute at or after the claim (HAR-136,
- * `clampWindowToClaim` in apps/api/src/functions/cooks/get-cook-chart.ts).
- */
-export function firstChartMinute(claimedAtMs: number): number {
-  return Math.ceil(claimedAtMs / 60_000) * 60_000;
-}
-
-/**
- * #891: how far the runner's clock, which stamps the Readings, may be behind
- * the API's, which stamps `claimedAt`. Both are NTP-synced; 2 s is room for that.
- */
-export const CHART_CLAIM_SKEW_MS = 2_000;
-
-export interface WaitForFirstChartMinuteOptions {
-  /** When the claim answered 201, on the runner's clock: at or after the stored `claimedAt`. */
-  readonly claimedAt: number;
-  readonly sleep: (ms: number) => Promise<void>;
-  readonly now: () => number;
-}
-
-/**
- * #894: wait, once, right after the claim and before the Cook starts, until
- * the runner's clock reaches the first minute the stored chart shows
- * ({@link firstChartMinute}), so every Reading of the run (step 6's and the
- * dip) lands in a minute the chart holds. The API's `claimedAt` may be up to
- * {@link CHART_CLAIM_SKEW_MS} after `claimedAt` on the runner's clock, and
- * that can carry it past a minute boundary, so the allowance is added before
- * rounding up. At most a minute and the skew allowance after the claim; no
- * wait when the clock is already past it.
- */
-export async function waitForFirstChartMinute(
-  options: WaitForFirstChartMinuteOptions
-): Promise<{ waitedMs: number }> {
-  const ahead = options.claimedAt - options.now();
-  if (ahead > 0) {
-    throw new Error(`the claim's time is ${ahead} ms ahead of the clock it is waited on`);
-  }
-  const waitMs = firstChartMinute(options.claimedAt + CHART_CLAIM_SKEW_MS) - options.now();
-  if (waitMs <= 0) return { waitedMs: 0 };
-  await options.sleep(waitMs);
-  return { waitedMs: waitMs };
-}
-
-/**
- * #894: fail, naming `what`, when Readings stamped from `fromMs` would fall
- * before the first minute the stored chart shows for a claim at `claimedAt`
- * (runner's clock, with {@link CHART_CLAIM_SKEW_MS} added as in
- * {@link waitForFirstChartMinute}). Step 4's wait makes this always hold;
- * the check says so plainly if a later change breaks that.
- */
-export function assertChartShows(claimedAt: number, fromMs: number, what: string): void {
-  const first = firstChartMinute(claimedAt + CHART_CLAIM_SKEW_MS);
-  if (fromMs < first) {
-    throw new Error(
-      `${what} start at ${new Date(fromMs).toISOString()}, before ` +
-        `${new Date(first).toISOString()}, the first minute the stored chart shows for the claim ` +
-        'at step 4: step 4 must wait past the claim minute (waitForFirstChartMinute, #894)'
-    );
-  }
-}
-
 /** The parts of GET /cooks/{cookId}/chart the proof reads. */
 export interface StoredChart {
   readonly points?: readonly { readonly smoker?: { readonly min?: number } }[];
@@ -685,20 +562,6 @@ export async function waitForPanelLeftLive(
   return { waitedMs: options.now() - started, badge: found.badge, ageMs: found.ageMs };
 }
 
-/**
- * A claim code as simdevice prints it (HAR-134): `XXXX-XXXX-XXXX` in Crockford
- * base32 (no I, L, O or U), not inside a longer dashed or alphanumeric run, so
- * the middle of a UUID is not one.
- */
-const CLAIM_CODE =
-  /(?<![0-9A-Za-z-])[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}(?![0-9A-Za-z-])/g;
-
-/** `text` with everything shaped like a claim code replaced. Whoever holds a
- *  device's unused claim code can claim it, and nobody knows it in advance. */
-export function maskClaimCodes(text: string): string {
-  return text.replace(CLAIM_CODE, '[redacted]');
-}
-
 /** `text` with every secret replaced, for anything a child process wrote.
  *  HAR-138: then anything shaped like a claim code too. */
 export function redact(text: string, secrets: readonly string[]): string {
@@ -707,92 +570,6 @@ export function redact(text: string, secrets: readonly string[]): string {
       .filter(secret => secret.length >= 4)
       .reduce((out, secret) => out.split(secret).join('[redacted]'), text)
   );
-}
-
-/** simdevice's exit code when the device has not minted a claim code yet. */
-export const EXIT_NO_CLAIM = 3;
-
-export type ClaimState = 'unclaimed' | 'claimed' | 'expired';
-
-/** The line `simdevice claim-code` prints. `claimCode` and `expiresAt` only
- *  while the code is `unclaimed`. */
-export interface ClaimCodeLine {
-  readonly deviceId: string;
-  readonly state: ClaimState;
-  readonly claimCode?: string;
-  readonly expiresAt?: string;
-}
-
-/** Exit {@link EXIT_NO_CLAIM}: no claim file in the state dir yet. */
-export interface NoClaimYet {
-  readonly state: 'no-claim-yet';
-}
-
-/** A `simdevice claim-code` run that failed. Carries the exit code and stderr
- *  (claim codes masked), never stdout. */
-export class ClaimCodeError extends Error {
-  override name = 'ClaimCodeError';
-  constructor(
-    message: string,
-    readonly exitCode: number | null,
-    readonly stderr: string
-  ) {
-    super(message);
-  }
-}
-
-const CLAIM_STATES: readonly string[] = ['unclaimed', 'claimed', 'expired'];
-
-/**
- * What a finished `simdevice claim-code` run means: exit 0 with one
- * claim-code JSON line is that line; exit 3 is {@link NoClaimYet}; anything
- * else throws a {@link ClaimCodeError} whose message holds the exit code and
- * stderr's first 500 characters, never stdout.
- */
-export function claimCodeResult(
-  exitCode: number | null,
-  stdout: string,
-  stderr: string
-): ClaimCodeLine | NoClaimYet {
-  const err = maskClaimCodes(stderr.trim()).slice(0, 500);
-  const said = err === '' ? '' : `: ${err}`;
-  if (exitCode === EXIT_NO_CLAIM) return { state: 'no-claim-yet' };
-  if (exitCode !== 0) {
-    throw new ClaimCodeError(
-      `simdevice claim-code exited ${exitCode ?? '(killed)'}${said}`,
-      exitCode,
-      err
-    );
-  }
-  const lines = stdout.split('\n').filter(line => line.trim() !== '');
-  let line: Record<string, unknown> | null = null;
-  try {
-    line = lines.length === 1 ? (JSON.parse(lines[0]) as Record<string, unknown> | null) : null;
-  } catch {
-    line = null;
-  }
-  if (
-    !line ||
-    typeof line !== 'object' ||
-    typeof line['deviceId'] !== 'string' ||
-    typeof line['state'] !== 'string' ||
-    !CLAIM_STATES.includes(line['state']) ||
-    (line['claimCode'] !== undefined && typeof line['claimCode'] !== 'string') ||
-    (line['expiresAt'] !== undefined && typeof line['expiresAt'] !== 'string')
-  ) {
-    throw new ClaimCodeError(
-      'simdevice claim-code exited 0 but did not print one claim-code JSON line ' +
-        '(stdout not shown: it can hold the claim code)',
-      exitCode,
-      err
-    );
-  }
-  return {
-    deviceId: line['deviceId'],
-    state: line['state'] as ClaimState,
-    ...(line['claimCode'] !== undefined ? { claimCode: line['claimCode'] as string } : {}),
-    ...(line['expiresAt'] !== undefined ? { expiresAt: line['expiresAt'] as string } : {}),
-  };
 }
 
 /**

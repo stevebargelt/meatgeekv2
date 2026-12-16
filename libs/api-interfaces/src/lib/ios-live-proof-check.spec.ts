@@ -94,7 +94,7 @@ describe('#907: the `live-proof` job', () => {
   it('watches the same paths ios-live-proof.yml’s push runs on', () => {
     const re = new RegExp(diffStep?.env?.['LIVE_PROOF_PATHS'] ?? '^$');
     const paths = proof.on.push?.paths ?? [];
-    expect(paths.length).toBe(5);
+    expect(paths.length).toBe(6);
     for (const p of paths) {
       expect([p, re.test(p.replace(/\*\*$/, 'X.swift'))]).toEqual([p, true]);
     }
@@ -203,6 +203,9 @@ describe('#907: the `changes` step decides live_proof', () => {
     'apps/ios/scripts/sign-in-metrics.mjs',
     // #932: the warm-up run-live-proof.sh runs before the app launches.
     'apps/ios/scripts/api-warm.mjs',
+    // #1015: the Device driver run-live-proof.sh drives simdevice through.
+    'libs/live-proofs/src/device/steady.ts',
+    'libs/live-proofs/bin/device-driver.cjs',
     '.github/workflows/ios-live-proof.yml',
   ])('says true when a pull request from this repository changes %s', f => {
     mergeCommitTouching(f, 'apps/web/src/x.ts');
@@ -219,6 +222,7 @@ describe('#907: the `changes` step decides live_proof', () => {
     'apps/ios/scripts/live-activity-push.mjs',
     '.github/staged-workflows/ios-live-proof.yml',
     'apps/web-e2e/live/proof.spec.ts',
+    'libs/live-proofsX/a.ts',
   ])('says false when the pull request changes only %s', f => {
     mergeCommitTouching(f, 'apps/ios/MeatGeekLiveUITests/OnlyOnMain.swift');
     expect(decide('pull_request')).toBe('live_proof=false');

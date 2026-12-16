@@ -713,6 +713,11 @@ jobs:
         # repository, no network.
         run: bash tools/vercel/pick-head.test.sh
 
+      - name: Web promotion
+        # tools/vercel/promote-web.sh: prod web serves only a dev-proven
+        # commit's staged build (#917). Fake gh and vercel, no network.
+        run: bash tools/vercel/promote-web.test.sh
+
   workflow-lint:
     runs-on: ubuntu-latest
     timeout-minutes: 5

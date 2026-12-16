@@ -174,13 +174,16 @@ Review rules (stored shapes, clear-then-set, claims, fakes, units): [CODING_STAN
   changed, the macOS jobs skip when none did, and `ios` (always runs) passes then, and otherwise only when every iOS
   job passed (`libs/api-interfaces/src/lib/ios-workflow-gate.spec.ts`). When a pull request from a branch of this
   repository changes the live iOS proof (`apps/ios/MeatGeekLiveUITests/`, `apps/ios/scripts/run-live-proof.sh`,
-  its helpers `apps/ios/scripts/api-warm.mjs`, `apps/ios/scripts/sign-in-metrics.mjs` (#936), `ios-live-proof.yml`), `ios` also waits for its `live-proof` job,
-  which runs that proof on the branch against dev and can take over an hour while it queues; `wait-checks.sh` gives up at 45 minutes (exit 2), so wait again
+  its helpers `apps/ios/scripts/api-warm.mjs`, `apps/ios/scripts/sign-in-metrics.mjs` (#936), the Device driver `libs/live-proofs/` (#1015), `ios-live-proof.yml`),
+  `ios` also waits for its `live-proof` job, which runs that proof on the branch against dev and
+  can take over an hour while it queues; `wait-checks.sh` gives up at 45 minutes (exit 2), so wait again
   (`libs/api-interfaces/src/lib/ios-live-proof-check.spec.ts`; #907). A newer push cancels the older run. A pull
   request that touches those paths waits on both checks: `.github/agent-runner/wait-checks.sh <pr> --check check
 --check ios` (the script cannot read branch protection with the runner's token, so without `--check` it waits on
-  `check` alone). `mutation.yml` (a comment of surviving mutants) gates nothing; it runs on changes to
-  `apps/api/src`, `apps/web/src`, or a `.go` file of `apps/data-pusher` or `apps/device-controller` only.
+  `check` alone). `mutation.yml`'s `mutation pull request` runs on every pull request and fails when a changed line
+  in `apps/api/src`, `apps/web/src`, or a `.go` file of `apps/data-pusher` or `apps/device-controller` has a
+  surviving or uncovered mutant with no suppression that gives its reason (#975); a pull request with nothing to
+  mutate passes it. It joins the required checks once it has reported green on three pull requests (#975).
   `security-scan`'s `npm audit` and Snyk steps are `continue-on-error`; Snyk
   runs only on push to `main`, so `SNYK_TOKEN` never reaches a pull request run.
 
@@ -199,6 +202,7 @@ with a check in the same change.
 | Every API timer or trigger, SignalR message and workflow file is named in the model   | `architecture-model` job (`check-complete.mjs`)                                                                        | #756, #296, #252; #867 workflows |
 | Every contract operation is named on the API, every client call on its client's edge  | `architecture-model` job (`check-operations.mjs`)                                                                      | #777 (cook routes, client calls) |
 | A pull request doing part of an issue never puts a close word before its number       | review (agent.yml reads `Part of`)                                                                                     | #354                             |
+| A mutant on a changed line is killed, or suppressed with its reason                   | `mutation.yml`'s `mutation pull request` (`tools/mutation/ci.mjs gate`)                                                | #975 (22% of review findings)    |
 | A change to the iOS live proof passes a run on its branch                             | `ios.yml`'s `live-proof` job dispatches it, and the required `ios` fails until it passes (#907); also the merge's push | #889 (failed first run #899)     |
 
 ## What a merge to `main` starts
@@ -220,7 +224,8 @@ with a check in the same change.
 Also on a merge that touches `apps/ios/**` or `libs/api-specs/spec/**`: `ios.yml` builds the iOS app and runs every
 test target, the stub UI tests included. Nothing waits on it. On a merge that touches the live iOS proof
 (`apps/ios/MeatGeekLiveUITests/**`, `apps/ios/scripts/run-live-proof.sh`, `apps/ios/scripts/api-warm.mjs`, `apps/ios/scripts/sign-in-metrics.mjs`,
-`ios-live-proof.yml`): `ios-live-proof.yml` runs it against dev, never alongside Deploy Dev App's `web-acceptance`; a failure opens or updates its `needs-triage`
+`libs/live-proofs/**`, `ios-live-proof.yml`): `ios-live-proof.yml`
+runs it against dev, never alongside Deploy Dev App's `web-acceptance`; a failure opens or updates its `needs-triage`
 issue. On a merge that touches `apps/collector/**`:
 `collector.yml` checks and builds the Device's collector and publishes the GitHub release `collector-v<version>`
 when that version has none yet.

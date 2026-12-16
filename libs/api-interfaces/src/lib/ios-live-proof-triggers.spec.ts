@@ -58,12 +58,14 @@ const deployDev = load('app-deploy-dev.yml');
 const targetStep = wf.jobs['resolve']?.steps?.find(s => s.id === 'target');
 
 // The paths of the proof itself: its tests, its runner, the helper scripts the
-// runner and the workflow run (#932, #936) and its workflow.
+// runner and the workflow run (#932, #936), the Device driver the runner
+// drives simdevice through (#1015) and its workflow.
 const PROOF_PATHS = [
   'apps/ios/MeatGeekLiveUITests/**',
   'apps/ios/scripts/run-live-proof.sh',
   'apps/ios/scripts/api-warm.mjs',
   'apps/ios/scripts/sign-in-metrics.mjs',
+  'libs/live-proofs/**',
   '.github/workflows/ios-live-proof.yml',
 ];
 

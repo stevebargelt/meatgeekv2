@@ -193,6 +193,11 @@ function storedDevice(overrides: Partial<Device>): Device {
   };
 }
 
+/** The claim step's own patches, without #1009's unit copy after them. */
+function claimPatches(hub: FakeTwinHub): FakeTwinHub['patches'] {
+  return hub.patches.filter(patch => 'claimConsumedCodeHash' in patch.desired);
+}
+
 function header(response: HttpResponseInit, name: string): string | undefined {
   return (response.headers as Record<string, string> | undefined)?.[name];
 }
@@ -226,9 +231,12 @@ describe('POST /devices/claim — success', () => {
         desired: { claimConsumedCodeHash: CODE_HASH, claimClaimantHash: MY_HASH },
         etag: 'etag-1',
       },
+      // #1009: after the document, the Device's unit (the default here).
+      { deviceId: DEVICE_ID, desired: { temperatureUnit: 'fahrenheit' }, etag: 'etag-2' },
     ]);
     expect(createsAtPatch).toEqual([0]);
-    expect(fake.calls.map(call => call.operation)).toEqual(['query', 'create']);
+    // #1009: the unit copy reads the stored Device back after its twin write.
+    expect(fake.calls.map(call => call.operation)).toEqual(['query', 'create', 'read']);
     expect(hub.desired(DEVICE_ID)).toMatchObject({
       claimConsumedCodeHash: CODE_HASH,
       claimClaimantHash: MY_HASH,
@@ -311,7 +319,7 @@ describe('POST /devices/claim — success', () => {
 
     const first = await claimDeviceHandler(request(), context().ctx, deps);
     expect(first.status).toBe(500);
-    expect(hub.patches).toHaveLength(1);
+    expect(claimPatches(hub)).toHaveLength(1);
     expect(fake.stored(DEVICE_ID)).toBeUndefined();
 
     clock.now = new Date('2026-11-22T12:01:00.000Z');
@@ -322,7 +330,7 @@ describe('POST /devices/claim — success', () => {
       userId: USER_ID,
       claimedAt: '2026-11-22T12:01:00.000Z',
     });
-    expect(hub.patches).toHaveLength(1);
+    expect(claimPatches(hub)).toHaveLength(1);
   });
 
   it('200 with the stored device on a retry after both the patch and the create succeeded', async () => {
@@ -340,7 +348,7 @@ describe('POST /devices/claim — success', () => {
     expect(retry.status).toBe(200);
     expect(retry.jsonBody).toEqual(first.jsonBody);
     expect(header(retry, REQUEST_CHARGE_HEADER)).toBe(String(QUERY_CHARGE));
-    expect(hub.patches).toHaveLength(1);
+    expect(claimPatches(hub)).toHaveLength(1);
     expect(fake.calls.filter(call => call.operation === 'create')).toHaveLength(1);
   });
 
@@ -351,8 +359,9 @@ describe('POST /devices/claim — success', () => {
     const response = await claimDeviceHandler(request(), context().ctx, deps);
 
     expect(response.status).toBe(201);
-    expect(hub.gets).toEqual([DEVICE_ID, DEVICE_ID]);
-    expect(hub.patches.map(patch => patch.etag)).toEqual(['etag-1', 'etag-2']);
+    // The claim step reads twice (the 412 re-read); #1009's unit copy reads once more.
+    expect(hub.gets).toEqual([DEVICE_ID, DEVICE_ID, DEVICE_ID]);
+    expect(claimPatches(hub).map(patch => patch.etag)).toEqual(['etag-1', 'etag-2']);
     expect(hub.desired(DEVICE_ID)).toMatchObject({
       activeCookId: 'cook-1',
       claimClaimantHash: MY_HASH,
@@ -497,6 +506,86 @@ describe('POST /devices/claim — 403 CLAIM_REFUSED', () => {
 
     expect(second.status).toBe(403);
     expect(second.jsonBody).toEqual(REFUSED_BODY);
+  });
+});
+
+describe('#1009: a claim copies the Device unit into the twin', () => {
+  it('201 with configuration celsius: desired.temperatureUnit is celsius', async () => {
+    const { hub, deps } = setup();
+    const { ctx, lines } = context();
+
+    const response = await claimDeviceHandler(
+      request({ body: claimBody({ configuration: { temperatureUnit: 'celsius' } }) }),
+      ctx,
+      deps
+    );
+
+    expect(response.status).toBe(201);
+    expect(hub.desired(DEVICE_ID)).toMatchObject({ temperatureUnit: 'celsius' });
+    expect(lines).toContain('log: deviceUnitTwin patched (celsius)');
+  });
+
+  it('200 on a retry copies the stored unit, not the retry body', async () => {
+    const { hub, deps } = setup();
+    expect((await claimDeviceHandler(request(), context().ctx, deps)).status).toBe(201);
+    hub.forceWrite(DEVICE_ID, { temperatureUnit: null });
+
+    const retry = await claimDeviceHandler(
+      request({ body: claimBody({ configuration: { temperatureUnit: 'celsius' } }) }),
+      context().ctx,
+      deps
+    );
+
+    expect(retry.status).toBe(200);
+    expect(hub.desired(DEVICE_ID)).toMatchObject({ temperatureUnit: 'fahrenheit' });
+  });
+
+  it('reads the claimed Device back: a PATCH stored during the unit copy leaves the twin on its unit', async () => {
+    const { fake, hub, deps } = setup();
+    const { ctx, lines } = context();
+    hub.beforePatch = () => {
+      // The claim step's patch; arm the unit copy's next.
+      hub.beforePatch = () => {
+        const claimed = fake.stored(DEVICE_ID);
+        if (!claimed) {
+          throw new Error('the claim stored no Device');
+        }
+        const newer = {
+          ...claimed,
+          configuration: { temperatureUnit: 'fahrenheit', pollingInterval: 30 },
+        };
+        fake.seed(newer);
+      };
+    };
+
+    const response = await claimDeviceHandler(
+      request({ body: claimBody({ configuration: { temperatureUnit: 'celsius' } }) }),
+      ctx,
+      deps
+    );
+
+    expect(response.status).toBe(201);
+    expect(hub.desired(DEVICE_ID)).toMatchObject({ temperatureUnit: 'fahrenheit' });
+    expect(lines.filter(line => line.includes('deviceUnitTwin'))).toEqual([
+      'log: deviceUnitTwin patched (celsius)',
+      'log: deviceUnitTwin patched (fahrenheit)',
+    ]);
+  });
+
+  it('a failed unit copy still answers 201 and logs only its fixed code', async () => {
+    const { fake, hub, deps } = setup();
+    const { ctx, lines } = context();
+    hub.beforePatch = () => {
+      // Fail the unit copy's read, the call after the claim step's patch.
+      hub.failNext('get_twin', 503);
+    };
+
+    const response = await claimDeviceHandler(request(), ctx, deps);
+
+    expect(response.status).toBe(201);
+    expect(fake.stored(DEVICE_ID)).toMatchObject({ userId: USER_ID });
+    expect(hub.desired(DEVICE_ID)).not.toHaveProperty('temperatureUnit');
+    expect(lines).toContain('warn: deviceUnitTwin failed: iothub_get_twin_status_503');
   });
 });
 
