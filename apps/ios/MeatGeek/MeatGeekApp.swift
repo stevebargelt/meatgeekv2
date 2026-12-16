@@ -206,8 +206,20 @@ enum AppComposition {
                         if event != .cached { log.append("token", event) }
                     }
                 }
+                var tokenProvider: any TokenProvider = provider
+                #if DEBUG
+                // #882: Debug builds under the live proof only: each token
+                // also goes to the proof's handshake file, so the proof calls
+                // the API as the signed-in user ("elsewhere", as the web app
+                // would). Release builds never read the variable.
+                if log != nil, let handoff = LiveTokenHandoff(
+                    wrapping: provider, apiBaseURL: config.apiBaseURL, environment: environment
+                ) {
+                    tokenProvider = handoff
+                }
+                #endif
                 return makeSession(
-                    apiBaseURL: config.apiBaseURL, bundle: bundle, tokenProvider: provider, requests: requests,
+                    apiBaseURL: config.apiBaseURL, bundle: bundle, tokenProvider: tokenProvider, requests: requests,
                     breadcrumbs: breadcrumbs
                 )
             } catch {

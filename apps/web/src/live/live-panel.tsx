@@ -1,38 +1,15 @@
 import { useEffect, useState } from 'react';
+import { LIVE_WINDOW_INTERVALS } from '@meatgeekv2/api-specs';
 import type { components } from '@meatgeekv2/api-specs/types';
 import { useApi } from '../api/api-context';
 import type { Device } from '../api/client';
 import { PROBE_LINES } from '../cooks/chart-series';
 import { formatDateTime, useNow } from '../cooks/time';
-import { connectionText } from '../devices/connection';
 import { deviceUnit, formatDuration, formatTemperature } from './format';
 import type { ConnectionStatus } from './live-connection';
+import { type DeviceRead, livePanel } from './live-panel-model';
 
 type TemperatureReading = components['schemas']['TemperatureReading'];
-
-/** A device with no `pollingInterval` is polled every 30 s (the API's default). */
-const DEFAULT_POLLING_INTERVAL_S = 30;
-/**
- * The latest Reading is Live while it is at most this many polling intervals
- * old: the API's rule (apps/api/src/functions/devices/device-state.ts).
- */
-const LIVE_AFTER_INTERVALS = 3;
-/** While the Device is not Live, its state is read again this often (ms). */
-const REREAD_DEVICE_MS = 30_000;
-
-/**
- * #297: `live`, `online` and `offline` are the Device's states (GLOSSARY.md);
- * `unknown` is "Status unknown". `connecting`, `reconnecting` and
- * `signed-out` are the app's own connection to SignalR, not the Device's.
- */
-export type PanelState =
-  | 'connecting'
-  | 'reconnecting'
-  | 'signed-out'
-  | 'live'
-  | 'online'
-  | 'offline'
-  | 'unknown';
 
 /**
  * A view of the open Cook's latest Reading (useOpenCook) and its connection:
@@ -51,32 +28,37 @@ export function LivePanel({
   status: ConnectionStatus;
 }) {
   const now = useNow(true);
-  const [deviceRead, setDeviceRead] = useState<{ at: number; live: boolean }>({
+  const [deviceRead, setDeviceRead] = useState<DeviceRead>({
     at: now,
-    // Stryker disable next-line BooleanLiteral: equivalent. With `true`, the first effect takes the "just stopped being Live" branch and sets `at` to the same `now`, so useDevice does not read again.
+    // Stryker disable next-line BooleanLiteral: equivalent. With `true`, the first render takes the "just stopped being Live" branch and reads at the same `now`, so useDevice does not read again.
     live: false,
   });
 
   // While the Device is not Live, GET /devices/{id} again every 30 s for
-  // what IoT Hub says (Online or Offline); while Live, never.
+  // what IoT Hub says (Online or Offline); while Live, never. The model
+  // judges both the badge and when to read (live-panel-model.ts).
   const device = useDevice(deviceId, deviceRead.at);
   // No temperature shows until the Device's unit is known (#649).
   const loaded = device.status === 'loaded' ? device.device : undefined;
   const unit = loaded === undefined ? undefined : deviceUnit(loaded);
-  const pollingS = loaded?.configuration?.pollingInterval ?? DEFAULT_POLLING_INTERVAL_S;
-  const liveWindowMs = LIVE_AFTER_INTERVALS * pollingS * 1000;
-  const ageMs = reading ? Math.max(0, now - Date.parse(reading.timestamp)) : undefined;
-  const live = ageMs !== undefined && ageMs <= liveWindowMs;
-  const { state, badge } = panelState(status, live, loaded, reading?.timestamp, now);
+  const {
+    state,
+    badge,
+    readingAgeMs: ageMs,
+    deviceRead: nextRead,
+  } = livePanel({
+    connection: status,
+    latestReadingAt: reading?.timestamp,
+    readingIntervalS: loaded?.configuration?.pollingInterval,
+    reportedState: loaded?.liveness?.state,
+    liveWindowIntervals: LIVE_WINDOW_INTERVALS,
+    now,
+    deviceRead,
+  });
 
   useEffect(() => {
-    setDeviceRead(previous => {
-      if (live) return previous.live ? previous : { at: previous.at, live: true };
-      // Just stopped being Live: read the Device's state now; then every 30 s.
-      if (previous.live || now - previous.at >= REREAD_DEVICE_MS) return { at: now, live: false };
-      return previous;
-    });
-  }, [live, now]);
+    setDeviceRead(nextRead);
+  }, [nextRead]);
 
   return (
     <section
@@ -122,37 +104,7 @@ export function LivePanel({
   );
 }
 
-/**
- * #297: the panel's state and badge. Connected, the Device is Live when the
- * Reading on screen is at most 3 polling intervals old; otherwise it is what
- * GET /devices/{id} last said IoT Hub reports (Online or Offline), and
- * "Status unknown" when that is not known. The badge adds the Reading's age:
- * "Online · last Reading 2 min 0 s ago" (the Devices list's words).
- */
-function panelState(
-  status: ConnectionStatus,
-  live: boolean,
-  device: Device | undefined,
-  latestReadingAt: string | undefined,
-  now: number
-): { state: PanelState; badge: string } {
-  switch (status) {
-    case 'connecting':
-      return { state: 'connecting', badge: 'Connecting…' };
-    case 'reconnecting':
-      return { state: 'reconnecting', badge: 'Reconnecting…' };
-    case 'signed-out':
-      return { state: 'signed-out', badge: 'Sign in again' };
-  }
-  const hub = device?.liveness?.state;
-  const deviceState = live ? 'live' : hub === 'online' || hub === 'offline' ? hub : undefined;
-  return {
-    state: deviceState ?? 'unknown',
-    badge: connectionText({ state: deviceState, latestReadingAt: latestReadingAt ?? null }, now),
-  };
-}
-
-type DeviceRead =
+type DeviceAnswer =
   | { status: 'loading' }
   | { status: 'loaded'; device: Device }
   | { status: 'failed' };
@@ -162,9 +114,9 @@ type DeviceRead =
  * state; read again whenever `readAt` changes. A read again keeps the Device
  * it has until the answer comes, and keeps it when that read fails.
  */
-function useDevice(deviceId: string, readAt: number): DeviceRead {
+function useDevice(deviceId: string, readAt: number): DeviceAnswer {
   const api = useApi();
-  const [device, setDevice] = useState<DeviceRead & { deviceId: string }>({
+  const [device, setDevice] = useState<DeviceAnswer & { deviceId: string }>({
     status: 'loading',
     deviceId,
   });

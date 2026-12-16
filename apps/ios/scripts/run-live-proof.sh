@@ -15,6 +15,10 @@
 #   4. builds the app and the live tests (`xcodebuild build-for-testing`);
 #   5. starts simdevice in the background, sending a reading every 2 s, and
 #      waits for its first one;
+#   5b. waits up to 3 min for the API the built app calls to answer
+#      (api-warm.mjs, #932): `PASS 0. api warm after <s> s`, or
+#      `FAIL 0. the API did not answer within 3 min` and exit 3 (exit 2
+#      when api-warm refuses the built app's URL or fails itself);
 #   6. runs the test plan (`xcodebuild test-without-building -testPlan Live`)
 #      with the test's inputs as TEST_RUNNER_MEATGEEK_LIVE_* variables, and
 #      meanwhile answers the proof's background step (#879): once the test
@@ -23,13 +27,22 @@
 #      and writes `sent` (or `failed`, with why). The steady sender stays
 #      stopped (#881): the proof's step 7 waits for the live panel to leave
 #      Live once no Readings arrive. The names and numbers are also in
-#      apps/ios/MeatGeekLiveUITests/BackgroundHandshake.swift;
+#      apps/ios/MeatGeekLiveUITests/BackgroundHandshake.swift. #882: the
+#      app (a Debug build, launched by the proof with MEATGEEK_LIVE_TOKEN_FILE)
+#      also writes its access token to token.json in the handshake directory,
+#      for the proof's own API calls (steps 5.1-5.3); this script never reads
+#      it, and the EXIT trap deletes it with the directory;
+#      #914: when step 1 failed on Microsoft's side (Microsoft's error on its
+#      UPN page, or that page never appearing; `microsoft_side`), waits past
+#      the TOTP window the first attempt ended in and runs the test plan once
+#      more; prints `METRIC ios-sign-in-retries 0|1` either way;
 #   7. when the test failed, prints the app's request log (#656) as
 #      `app-request: ` lines;
 #   8. on exit, whatever happened: stops simdevice, says how many readings it
 #      sent, deletes the simulator and its own temporary files.
 #
-# Exits with xcodebuild's status, or 2 for a usage or setup problem.
+# Exits with xcodebuild's status, 3 when the API never answered (5b), or 2
+# for a usage or setup problem. Not 1 for the API: xcodebuild exits 1 too.
 #
 # Inputs, all from the environment (the same names as the web proof's):
 #   ACCEPTANCE_USER_UPN, ACCEPTANCE_USER_PASSWORD, ACCEPTANCE_USER_TOTP_SECRET
@@ -79,6 +92,11 @@ BURST_STEP=200ms
 # past the next whole minute (room for it behind the API's, which stamps
 # claimedAt): at most 62 s.
 BURST_MINUTE_SKEW_S=2
+# #914: before the one retry of a step 1 that failed on Microsoft's side, wait
+# until this many seconds past the end of the 30 s TOTP window the first
+# attempt ended in: at most 32 s.
+TOTP_WINDOW_S=30
+TOTP_SLACK_S=2
 
 note() { printf 'run-live-proof: %s\n' "$*"; }
 fail() { printf 'run-live-proof: %s\n' "$*" >&2; exit 2; }
@@ -135,6 +153,8 @@ udid=""
 cleanup() {
   local rc=$?
   if [ -n "$test_pid" ] && kill -0 "$test_pid" 2>/dev/null; then
+    # xcodebuild and tee are the subshell's children (#914).
+    pkill -P "$test_pid" 2>/dev/null || true
     kill "$test_pid" 2>/dev/null || true
     wait "$test_pid" 2>/dev/null || true
   fi
@@ -290,36 +310,99 @@ while [ ! -s "$work/sent.jsonl" ]; do
 done
 note "simdevice: sending a reading every $SEND_INTERVAL as $ACCEPTANCE_IOS_DEVICE_ID (first after ~${waited} s)"
 
+# 5b. #932: the API answers before the app's first request. A dev redeploy
+# drains every instance, and the cold start after it held GET /devices past
+# the app's 15 s and its one retry. api-warm.mjs waits up to 3 min for the URL
+# the built app calls (its Info.plist's MeatGeekAPIBaseURL) and prints
+# `PASS 0. api warm after <s> s` or `FAIL 0. the API did not answer within
+# 3 min`, which the workflow's filter and run summary keep. On FAIL the test
+# never starts.
+app_plist=""
+for plist in "$DERIVED_DATA"/Build/Products/*-iphonesimulator/MeatGeek.app/Info.plist; do
+  if [ -f "$plist" ]; then app_plist=$plist; break; fi
+done
+api_base_url="$(plutil -extract MeatGeekAPIBaseURL raw -o - "$app_plist" 2>/dev/null)" || api_base_url=""
+[ -n "$api_base_url" ] || fail "the built app's Info.plist (${app_plist:-not found under $DERIVED_DATA}) has no MeatGeekAPIBaseURL"
+warm_rc=0
+node "$REPO_ROOT/apps/ios/scripts/api-warm.mjs" "$api_base_url" || warm_rc=$?
+if [ "$warm_rc" -eq 1 ]; then
+  note "the API at $api_base_url did not answer (api-warm exited 1); the test did not start"
+  exit 3
+fi
+# Anything else (2: the plist's URL is not an http(s) URL; 3: api-warm failed
+# itself) is a setup problem.
+[ "$warm_rc" -eq 0 ] || fail "api-warm could not run against \"$api_base_url\" (exited $warm_rc); the test did not start"
+
 # 6. The proof. Exported in a subshell, so only xcodebuild's environment holds
 # them; xcodebuild passes TEST_RUNNER_<NAME> to the test runner as <NAME>.
-test_rc=0
-(
-  export TEST_RUNNER_MEATGEEK_LIVE_UPN="$ACCEPTANCE_USER_UPN"
-  export TEST_RUNNER_MEATGEEK_LIVE_PASSWORD="$ACCEPTANCE_USER_PASSWORD"
-  export TEST_RUNNER_MEATGEEK_LIVE_TOTP_SECRET="$ACCEPTANCE_USER_TOTP_SECRET"
-  export TEST_RUNNER_MEATGEEK_LIVE_DEVICE_ID="$ACCEPTANCE_IOS_DEVICE_ID"
-  export TEST_RUNNER_MEATGEEK_LIVE_CLAIM_CODE="$claim_code"
-  export TEST_RUNNER_MEATGEEK_LIVE_RUN_ID="$RUN_ID"
-  export TEST_RUNNER_MEATGEEK_LIVE_HANDSHAKE_DIR="$handshake"
-  exec xcodebuild test-without-building \
-    -project "$PROJECT" -scheme MeatGeek -testPlan Live \
-    -destination "id=$udid" -derivedDataPath "$DERIVED_DATA" \
-    -resultBundlePath "$RESULT_BUNDLE"
-) &
-test_pid=$!
-unset claim_code
-# While the test runs: answer its background step once (#879). Looks once a
-# second; the test allows 95 s for the answer (LiveBound.burst), the wait past the claim's minute (#891) included.
+# Its output goes on to this script's, and also to $1, for the retry's
+# classifier (#914). The subshell waits for the pipeline, so $1 is whole once
+# it has exited; pipefail gives it xcodebuild's status.
 burst_sent=""
-while kill -0 "$test_pid" 2>/dev/null; do
-  if [ -z "$burst_sent" ] && [ -e "$handshake/backgrounded" ]; then
-    burst_sent=1
-    send_burst
-  fi
-  sleep 1
-done
-wait "$test_pid" || test_rc=$?
-test_pid=""
+run_proof() {
+  local out=$1
+  test_rc=0
+  (
+    export TEST_RUNNER_MEATGEEK_LIVE_UPN="$ACCEPTANCE_USER_UPN"
+    export TEST_RUNNER_MEATGEEK_LIVE_PASSWORD="$ACCEPTANCE_USER_PASSWORD"
+    export TEST_RUNNER_MEATGEEK_LIVE_TOTP_SECRET="$ACCEPTANCE_USER_TOTP_SECRET"
+    export TEST_RUNNER_MEATGEEK_LIVE_DEVICE_ID="$ACCEPTANCE_IOS_DEVICE_ID"
+    export TEST_RUNNER_MEATGEEK_LIVE_CLAIM_CODE="$claim_code"
+    export TEST_RUNNER_MEATGEEK_LIVE_RUN_ID="$RUN_ID"
+    export TEST_RUNNER_MEATGEEK_LIVE_HANDSHAKE_DIR="$handshake"
+    xcodebuild test-without-building \
+      -project "$PROJECT" -scheme MeatGeek -testPlan Live \
+      -destination "id=$udid" -derivedDataPath "$DERIVED_DATA" \
+      -resultBundlePath "$RESULT_BUNDLE" 2>&1 | tee "$out"
+  ) &
+  test_pid=$!
+  # While the test runs: answer its background step once (#879). Looks once a
+  # second; the test allows 95 s for the answer (LiveBound.burst), the wait past the claim's minute (#891) included.
+  while kill -0 "$test_pid" 2>/dev/null; do
+    if [ -z "$burst_sent" ] && [ -e "$handshake/backgrounded" ]; then
+      burst_sent=1
+      send_burst
+    fi
+    sleep 1
+  done
+  wait "$test_pid" || test_rc=$?
+  test_pid=""
+}
+
+# #914: whether a proof's output ($1) failed at step 1 on Microsoft's side,
+# not ours: Microsoft's own error on its UPN page ("There was an issue looking
+# up your account"), or its UPN page never appearing. Not the app's sign-in
+# error, not a refused password or TOTP code, not a later step. After the
+# proof's one tap on Next, the UPN step failing counts whatever is on screen:
+# Microsoft's error may have gone by then (no `Microsoft says`).
+microsoft_side() {
+  grep -E '^FAIL 1\. [^:]*: ' "$1" | grep -Eq \
+    -e '^[^:]*: Microsoft refused MEATGEEK_LIVE_UPN \(step upn\): Microsoft says "' \
+    -e '^[^:]*: Microsoft refused MEATGEEK_LIVE_UPN \(step upn, after tapping Next once\)' \
+    -e "^[^:]*: Microsoft's UPN page: none of "
+}
+
+run_proof "$work/attempt-1.out"
+retries=0
+if [ "$test_rc" -ne 0 ] && microsoft_side "$work/attempt-1.out"; then
+  # Once only. Microsoft refuses a reused TOTP code, so the second attempt
+  # starts past the 30 s window the first one ended in: any code the first
+  # used came from that window or an earlier one.
+  retries=1
+  now="$(date -u +%s)"
+  totp_wait=$((TOTP_WINDOW_S - now % TOTP_WINDOW_S + TOTP_SLACK_S))
+  note "attempt 1 failed at step 1 on Microsoft's side (its FAIL 1. line above); running the proof once more (#914)"
+  note "retry: waiting $totp_wait s, past the TOTP window attempt 1 ended in"
+  sleep "$totp_wait"
+  # The workflow exports screenshots from RESULT_BUNDLE: the retry's.
+  [ ! -e "$RESULT_BUNDLE" ] || mv "$RESULT_BUNDLE" "${RESULT_BUNDLE%.xcresult}-attempt-1.xcresult"
+  run_proof "$work/attempt-2.out"
+  note "attempt 2 (the retry) exited $test_rc"
+fi
+unset claim_code
+# Both attempts' PASS and FAIL lines are in the summary; this counts the
+# runs that needed the retry, a pass on it included.
+printf 'METRIC ios-sign-in-retries %s\n' "$retries"
 
 # #656: on a failure, the app's request log (each API request's send, token
 # and answer, with times; MeatGeekKit's RequestLog), from the simulator before

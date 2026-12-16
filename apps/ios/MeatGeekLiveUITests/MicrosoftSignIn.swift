@@ -35,6 +35,9 @@ struct MicrosoftSignIn {
     private var secureField: XCUIElement { web.secureTextFields.firstMatch }
     private var signedIn: XCUIElement { app.buttons["account.menu"] }
     private var stayNo: XCUIElement { web.buttons["No"] }
+    /// The UPN page's Next button (copy), tapped only when Microsoft's error
+    /// asks for it (#914).
+    private var nextButton: XCUIElement { web.buttons["Next"] }
     /// Text inside Microsoft's error container (`role="alert"`), which is on
     /// every page and empty until there is an error.
     private var errorText: XCUIElement {
@@ -92,7 +95,7 @@ struct MicrosoftSignIn {
         }
         try failOnAppOutcome(first)
         if first == "the system sign-in alert" {
-            allow.tap()
+            try acceptAlert(allow)
             let continued = Date()
             note("Accepted the system alert to sign in with login.microsoftonline.com")
             let page = try Live.firstOf(
@@ -105,6 +108,22 @@ struct MicrosoftSignIn {
                     + " (\(LiveSteps.seconds(since: continued)) s after Continue)"
             )
         }
+    }
+
+    /// #914: taps the system sign-in alert's Continue once it can take the
+    /// tap, and once more if the alert is still up `LiveBound.alertRetap`
+    /// later. In 49065001092 one tap did not land (or came before the alert
+    /// was ready) and the proof then waited 90 s for a sheet that never
+    /// opened, with the alert still on screen.
+    private func acceptAlert(_ allow: XCUIElement) throws {
+        _ = try Live.firstOf(
+            "the system sign-in alert's Continue", bound: LiveBound.app,
+            [("Continue tappable", { allow.isHittable })], onScreen: screen
+        )
+        allow.tap()
+        if allow.waitForNonExistence(timeout: LiveBound.alertRetap) { return }
+        note("The system sign-in alert is still up \(Int(LiveBound.alertRetap)) s after Continue: tapping it once more")
+        if allow.isHittable { allow.tap() }
     }
 
     /// Throws for the two outcomes in which the app, not Microsoft, ended
@@ -144,7 +163,24 @@ struct MicrosoftSignIn {
             ("the password page", { secureField.exists }),
             ("an error on the UPN page", { errorText.exists }),
         ])
-        if afterUpn != "the password page" {
+        // #914: "There was an issue looking up your account. Tap Next to try
+        // again." Microsoft's own retry, taken once, as it says. The error
+        // stays on screen until Microsoft answers again, so after the tap
+        // only the password page ends the wait. The run script retries the
+        // whole proof once if this fails too.
+        if afterUpn != "the password page", nextButton.exists,
+            errorText.label.localizedCaseInsensitiveContains("Tap Next")
+        {
+            note("Microsoft says \"\(errorText.label)\" on the UPN page: tapping Next once")
+            nextButton.tap()
+            let retried = try? Live.firstOf(
+                "password after Next", bound: LiveBound.signInStep, [("the password page", { secureField.exists })]
+            )
+            if retried == nil {
+                throw LiveFailure("Microsoft refused MEATGEEK_LIVE_UPN (step upn, after tapping Next once)\(microsoftSays())")
+            }
+            note("Microsoft's password page after tapping Next once")
+        } else if afterUpn != "the password page" {
             throw LiveFailure("Microsoft refused MEATGEEK_LIVE_UPN (step upn)\(microsoftSays())")
         }
 

@@ -1,0 +1,38 @@
+name: Agent settings check
+
+# Each week, compares the repository's settings with what the Kit's install-agent-action sets
+# (.github/agent-runner/agent-settings.py): auto-merge allowed, the default branch protected and
+# requiring the jobs of ci.yml, the runner's labels, and the verify variables when the repository
+# has them. On drift it files, or updates, the one ready-for-human issue titled "Agent runner
+# settings drifted", listing each difference and the command that fixes it; a week with no drift
+# closes that issue. A setting this token cannot read is noted in the run summary, never filed.
+# "Run workflow" runs it by hand. No agent runs here.
+# Installed by the Kit's runners/github-actions/bin/install-agent-action; change the template there.
+on:
+  schedule:
+    - cron: '23 8 * * 1'
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  settings:
+    if: vars.AGENT_PAUSED != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          VARS: ${{ toJSON(vars) }}
+        run: |
+          set -euo pipefail
+          python3 -I .github/agent-runner/agent-settings.py check --repo "$REPO" --ci .github/workflows/ci.yml --vars-json "$VARS" \
+            | tee -a "$GITHUB_STEP_SUMMARY"

@@ -199,6 +199,7 @@ describe('#907: the `changes` step decides live_proof', () => {
     'apps/ios/MeatGeekLiveUITests/LiveProofUITests.swift',
     'apps/ios/scripts/run-live-proof.sh',
     'apps/ios/scripts/sign-in-metrics.mjs',
+    // #932: the warm-up run-live-proof.sh runs before the app launches.
     'apps/ios/scripts/api-warm.mjs',
     '.github/workflows/ios-live-proof.yml',
   ])('says true when a pull request from this repository changes %s', f => {

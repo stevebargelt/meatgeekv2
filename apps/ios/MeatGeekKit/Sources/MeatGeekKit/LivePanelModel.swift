@@ -153,7 +153,7 @@ public final class LivePanelModel {
     /// A device with no `pollingInterval` is polled every 30 s (the API's default).
     public nonisolated static let defaultPollingInterval = 30
     /// A Device is Live while its latest reading is at most this many polling
-    /// intervals old (the API's `LIVE_AFTER_INTERVALS`).
+    /// intervals old (the contract's `LiveWindowIntervals`, #955).
     public nonisolated static let liveAfterIntervals = 3
     /// While connected and not Live, the Device is re-read this often for its
     /// Online or Offline (#297).

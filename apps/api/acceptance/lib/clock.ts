@@ -1,3 +1,5 @@
+import type { PollClock } from '@meatgeekv2/live-proofs';
+
 /**
  * HAR-120 — the one clock every wait in the live suite goes through: the
  * proofs' poll intervals and caps, the SignalR waits and grace, `within`, the
@@ -70,6 +72,15 @@ export function setClock(next: Clock): () => void {
   current = next;
   return () => {
     current = previous;
+  };
+}
+
+/** #949: the clock in force, as the live proofs' bounded poll reads it. It
+ *  reads {@link clock} at each call, so a fake installed later is used. */
+export function pollClock(): PollClock {
+  return {
+    now: () => clock().now(),
+    sleep: ms => clock().sleep(ms),
   };
 }
 

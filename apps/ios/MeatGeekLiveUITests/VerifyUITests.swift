@@ -68,9 +68,7 @@ final class VerifyUITests: XCTestCase {
         let steps = LiveSteps()
         let app = try steps.run("1. launch signed in") { try launch() }
         try steps.run("2. the Cooks tab lists the finished cook") {
-            let tab = app.buttons["tab.cooks"]
-            try Live.waitFor(tab, "the Cooks tab")
-            tab.tap()
+            try Live.openTab(app, id: "tab.cooks", title: "Cooks")
             let row = app.descendants(matching: .any)["cook.row.\(cookID)"]
             let failed = app.staticTexts["cooks.error"]
             let outcome = try Live.firstOf("cooks list", bound: LiveBound.app, [
