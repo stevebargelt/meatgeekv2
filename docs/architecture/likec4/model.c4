@@ -69,8 +69,10 @@ model {
         description '''
           Reads the five RTD sensors (the Smoker Probe and four food probes) every 10 ms; every 5 s it
           averages the latest 100 samples of each (about 1 s), and serves the current status on a
-          local HTTP API. At startup it writes a fixed banner to a 20x4 I2C LCD, then every 5 s rewrites it with the four probes, the Smoker Probe,
-          and the time. Its OpenTelemetry Go
+          local HTTP API. Every 5 s it shows the five probes on whichever I2C displays answered
+          at start (internal/display, #1006): the 2.42" 128x64 SSD1309 OLED on the HAT's J8 (0x3C or 0x3D, through
+          Gobot's SSD1306 driver), the 20x4 LCD (0x27) with the time added, both, or neither; a display that is
+          missing or stops answering is logged once and never stops the probe loop. Its OpenTelemetry Go
           SDK samples every span (AlwaysSample), records RED metrics (HTTP requests, probe reads)
           and exports only when
           OTEL_EXPORTER_OTLP_ENDPOINT is set. The HTTP API (internal/deviceapi, HAR-148)
@@ -80,7 +82,7 @@ model {
           libs/api-interfaces/test-vectors/controller-get-status.json, which the pusher also
           parses. RTD validity (internal/rtd, HAR-151): a window (the latest 100 samples) yields a temperature only
           if every sample is non-zero and inside the Pt1000 range for -40 to 800 °F (about 842.7
-          to 2,562.4 Ω); otherwise the probe has no reading (null, and unplg on the LCD), and a
+          to 2,562.4 Ω); otherwise the probe has no reading (null, and unplg or --- on the displays), and a
           previous value is never kept.
         '''
         link https://github.com/stevebargelt/meatgeekv2/tree/main/apps/device-controller 'Source'

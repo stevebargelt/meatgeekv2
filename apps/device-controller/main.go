@@ -11,12 +11,12 @@ import (
 	"math"
 	"net/http"
 	"os"
-	"strconv"
 	"time"
 
 	dc_i2c "github.com/davecheney/i2c"
-	queue "github.com/stevebargelt/meatgeekv2/apps/device-controller/goqueue"
+	"github.com/stevebargelt/meatgeekv2/apps/device-controller/internal/controller"
 	"github.com/stevebargelt/meatgeekv2/apps/device-controller/internal/deviceapi"
+	"github.com/stevebargelt/meatgeekv2/apps/device-controller/internal/display"
 	"github.com/stevebargelt/meatgeekv2/apps/device-controller/internal/logging"
 	"github.com/stevebargelt/meatgeekv2/apps/device-controller/internal/redmetrics"
 	"github.com/stevebargelt/meatgeekv2/apps/device-controller/internal/rtd"
@@ -26,6 +26,7 @@ import (
 
 	// Updated to gobot.io/x/gobot/v2 for Go 1.25 compatibility
 	"gobot.io/x/gobot/v2"
+	gobot_i2c "gobot.io/x/gobot/v2/drivers/i2c"
 	"gobot.io/x/gobot/v2/drivers/spi"
 	"gobot.io/x/gobot/v2/platforms/raspi"
 )
@@ -113,89 +114,25 @@ func main() {
 	a := raspi.NewAdaptor()
 	adc := spi.NewMCP3008Driver(a)
 
-	i, err := dc_i2c.New(0x27, 1)
-	check(err)
-	lcd, err := dc_i2c.NewLcd(i, 2, 1, 0, 4, 5, 6, 7, 3)
-	check(err)
-	lcd.BacklightOn()
-	lcd.Clear()
-	lcd.Home()
-	SetPosition(*lcd, 1, 0)
-	fmt.Fprint(lcd, "MeatGeek Temp")
-	SetPosition(*lcd, 2, 0)
-	fmt.Fprint(lcd, "Line 2")
-	SetPosition(*lcd, 3, 0)
-	fmt.Fprint(lcd, "Line 3")
-	SetPosition(*lcd, 4, 0)
-	fmt.Fprint(lcd, "Line 4")
-
-	RTDs := []*RTD{}
-	for i := 0; i < rtd.Ports; i++ {
-		probe := new(RTD)
-		probe.title = "Food" + strconv.Itoa(i)
-		probe.channel = i
-		probe.resistanceQueue = *queue.New(100)
-		probe.temp = math.NaN()
-		probe.tempCorrection = divider.Correction(i)
-		RTDs = append(RTDs, probe)
-	}
-	RTDs[0].title = "Smoker"
-
 	work := func() {
-		gobot.Every(10*time.Millisecond, func() {
-			for _, probe := range RTDs {
-				result, err := red.ReadProbe(probe.channel, func() (int, error) {
-					return adc.Read(probe.channel)
-				})
-
-				if err != nil {
-					slog.Error("ADC read failed", "port", probe.channel, logging.Err(err))
-				}
-				// A rail count (0 or 1023) converts to 0, which makes the
-				// whole window "no reading" (see rtd.Divider.Resistance).
-				probe.resistanceQueue.Push(divider.Resistance(result))
-			}
-
+		// The displays open here, after the robot connected the adaptor's
+		// I2C bus. Whichever answer are driven: the OLED on J8 (0x3C or
+		// 0x3D), the LCD (0x27), both or neither; none is ever fatal (#1006).
+		displays := display.Open(slog.Default(), time.Now,
+			&display.OLED{Candidates: oledCandidates(a)},
+			&display.LCD{Device: newLCDDevice()})
+		probes := controller.New(controller.Config{
+			Divider: divider,
+			Read: func(port int) (int, error) {
+				return red.ReadProbe(port, func() (int, error) { return adc.Read(port) })
+			},
+			Store:    smoker,
+			Displays: displays,
+			Log:      slog.Default(),
+			Now:      time.Now,
 		})
-		gobot.Every(5000*time.Millisecond, func() {
-			window := make([]any, 0, len(RTDs))
-			for _, probe := range RTDs {
-				// A window gives a temperature only if every sample is a
-				// plausible probe resistance; otherwise the probe has no
-				// reading (NaN: null in get_status, "unplg" on the LCD). The
-				// previous value is never kept (HAR-151).
-				probe.temp = rtd.Reading(rtd.Samples(probe.resistanceQueue.Values()), probe.tempCorrection)
-				window = append(window, slog.Group(probe.title,
-					logging.Number("resAverageQueue", probe.resistanceQueue.Average()),
-					logging.Number("temp", probe.temp)))
-			}
-			// One line per window for all five Ports: {"Smoker":{"resAverageQueue":…,"temp":…},"Food1":…}.
-			slog.Info("probe window", window...)
-			smoker.Update(func(s *deviceapi.Status) {
-				s.Temps.SmokerTemp = RTDs[0].temp
-				s.Temps.Food1Temp = RTDs[1].temp
-				s.Temps.Food2Temp = RTDs[2].temp
-				s.Temps.Food3Temp = RTDs[3].temp
-				s.Temps.Food4Temp = RTDs[4].temp
-				s.CurrentTime = time.Now()
-			})
-
-			left := formatCell(RTDs[1].title, RTDs[1].temp)
-			right := formatCell(RTDs[2].title, RTDs[2].temp)
-			line := justifyWithSpaces(left, right, 20)
-			SetPosition(*lcd, 1, 0)
-			fmt.Fprint(lcd, line)
-			left = formatCell(RTDs[3].title, RTDs[3].temp)
-			right = formatCell(RTDs[4].title, RTDs[4].temp)
-			line = justifyWithSpaces(left, right, 20)
-			SetPosition(*lcd, 2, 0)
-			fmt.Fprint(lcd, justifyWithSpaces(left, right, 20))
-			SetPosition(*lcd, 3, 0)
-			fmt.Fprint(lcd, formatTemp(RTDs[0].title, RTDs[0].temp))
-			SetPosition(*lcd, 4, 0)
-			t := time.Now()
-			fmt.Fprint(lcd, t.Format("Mon Jan 2 15:04"))
-		})
+		gobot.Every(controller.SampleEvery, probes.Sample)
+		gobot.Every(controller.WindowEvery, probes.Window)
 	}
 	robot := deviceapi.NewRobot(smoker,
 		[]gobot.Connection{a},
@@ -209,15 +146,6 @@ func main() {
 	}
 }
 
-// /RTD is a Resisteance Temperature Detector
-type RTD struct {
-	title           string
-	channel         int
-	resistanceQueue queue.Queue
-	tempCorrection  float64
-	temp            float64 // Fahrenheit, corrected; NaN when the probe has no reading
-}
-
 func check(err error) {
 	if err != nil {
 		fatal("startup failed", err)
@@ -228,6 +156,51 @@ func check(err error) {
 func fatal(msg string, err error) {
 	slog.Error(msg, logging.Err(err))
 	os.Exit(1)
+}
+
+// oledCandidates is Gobot's SSD1306 driver at each address the SSD1309 may
+// answer at, on the Pi's I2C bus 1.
+func oledCandidates(a *raspi.Adaptor) []display.OLEDCandidate {
+	var out []display.OLEDCandidate
+	for _, addr := range display.OLEDAddresses {
+		out = append(out, display.OLEDCandidate{
+			Addr: addr,
+			Device: gobot_i2c.NewSSD1306Driver(a,
+				gobot_i2c.WithBus(1),
+				gobot_i2c.WithAddress(addr),
+				gobot_i2c.WithSSD1306DisplayWidth(display.OLEDWidth),
+				gobot_i2c.WithSSD1306DisplayHeight(display.OLEDHeight)),
+		})
+	}
+	return out
+}
+
+// newLCDDevice is the 20 × 4 LCD through davecheney/i2c on the Pi's I2C bus
+// 1; display.Backpack holds the error handling.
+func newLCDDevice() *display.Backpack {
+	return &display.Backpack{
+		Dial: func() (display.LCDBus, error) { return dc_i2c.New(display.LCDAddress, 1) },
+		Start: func(bus display.LCDBus) (display.LCDPanel, error) {
+			lcd, err := dc_i2c.NewLcd(bus.(*dc_i2c.I2C), 2, 1, 0, 4, 5, 6, 7, 3)
+			return dcLCD{lcd}, err
+		},
+	}
+}
+
+// dcLCD is davecheney/i2c's Lcd as a display.LCDPanel.
+type dcLCD struct{ lcd *dc_i2c.Lcd }
+
+func (p dcLCD) Reset() {
+	p.lcd.BacklightOn()
+	p.lcd.Clear()
+	p.lcd.Home()
+}
+
+func (p dcLCD) SetRow(row int) error { return SetPosition(*p.lcd, row, 0) }
+
+func (p dcLCD) Print(text string) error {
+	_, err := fmt.Fprint(p.lcd, text)
+	return err
 }
 
 // I had to rewrite the SetPosition becuase the original from the Dave Cheney
@@ -255,28 +228,4 @@ func SetPosition(lcd dc_i2c.Lcd, top, left int) (err error) {
 
 	lcd.Command(byte(CMD_DDRAM_Set | newAddress))
 	return nil
-}
-
-func justifyWithSpaces(string1, string2 string, maxChars int) string {
-	if len(string1)+len(string2) > maxChars {
-		if len(string1) > 10 {
-			string1 = string1[0:9]
-		}
-		if len(string2) > 10 {
-			string2 = string2[0:9]
-		}
-	}
-	spacesCount := maxChars - len(string2)
-	return (fmt.Sprintf("%-*v%v", spacesCount, string1, string2))
-}
-
-// formatTemp shows "unplg" for a probe with no reading (NaN), and the
-// temperature otherwise, including one at or below 0 °F.
-func formatTemp(title string, temp float64) string {
-	return rtd.Format(title, temp)
-}
-
-// formatCell is one Food Port cell of a shared LCD row ("Food1 225", "Food3 ---").
-func formatCell(title string, temp float64) string {
-	return rtd.FormatCell(title, temp)
 }

@@ -12,7 +12,9 @@ The commands run against the dev environment (`meatgeek-v2-dev-rg`).
 ## The device
 
 - A Raspberry Pi 4 with an MCP3008 ADC on SPI (1 Smoker Probe RTD and 4 food probe RTDs)
-  and an LCD on I2C bus 1 at `0x27`.
+  and a display on I2C bus 1: the 2.42" SSD1309 OLED on the HAT's J8 (`0x3C` or `0x3D`), the
+  20 × 4 LCD at `0x27`, or both. The controller runs with none; it logs `display found` or
+  `display not found` for each at start.
 - Raspberry Pi OS Lite (64-bit, `aarch64`), Raspberry Pi's port of Debian
   Trixie: the image the enrolled Pi runs. Onboarding also handles plain 64-bit
   Debian, which needs the udev rules and I2C overlay it installs. SPI must be
@@ -24,7 +26,7 @@ It runs three services as the system user `meatgeek`:
 
 | Service               | Binary                               | What it does                                                                                                                                                                                                                               |
 | --------------------- | ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `meatgeek-controller` | `/usr/local/bin/meatgeek-controller` | Reads the sensors, drives the LCD, and serves the local API on port 3000                                                                                                                                                                   |
+| `meatgeek-controller` | `/usr/local/bin/meatgeek-controller` | Reads the sensors, drives the displays, and serves the local API on port 3000                                                                                                                                                              |
 | `meatgeek-pusher`     | `/usr/local/bin/meatgeek-pusher`     | Sends readings to Azure IoT Hub. It authenticates with the device's own certificate (DPS mode)                                                                                                                                             |
 | `meatgeek-otelcol`    | `/usr/local/bin/meatgeek-otelcol`    | The telemetry collector ([apps/collector](../../apps/collector/README.md)). It receives OTLP from the other two on `127.0.0.1:4317`/`4318`, reads their journald logs, queues on disk, and sends traces, logs and metrics to Azure Monitor |
 
