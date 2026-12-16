@@ -218,10 +218,25 @@ test('simArgs and the bug body', () => {
 test('every scenario is well formed', () => {
   for (const [id, s] of Object.entries(SCENARIOS)) {
     assert.equal(s.id, id);
-    assert.ok(s.title && s.cook?.name, `${id} has a title and a cook name`);
+    // A check on the owner's real Device starts no Cook and drives no simdevice;
+    // only it may set the Device's unit.
+    const pi = s.device === 'pi';
+    assert.ok(s.device === undefined || pi, `${id}: device is 'pi' or absent`);
+    assert.ok(
+      s.title && (pi ? !s.cook : s.cook?.name),
+      `${id} has a title, and a cook name unless on the Pi`
+    );
+    const allowed = pi
+      ? ['say', 'waitSeconds', 'ask', 'unit']
+      : ['sim', 'say', 'waitSeconds', 'ask', 'stop'];
     for (const step of s.steps) {
-      const kinds = ['sim', 'say', 'waitSeconds', 'ask', 'stop'].filter(k => step[k] !== undefined);
+      const kinds = ['sim', 'say', 'waitSeconds', 'ask', 'stop', 'unit'].filter(
+        k => step[k] !== undefined
+      );
       assert.equal(kinds.length, 1, `${id}: one kind per step: ${JSON.stringify(step)}`);
+      assert.ok(allowed.includes(kinds[0]), `${id}: no ${kinds[0]} step here`);
+      if (step.unit)
+        assert.ok(['fahrenheit', 'celsius'].includes(step.unit), `${id}: a TemperatureUnit`);
       if (step.ask) assert.ok(step.look, `${id}: every question says what to look for`);
     }
     assert.ok(

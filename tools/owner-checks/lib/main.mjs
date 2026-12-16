@@ -1,7 +1,7 @@
 // `run <id>` and `run --sitting <kind>`: one setup, then each scenario and its record.
 import { openChecks, record } from './record.mjs';
 import { runScenario } from './runner.mjs';
-import { setUp } from './setup.mjs';
+import { setUp, setUpForPi } from './setup.mjs';
 
 export const USAGE = `usage: tools/owner-checks/run <check id>          e.g. tools/owner-checks/run 823.5
        tools/owner-checks/run --sitting phone     every open phone check with a scenario, in a row`;
@@ -28,18 +28,26 @@ export async function main(argv, ctx, api, scenarios) {
     );
     return 2;
   }
-  await setUp(ctx, api);
+  // The simulated Device's setup only when a check needs it; a check on the
+  // owner's real Device needs only the sign-ins.
+  if (ids.some(id => scenarios[id].device !== 'pi')) await setUp(ctx, api);
+  else await setUpForPi(ctx);
   const summary = [];
-  let cookLeft = false;
+  let leftBehind = false;
   for (const id of ids) {
     const result = await runScenario(ctx, api, scenarios[id]);
-    // The owner's answers still count, so they are recorded; the exit code says a Cook is left.
+    // The owner's answers still count, so they are recorded; the exit code says
+    // a Cook is left running, or a Device's unit is not put back.
     const rec = await record(ctx, scenarios[id], result);
-    if (!result.cleanedUp) cookLeft = true;
+    if (!result.cleanedUp) leftBehind = true;
+    const left =
+      scenarios[id].device === 'pi'
+        ? "the Device's unit is not restored"
+        : 'a Cook is still running';
     summary.push(
-      `${id}: ${rec.state}${rec.bug ? ` (bug ${rec.bug})` : ''}${result.cleanedUp ? '' : ' (a Cook is still running)'}`
+      `${id}: ${rec.state}${rec.bug ? ` (bug ${rec.bug})` : ''}${result.cleanedUp ? '' : ` (${left})`}`
     );
   }
   ctx.out(`\nDone. ${summary.join('; ')}`);
-  return cookLeft ? 1 : 0;
+  return leftBehind ? 1 : 0;
 }

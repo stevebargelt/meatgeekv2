@@ -20,7 +20,7 @@ export function bugBody(scenario, result) {
     '',
     `**Owner's answer:** no (at ${f.at})`,
     '',
-    `Cook: \`${result.cookId}\` on the Device \`${scenario.deviceId ?? 'owner-sim-1'}\` in dev. Its scenario: \`tools/owner-checks/scenarios/${scenario.id}.mjs\`.`,
+    `${result.cookId ? `Cook: \`${result.cookId}\` on the Device` : 'On the Device'} \`${result.deviceId ?? scenario.deviceId ?? 'owner-sim-1'}\` in dev. Its scenario: \`tools/owner-checks/scenarios/${scenario.id}.mjs\`.`,
   ].join('\n');
 }
 

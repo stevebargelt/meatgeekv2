@@ -8,6 +8,13 @@ and a Cook in dev, and asks the owner yes/no questions about what the phone show
 A check that needs signed-in or device traffic on dev, and no eyes, goes in the `api:acceptance` suite
 ([live acceptance](live-acceptance.md)) and prints a PASS line.
 
+The scenarios (`tools/owner-checks/scenarios/index.mjs`):
+
+| Id       | Sitting  | What the owner looks at                                                                                                                                                              |
+| -------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `823.5`  | `phone`  | A Cook's Lock-screen Activity appears, updates with Readings, and reads "Cook ended" right after Stop                                                                                |
+| `1009.3` | `device` | The Pi's OLED and LCD switch to °C when the runner sets the owner's real Device to `celsius`; the runner then puts the Device's own unit back ([below](#a-check-on-the-real-device)) |
+
 ## Running a check
 
 From the repository root on the Mac (an up-to-date `main`), with the MeatGeek app on the iPhone signed in and
@@ -16,6 +23,7 @@ notifications allowed:
 ```sh
 tools/owner-checks/run 823.5          # one check
 tools/owner-checks/run --sitting phone   # every open phone check that has a scenario, in a row
+tools/owner-checks/run 1009.3         # a check on the real Pi: stand where you can see its displays
 ```
 
 It needs Node (as for the rest of the repository), `az`, `gh`, Go and `python3`. When one is missing, or `az` or
@@ -54,6 +62,22 @@ after the fix.
 The API calls are made as the owner with a token from `az account get-access-token --scope <apiScope>`. Both
 `apiScope` and the API's URL come from `apps/web/public/config.json`. `MEATGEEK_API_BASE_URL` overrides the URL.
 
+### A check on the real Device
+
+A scenario with `device: 'pi'` (`1009.3`) looks at the owner's real Pi, not the simulated Device, and has no Cook:
+
+1. **Setup** checks only `az`, `gh` and `python3` and their sign-ins: no Go, no simdevice, no DPS.
+2. **The Device** is the one Device of the owner's that `GET /devices` lists besides `owner-sim-1`. With several,
+   the runner lists them and asks which one is the Pi; with none, it stops and says to onboard and claim the Pi
+   (`apps/data-pusher/deploy/onboard-pi.sh`).
+3. **A `unit` step** reads the Device's unit (`GET /devices/{id}`; none stored counts as `fahrenheit`), then sends
+   `PATCH /devices/{id}` with `{"configuration":{"temperatureUnit":"celsius"}}`. The API writes it to the twin, and
+   the data-pusher tells the controller within seconds.
+4. **Questions**, as above.
+5. **Cleanup, always**: after a `y`, a `n`, an error, a question left unanswered and Ctrl-C, it PATCHes the unit it
+   read back. When that fails 3 times, it prints the `verify.sh api PATCH` line that sets it by hand, still records
+   the answer, and exits 1.
+
 ## Adding a scenario
 
 A scenario is one file, `tools/owner-checks/scenarios/<id>.mjs`, plus its line in `scenarios/index.mjs`. Copy the runner's worked example,
@@ -78,6 +102,8 @@ export default {
 - `cook` takes any field of `StartCookRequest` (`libs/api-specs/spec/components/schemas/cook.yaml`): `cuts` with
   their Milestones, `notes`. The runner adds `id` and `deviceId`.
 - Each step has exactly one of `say`, `sim`, `waitSeconds`, `stop` or `ask`. `sim.interval` defaults to `10s`.
+- A check on the real Pi has `device: 'pi'` and no `cook` (see `scenarios/1009.3.mjs`). Its steps are `say`,
+  `waitSeconds`, `ask` and `unit: 'celsius' | 'fahrenheit'`; `sim` and `stop` need the simulated Device's Cook.
 - Write every question so that **yes means the check passed**. Turn "did anything else arrive?" into "is it still
   the only one?". `look` is shown on `?`, and a `n` puts `look` in the bug as the expected text. So say there what
   the phone shows, word for word.
