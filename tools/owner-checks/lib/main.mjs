@@ -4,7 +4,8 @@ import { runScenario } from './runner.mjs';
 import { setUp, setUpForPi } from './setup.mjs';
 
 export const USAGE = `usage: tools/owner-checks/run <check id>          e.g. tools/owner-checks/run 823.5
-       tools/owner-checks/run --sitting phone     every open phone check with a scenario, in a row`;
+       tools/owner-checks/run --sitting phone     every open phone check with a scenario, in a row
+       tools/owner-checks/run --sitting device    every open check on the real Pi with a scenario`;
 
 /** Returns the exit code. */
 export async function main(argv, ctx, api, scenarios) {

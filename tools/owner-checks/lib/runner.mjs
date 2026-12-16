@@ -66,8 +66,10 @@ async function askStep(ctx, step) {
 /**
  * Runs one scenario. Returns { passed, answers, failed?, cleanedUp } where
  * failed is the question answered `n`, and cleanedUp is false when a Cook could
- * not be stopped. Throws on anything else that stops it (a failed command,
- * Ctrl-C, no answer): nothing is then recorded. Cooks are stopped in every case.
+ * not be stopped (on the Pi: when the Device's unit could not be put back).
+ * Throws on anything else that stops it (a failed command, Ctrl-C, no answer):
+ * nothing is then recorded. Cooks are stopped, and a Pi's unit put back, in
+ * every case.
  */
 export async function runScenario(ctx, api, scenario) {
   ctx.out(`\n== ${scenario.id}: ${scenario.title}`);
@@ -101,7 +103,9 @@ async function runOnPi(ctx, api, scenario) {
   return { ...result, deviceId: pi.deviceId, cleanedUp };
 }
 
-const UNIT_DEFAULT = 'fahrenheit'; // what a claim stores when it sends none (DEFAULT_DEVICE_CONFIGURATION)
+// A Device with no unit stored shows °F (the API's DEFAULT_DEVICE_CONFIGURATION).
+// The API cannot unset a unit, so the restore stores this default explicitly.
+const UNIT_DEFAULT = 'fahrenheit';
 
 function patchUnit(api, deviceId, unit) {
   return api.updateDevice(deviceId, { configuration: { temperatureUnit: unit } });
@@ -121,6 +125,7 @@ async function setUnit(ctx, api, pi, step) {
     `Setting ${pi.deviceId}'s unit (now ${pi.original}) to ${step.unit} through the dev API${step.why ? ` (${step.why})` : ''}…`
   );
   pi.touched = true;
+  pi.set = step.unit;
   const r = await patchUnit(api, pi.deviceId, step.unit);
   if (r.status !== 200)
     throw new Error(
@@ -141,7 +146,7 @@ async function restoreUnit(ctx, api, pi) {
     }
     if (attempt === 3) {
       ctx.out(
-        `Could not set the unit back (HTTP ${r.status}). Set it by hand, from the repository's root:\n` +
+        `Could not set the unit back (HTTP ${r.status}). Set it by hand, from the repository's root, before running this check again (a rerun would note ${pi.set} as the unit to put back):\n` +
           `  .claude/skills/verify-meatgeek/scripts/verify.sh api PATCH /devices/${pi.deviceId} '${JSON.stringify({ configuration: { temperatureUnit: pi.original } })}'`
       );
       return false;

@@ -15,7 +15,7 @@ export default {
     { unit: 'celsius', why: 'the pusher tells the controller within seconds' },
     {
       ask: 'Within about 30 s, do the displays show the temperatures in °C, with no default or last-known note?',
-      look: 'Within about 30 s of the "Set … to celsius." line above, the OLED\'s top line reads `S <n> C` (or `S unplg`) with no `F default` or `C last known` line under the Ports, and an LCD, if fitted, ends its Smoker row in `C` with no `last` or `dflt`. Answer n if either still shows F, or a default or last-known note stays.',
+      look: 'Within about 30 s of the "Set … to celsius." line above, the OLED\'s top line reads `S <n> C` (or, with the Smoker probe unplugged, `S unplg` with a bare `C` on the line under it) with no `F default` or `C last known` line, and an LCD, if fitted, ends its Smoker row in `C` with no `last` or `dflt`. Answer n if either still shows F, or a default or last-known note stays.',
     },
   ],
 };

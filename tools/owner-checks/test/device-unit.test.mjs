@@ -163,8 +163,38 @@ test('1009.3: a unit that cannot be restored: the answer is recorded, the fix is
       )
     )
   );
+  assert.ok(w.out.some(l => l.includes('before running this check again')));
+  assert.ok(w.out.some(l => l.includes('a rerun would note celsius')));
   assert.ok(w.shell.calls.some(c => c.includes('set 1009.3 done')));
   assert.match(w.out.at(-1), /1009\.3: done \(the Device's unit is not restored\)/);
+});
+
+test('--sitting device runs the open Pi check with only the Pi setup', async () => {
+  const w = world({ answers: ['y'] });
+  const exec = w.ctx.exec;
+  w.ctx.exec = async (cmd, args, o) =>
+    args[1] === 'list'
+      ? { code: 0, stdout: '{"id":"1009.3","kind":"device"}\n', stderr: '' }
+      : exec(cmd, args, o);
+  assert.equal(await main(['--sitting', 'device'], w.ctx, w.f.api, SCENARIOS), 0);
+  assert.ok(!w.shell.calls.some(c => /^(go|bash) /.test(c) || c.startsWith('az iot')));
+  assert.ok(w.shell.calls.some(c => c.includes('set 1009.3 done')));
+  assert.equal(unit(w), 'fahrenheit');
+});
+
+test('the fake refuses a unit the API refuses, as a 400', async () => {
+  const w = world();
+  const r = await w.f.api.updateDevice(PI.id, { configuration: { temperatureUnit: 'kelvin' } });
+  assert.equal(r.status, 400);
+  assert.equal(unit(w), 'fahrenheit');
+});
+
+test('the picker asks again after an answer that is not one of the numbers', async () => {
+  const other = { id: 'meatgeek-old', name: 'Old smoker', configuration: {} };
+  const w = world({ answers: ['3', 'x', '1', 'y'], devices: [other, PI] });
+  const result = await runScenario(w.ctx, w.f.api, S);
+  assert.equal(result.deviceId, 'meatgeek-old');
+  assert.equal(w.asked.filter(q => q.startsWith('Which one')).length, 3);
 });
 
 test('several Devices besides the simulated one: the owner picks the Pi by number', async () => {

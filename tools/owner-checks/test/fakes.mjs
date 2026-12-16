@@ -53,8 +53,21 @@ export function fakeApi({
       if (init.method === 'GET') return reply(200, d);
       if (init.method === 'PATCH') {
         state.patches.push({ id: d.id, body });
+        // As update-device.ts: an unknown unit is a 400 (device-requests.ts),
+        // and the patch merges over the stored configuration, filling the rest
+        // from DEFAULT_DEVICE_CONFIGURATION (devices-repository.ts).
+        const u = body?.configuration?.temperatureUnit;
+        if (u !== undefined && u !== 'fahrenheit' && u !== 'celsius')
+          return reply(400, {
+            error: 'configuration.temperatureUnit must be fahrenheit or celsius',
+          });
         if (state.patchFail.length) return reply(state.patchFail.shift(), { error: 'x' });
-        d.configuration = { ...d.configuration, ...body.configuration };
+        d.configuration = {
+          temperatureUnit: 'fahrenheit',
+          pollingInterval: 30,
+          ...d.configuration,
+          ...body.configuration,
+        };
         return reply(200, d);
       }
     }
