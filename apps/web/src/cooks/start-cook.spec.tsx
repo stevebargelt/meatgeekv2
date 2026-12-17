@@ -176,7 +176,7 @@ describe('start a cook from a device', () => {
     const alert = await within(form).findByRole('alert');
     expect(alert.textContent).toContain('The cook was saved, but the device was not told');
     expect(alert.textContent).not.toContain('device twin');
-    expect(alert.textContent).toContain('req-503');
+    expect(alert.textContent).toContain('req-503 Open the cook');
     const openCook = within(alert).getByRole('link', { name: 'Open the cook' });
     const href = openCook.getAttribute('href');
     expect(screen.getByTestId('location').textContent).toBe('/');
