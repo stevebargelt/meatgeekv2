@@ -12,10 +12,12 @@
 // sign-in diagnostic, HAR-121) for: the connection-string key field, the
 // acceptance user's password (ACCEPTANCE_USER_PASSWORD), its TOTP secret
 // (ACCEPTANCE_USER_TOTP_SECRET), every TOTP code from a 30 s window the job
-// can have run in (its 30 min timeout, plus a margin), since HAR-138,
+// can have run in (its 45 min timeout, plus a margin), since HAR-138,
 // anything shaped like a device claim code (HAR-134) and, since HAR-139, a
 // PEM private key block (each simulated device now holds its own key) and a
-// JSON claimCode value whatever its shape. Line numbers only;
+// JSON claimCode value whatever its shape, and (#917) the Vercel Deployment
+// Protection bypass (VERCEL_AUTOMATION_BYPASS_SECRET) the proof sends to the
+// staging host. Line numbers only;
 // nothing found is printed. The patterns are built so this file holds none of
 // them literally.
 //
@@ -37,8 +39,8 @@
 const fs = require('node:fs');
 const path = require('node:path');
 
-/** TOTP windows scanned: from 35 min before `now` to 60 s after it. */
-const WINDOW_BEFORE_S = 35 * 60;
+/** TOTP windows scanned: from 50 min before `now` to 60 s after it. */
+const WINDOW_BEFORE_S = 50 * 60;
 const WINDOW_AFTER_S = 60;
 const STEP_S = 30;
 
@@ -69,7 +71,7 @@ const PEM_PRIVATE_KEY = /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE [K]EY-----/;
  */
 const JSON_CLAIM_CODE = /"claim[C]ode"\s*:\s*"/;
 
-function buildScans({ password, totpSecret, now }) {
+function buildScans({ password, totpSecret, bypassSecret, now }) {
   const scans = [
     { what: 'connection-string key field', test: line => /SharedAccess[K]ey=/i.test(line) },
     { what: 'claim code', test: line => CLAIM_CODE.test(line) },
@@ -79,6 +81,9 @@ function buildScans({ password, totpSecret, now }) {
   const notes = [];
   if (password) scans.push({ what: 'password', test: line => line.includes(password) });
   else notes.push('password: not set, nothing to look for');
+  const bypass = (bypassSecret ?? '').trim();
+  if (bypass) scans.push({ what: 'Vercel bypass secret', test: line => line.includes(bypass) });
+  else notes.push('Vercel bypass secret: not set, nothing to look for');
 
   const rawSecret = (totpSecret ?? '').trim();
   const secret = rawSecret.replace(/[\s-]/g, '').replace(/=+$/, '').toUpperCase();
@@ -135,6 +140,7 @@ function run({
   diagnosticGlob,
   password,
   totpSecret,
+  bypassSecret,
   now,
   cwd = process.cwd(),
   log = console.log,
@@ -149,7 +155,7 @@ function run({
           .map(rel => path.resolve(cwd, rel))
           .sort()
       : [];
-    const { scans, notes } = buildScans({ password, totpSecret, now });
+    const { scans, notes } = buildScans({ password, totpSecret, bypassSecret, now });
     for (const note of notes) log(`leak check: ${note}`);
 
     const check = (label, file) => {
@@ -226,6 +232,7 @@ function main(argv) {
     diagnosticGlob: argv[1],
     password: process.env.ACCEPTANCE_USER_PASSWORD ?? '',
     totpSecret: process.env.ACCEPTANCE_USER_TOTP_SECRET ?? '',
+    bypassSecret: process.env.VERCEL_AUTOMATION_BYPASS_SECRET ?? '',
     now: Math.floor(Date.now() / 1000),
   });
 }

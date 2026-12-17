@@ -59,11 +59,12 @@ max_daily_messages = 10000
 # Security - More permissive for development
 allowed_ip_ranges = ["0.0.0.0/0"]
 
-# Explicit CORS origins, no wildcard: local dev servers and the Vercel production
-# origin. Vercel preview origins are deliberately not allowed: sign-in works on
-# the production origin only.
-functions_cors_allowed_origins = ["http://localhost:4200", "http://localhost:3000", "https://meatgeekv2-web.vercel.app"]
-signalr_cors_allowed_origins   = ["http://localhost:4200", "http://localhost:3000", "https://meatgeekv2-web.vercel.app"]
+# Explicit CORS origins, no wildcard: local dev servers, the Vercel production
+# origin, and the staging host web-acceptance proves a staged build on before it
+# is promoted (#917, tools/vercel/stage-alias.sh). Vercel preview origins are
+# deliberately not allowed: sign-in works on these two fixed origins only.
+functions_cors_allowed_origins = ["http://localhost:4200", "http://localhost:3000", "https://meatgeekv2-web.vercel.app", "https://meatgeekv2-web-staging.vercel.app"]
+signalr_cors_allowed_origins   = ["http://localhost:4200", "http://localhost:3000", "https://meatgeekv2-web.vercel.app", "https://meatgeekv2-web-staging.vercel.app"]
 
 # Easy Auth points at the dev API Entra registration created by bootstrap (not
 # the deploy OIDC app): its client id, the tenant, and its App ID URI as the

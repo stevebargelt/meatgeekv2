@@ -12,6 +12,7 @@ import {
   lastReadingAgeMs,
   LiveEnvError,
   REQUIRED_VARIABLES,
+  acceptedBuilds,
   checkDeployedSha,
   distinctiveSmokerF,
   displayTemperature,
@@ -93,7 +94,25 @@ describe('readLiveEnv', () => {
       },
       simdeviceBin: '/opt/simdevice',
       runId: '20261120T101112Z',
+      webHeaders: {},
+      stagedBuild: false,
     });
+  });
+
+  // #917: the staging host serves exactly this commit's staged build.
+  it('proves the staged build only when WEB_STAGED_BUILD is true', () => {
+    expect(readLiveEnv({ ...FULL_ENV, WEB_STAGED_BUILD: 'true' }).stagedBuild).toBe(true);
+    expect(readLiveEnv({ ...FULL_ENV, WEB_STAGED_BUILD: 'false' }).stagedBuild).toBe(false);
+  });
+
+  // #917: the staging host sits behind Vercel's Deployment Protection.
+  it('sends the Vercel bypass header to the web app when VERCEL_AUTOMATION_BYPASS_SECRET is set', () => {
+    expect(
+      readLiveEnv({ ...FULL_ENV, VERCEL_AUTOMATION_BYPASS_SECRET: ' bypass-value ' }).webHeaders
+    ).toEqual({ 'x-vercel-protection-bypass': 'bypass-value' });
+    expect(readLiveEnv({ ...FULL_ENV, VERCEL_AUTOMATION_BYPASS_SECRET: ' ' }).webHeaders).toEqual(
+      {}
+    );
   });
 
   it('takes WEB_BASE_URL without its trailing slash, and the GitHub run id', () => {
@@ -528,6 +547,46 @@ describe('waitForBuild', () => {
     // #949: a look starts at t = 0, 15 s, …, 14 min 45 s; none at the 15 min
     // deadline, and none given up early: 60 looks.
     expect(fetchVersion).toHaveBeenCalledTimes(60);
+  });
+});
+
+describe('acceptedBuilds', () => {
+  function clock() {
+    let t = 0;
+    return {
+      now: () => t,
+      sleep: async (ms: number) => {
+        t += ms;
+      },
+    };
+  }
+  const wait = (served: string, stagedBuild: boolean) =>
+    waitForBuild({
+      versionUrl: 'https://staging/version.json',
+      expectedSha: EXPECTED,
+      fetchVersion: async () => JSON.stringify({ sha: served }),
+      ...acceptedBuilds(stagedBuild),
+      ...clock(),
+    });
+
+  // #917: stage-alias.sh pointed the staging host at EXPECTED's staged build.
+  it('on the staging host, passes the exact commit', async () => {
+    await expect(wait(EXPECTED, true)).resolves.toMatchObject({
+      servedSha: EXPECTED,
+      how: 'exact',
+    });
+  });
+
+  it('on the staging host, refuses a later commit: the alias points at the wrong build', async () => {
+    await expect(wait(NEWER, true)).rejects.toThrow(
+      `The staging host did not serve ${EXPECTED}: not done within the 900 s cap`
+    );
+  });
+
+  it('on production, keeps #568: a descendant counts, asked of git', () => {
+    expect(acceptedBuilds(false).isAncestor).toBe(isAncestorCommit);
+    expect(acceptedBuilds(false).missed).toBeUndefined();
+    expect(acceptedBuilds(true).isAncestor(EXPECTED, NEWER)).toBe(false);
   });
 });
 

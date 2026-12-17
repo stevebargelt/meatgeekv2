@@ -43,6 +43,18 @@ export interface LiveEnv {
   readonly simdeviceBin: string;
   /** Names this run's cook: the GitHub Actions run id, or a timestamp locally. */
   readonly runId: string;
+  /**
+   * #917: headers for requests to the web app's own origin only. With
+   * VERCEL_AUTOMATION_BYPASS_SECRET set, Vercel's Deployment Protection bypass,
+   * which the staging host needs; never sent to the API or Microsoft.
+   */
+  readonly webHeaders: Readonly<Record<string, string>>;
+  /**
+   * #917: WEB_STAGED_BUILD=true, the web origin is the staging host, which
+   * tools/vercel/stage-alias.sh pointed at this very commit's staged build, so
+   * only that exact commit counts ({@link acceptedBuilds}). Unset: production.
+   */
+  readonly stagedBuild: boolean;
 }
 
 /** A missing or malformed input. The message names variables, never values. */
@@ -107,6 +119,10 @@ export function readLiveEnv(
     },
     simdeviceBin: value('ACCEPTANCE_SIMDEVICE_BIN'),
     runId: value('GITHUB_RUN_ID') || now.toISOString().replace(/[-:]/g, '').replace(/\..*$/, 'Z'),
+    webHeaders: value('VERCEL_AUTOMATION_BYPASS_SECRET')
+      ? { 'x-vercel-protection-bypass': value('VERCEL_AUTOMATION_BYPASS_SECRET') }
+      : {},
+    stagedBuild: value('WEB_STAGED_BUILD') === 'true',
   };
 }
 
@@ -302,10 +318,34 @@ export interface WaitForBuildOptions {
   /** The body of version.json; throw when it could not be read. */
   readonly fetchVersion: () => Promise<string>;
   readonly isAncestor: (ancestor: string, descendant: string) => boolean;
+  /**
+   * What the timeout error says was missed, given the commit waited for.
+   * Default: production did not serve it or a commit after it.
+   */
+  readonly missed?: (target: string) => string;
   readonly sleep: (ms: number) => Promise<void>;
   readonly now: () => number;
   readonly intervalMs?: number;
   readonly timeoutMs?: number;
+}
+
+/**
+ * Which builds the proof's wait accepts. Production (#568) skips a commit that
+ * changes nothing web and may already serve a later one, so the newest web
+ * commit at or before the expected one, or a descendant, counts. The staging
+ * host (#917) serves the staged build of exactly the expected commit, since
+ * web-deploy-prod.yml stages every commit: anything else is a wrong alias.
+ */
+export function acceptedBuilds(
+  stagedBuild: boolean
+): Pick<WaitForBuildOptions, 'webCommitAtOrBefore' | 'isAncestor' | 'missed'> {
+  return stagedBuild
+    ? {
+        webCommitAtOrBefore: sha => sha,
+        isAncestor: () => false,
+        missed: target => `The staging host did not serve ${target}`,
+      }
+    : { webCommitAtOrBefore: sha => newestWebCommit(sha), isAncestor: isAncestorCommit };
 }
 
 export interface BuildWait {
@@ -324,7 +364,11 @@ export interface BuildWait {
  * timeout the error names the shas and why the last look did not count.
  */
 export async function waitForBuild(options: WaitForBuildOptions): Promise<BuildWait> {
-  const { intervalMs = 15_000, timeoutMs = 15 * 60_000 } = options;
+  const {
+    intervalMs = 15_000,
+    timeoutMs = 15 * 60_000,
+    missed = (target: string) => `Production did not serve ${target} or a commit after it`,
+  } = options;
   const started = options.now();
   const webSha = options.webCommitAtOrBefore(options.expectedSha).toLowerCase();
   const target =
@@ -351,7 +395,7 @@ export async function waitForBuild(options: WaitForBuildOptions): Promise<BuildW
     }
   };
   const found = await poll<Look>({
-    awaiting: `Production did not serve ${target} or a commit after it`,
+    awaiting: missed(target),
     look,
     done: result => result.ready,
     capMs: timeoutMs,

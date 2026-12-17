@@ -88,7 +88,14 @@ describe('app-deploy-dev.yml web-acceptance: leak check, then upload (HAR-126)',
     expect(Object.keys(step.env ?? {}).sort()).toEqual([
       'ACCEPTANCE_USER_PASSWORD',
       'ACCEPTANCE_USER_TOTP_SECRET',
+      'VERCEL_AUTOMATION_BYPASS_SECRET',
     ]);
+    // #917: the same gated value the proof step is given, so the check looks
+    // for exactly the bypass the proof could have leaked.
+    const proofStep = STEPS.find(s => (s.run ?? '').includes('npx nx e2e-live web-e2e'));
+    expect(step.env?.['VERCEL_AUTOMATION_BYPASS_SECRET']).toBe(
+      proofStep?.env?.['VERCEL_AUTOMATION_BYPASS_SECRET']
+    );
     // The proof writes its log there; the leak check must read that same file.
     const proof = STEPS.find(s => (s.run ?? '').includes('npx nx e2e-live web-e2e'));
     expect(proof?.run).toContain('tee "$RUNNER_TEMP/web-acceptance.log"');
@@ -225,7 +232,10 @@ function cli(env: Record<string, string>) {
 }
 
 /** The script's run(), on the fixed clock NOW. */
-function runAt(opts: { password?: string; totpSecret?: string }): { code: number; out: string } {
+function runAt(opts: { password?: string; totpSecret?: string; bypassSecret?: string }): {
+  code: number;
+  out: string;
+} {
   return inNode(
     `const o = JSON.parse(process.argv[1]);
      const lines = [];
@@ -237,6 +247,7 @@ function runAt(opts: { password?: string; totpSecret?: string }): { code: number
       diagnosticGlob: DIAGNOSTIC_GLOB,
       password: opts.password ?? '',
       totpSecret: opts.totpSecret ?? '',
+      bypassSecret: opts.bypassSecret ?? '',
       now: NOW,
       cwd: root,
     }
@@ -450,8 +461,8 @@ describe('web-acceptance-leak-check.cjs on a fixture directory (HAR-126)', () =>
 });
 
 describe('web-acceptance-leak-check.cjs TOTP windows, on a fixed clock', () => {
-  it('finds a code from 30 min before the check, and the secret normalized from how it is stored', () => {
-    const codeFile = diag('code-chromium', `${CLEAN}\nthe code was ${totp(NOW - 30 * 60)[0]}.`);
+  it('finds a code from 45 min before the check (the job timeout, #917), and the secret normalized from how it is stored', () => {
+    const codeFile = diag('code-chromium', `${CLEAN}\nthe code was ${totp(NOW - 45 * 60)[0]}.`);
     const secretFile = diag('secret-chromium', `${CLEAN}\nkey ${FAKE_TOTP_SECRET}`);
 
     // Stored as an authenticator app shows it: lower case, in groups.
@@ -467,7 +478,7 @@ describe('web-acceptance-leak-check.cjs TOTP windows, on a fixed clock', () => {
   it('ignores a code from outside the windows, and a code inside a longer number', () => {
     // A code from 3 h before NOW, which equals none of the window's codes.
     const epochs: number[] = [];
-    for (let t = NOW - 35 * 60; t <= NOW + 60; t += 30) epochs.push(t);
+    for (let t = NOW - 50 * 60; t <= NOW + 60; t += 30) epochs.push(t);
     const [old, inWindow, ...window] = totp(NOW - 3 * 60 * 60, NOW, ...epochs);
     expect(window).toContain(inWindow);
     expect(window).not.toContain(old);
@@ -478,6 +489,25 @@ describe('web-acceptance-leak-check.cjs TOTP windows, on a fixed clock', () => {
     expect(code).toBe(0);
     expect(fs.existsSync(file)).toBe(true);
     expect(out).not.toContain('FOUND');
+  });
+
+  // #917: the proof sends Vercel's Deployment Protection bypass to the staging host.
+  it('finds the Vercel bypass secret, and says when it has none to look for', () => {
+    const file = diag('bypass-chromium', `${CLEAN}\nx-vercel-protection-bypass: fake-bypass-0123`);
+
+    const found = runAt({ password: FAKE_PASSWORD, bypassSecret: ' fake-bypass-0123 ' });
+
+    expect(found.code).toBe(1);
+    expect(fs.existsSync(file)).toBe(false);
+    expect(found.out).toMatch(
+      /bypass-chromium\/sign-in-diagnostic\.txt: Vercel bypass secret: FOUND/
+    );
+    expect(found.out).not.toContain('fake-bypass-0123');
+
+    diag('clean-chromium', CLEAN);
+    const none = runAt({ password: FAKE_PASSWORD });
+    expect(none.code).toBe(0);
+    expect(none.out).toContain('leak check: Vercel bypass secret: not set, nothing to look for');
   });
 
   it('cannot finish on a TOTP secret it cannot decode: exits 2 and deletes every diagnostic', () => {
