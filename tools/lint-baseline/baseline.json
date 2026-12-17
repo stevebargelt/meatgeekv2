@@ -535,7 +535,7 @@
     "@typescript-eslint/no-misused-promises": 1
   },
   "apps/web/src/devices/devices-page.tsx": {
-    "@typescript-eslint/no-floating-promises": 2
+    "@typescript-eslint/no-floating-promises": 1
   },
   "apps/web/src/devices/release-device.spec.tsx": {
     "@typescript-eslint/consistent-type-assertions": 1

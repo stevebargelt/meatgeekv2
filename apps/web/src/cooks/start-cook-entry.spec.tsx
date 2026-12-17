@@ -13,6 +13,7 @@ import {
 } from '../test/fakes';
 import { accessibleDescription } from '../test/a11y';
 import { renderPages } from '../test/render';
+import { ACTIVE_COOKS_INCOMPLETE } from '../devices/devices-page';
 import { START_COOK_BLOCKED } from './start-cook-entry';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -298,6 +299,42 @@ describe('start a cook from the Cooks page', () => {
       within(alert).getByRole('link', { name: 'Open the active cook' }).getAttribute('href')
     ).toBe(`/cooks/${busy.id}`);
     expect(posts(requests)).toHaveLength(1);
+  });
+});
+
+/** The names of the Devices page rows that offer Start cook. */
+function rowsOfferingStart(...devices: Device[]) {
+  const rows = screen.getAllByRole('row');
+  return devices
+    .filter(device =>
+      rows.some(
+        row =>
+          row.textContent?.includes(device.id) &&
+          within(row).queryByRole('button', { name: 'Start cook' }) !== null
+      )
+    )
+    .map(device => device.name);
+}
+
+describe('the Devices page and Start Cook agree on an incomplete list of Active Cooks (#904)', () => {
+  const busy = makeCook({ id: 'cook-on-brisket-box', deviceId: BRISKET_BOX.id, name: 'Ribs' });
+  const incomplete = () =>
+    jsonResponse(200, { cooks: [busy], limit: 100, hasMore: true, continuationToken: 'n' });
+
+  it('both offer every Device, since any may be busy', async () => {
+    fakeApi({ activeCooks: incomplete });
+
+    const devicesPage = renderPages('/');
+    expect((await screen.findByText(ACTIVE_COOKS_INCOMPLETE)).getAttribute('role')).toBe('status');
+    const offeredOnDevices = rowsOfferingStart(BRISKET_BOX, OFFSET);
+    devicesPage.unmount();
+
+    renderPages('/cooks');
+    const form = await openForm();
+    const offeredOnStart = optionTexts(form).slice(1);
+
+    expect(offeredOnDevices).toEqual(['Brisket Box', 'Offset']);
+    expect(offeredOnStart).toEqual(offeredOnDevices);
   });
 });
 

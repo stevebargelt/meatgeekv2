@@ -9,7 +9,7 @@ import {
 } from '../test/fakes';
 import { createTestClient } from '../test/render';
 import { createApiClient } from './client';
-import { callApi, type DeviceAction } from './outcome';
+import { callApi, callList, type DeviceAction } from './outcome';
 
 // The API returns the request's trace id as X-Request-ID (#433 decision 3);
 // the body's requestId is the Functions invocation id.
@@ -343,6 +343,55 @@ describe('callApi: a throw becomes a Problem', () => {
         message: 'Your session needs you to sign in again. Redirecting to Microsoft…',
         redirecting: true,
       },
+    });
+  });
+});
+
+describe('callList: a list read in one page is every item, or incomplete', () => {
+  const onBrisketBox = makeCook({ deviceId: BRISKET_BOX.id });
+  const activeCooks = (api: ReturnType<typeof answering>) =>
+    callList(
+      () => api.GET('/cooks', { params: { query: { status: 'active', limit: 100 } } }),
+      page => page.cooks
+    );
+
+  it('hasMore false: every item', async () => {
+    const api = answering(() =>
+      jsonResponse(200, { cooks: [onBrisketBox], limit: 100, hasMore: false })
+    );
+
+    const outcome = await activeCooks(api);
+
+    expect(outcome).toMatchObject({ ok: true, data: { complete: true, items: [onBrisketBox] } });
+  });
+
+  it('hasMore true: incomplete, with no items to mistake for the whole list', async () => {
+    // A later page may hold the item a caller looks for, so the first page is
+    // not offered as the list: a Device not on it may still be busy.
+    const api = answering(() =>
+      jsonResponse(200, {
+        cooks: [onBrisketBox],
+        limit: 100,
+        hasMore: true,
+        continuationToken: 'next',
+      })
+    );
+
+    const outcome = await activeCooks(api);
+
+    expect(outcome.ok).toBe(true);
+    if (!outcome.ok) return;
+    expect(outcome.data).toEqual({ complete: false });
+  });
+
+  it('a failure is the same Problem callApi gives', async () => {
+    const api = answering(() => errorResponse(500, 'INTERNAL_SERVER_ERROR', 'boom', 'inv-1'));
+
+    const outcome = await activeCooks(api);
+
+    expect(outcome).toEqual({
+      ok: false,
+      problem: { status: 500, code: 'INTERNAL_SERVER_ERROR', message: 'boom', requestId: 'inv-1' },
     });
   });
 });

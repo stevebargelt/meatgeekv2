@@ -3,8 +3,8 @@ import type { ReactNode } from 'react';
 import { ApiProvider } from '../api/api-context';
 import type { ApiClient, Cook } from '../api/client';
 import { BRISKET_BOX, OFFSET, deferred, makeCook } from '../test/fakes';
-import { useCookingDeviceIds } from './start-cook-entry';
-import { devicesForLabels, useDeviceList, type DeviceList } from './use-devices';
+import { InteractionRedirectError } from '../auth/token';
+import { devicesForLabels, useActiveCooks, useDeviceList, type DeviceList } from './use-devices';
 
 /** What openapi-fetch's GET resolves to: `data` on a 2xx, `error` otherwise. */
 type Answer = { data?: unknown; error?: unknown; response: Response };
@@ -106,34 +106,80 @@ describe('devicesForLabels', () => {
   });
 });
 
-describe('useCookingDeviceIds', () => {
+describe('useActiveCooks', () => {
   const cooking = (cooks: Cook[], hasMore = false) => ok({ cooks, limit: 100, hasMore });
   const onBrisketBox = makeCook({ deviceId: BRISKET_BOX.id });
 
-  it('asks for the active cooks, one largest page, and gives their device ids', async () => {
+  it('asks for the active cooks, one largest page, and gives them by device', async () => {
     const client = clientAnswering(() => cooking([onBrisketBox]));
-    const { result } = renderWithClient(useCookingDeviceIds, client);
-    expect(result.current).toBeUndefined();
-    await waitFor(() => expect(result.current).toEqual(new Set([BRISKET_BOX.id])));
+    const { result } = renderWithClient(useActiveCooks, client);
+    expect(result.current).toEqual({ status: 'loading' });
+    await waitFor(() =>
+      expect(result.current).toEqual({
+        status: 'read',
+        byDevice: new Map([[BRISKET_BOX.id, onBrisketBox]]),
+      })
+    );
     expect(client.GET).toHaveBeenCalledWith('/cooks', {
       params: { query: { status: 'active', limit: 100 } },
     });
   });
 
-  it.each([
-    [
-      'the API answers an error',
-      () =>
+  it('is incomplete when the API reports more pages: a Device not on the page may be busy', async () => {
+    const { result } = renderWithClient(
+      useActiveCooks,
+      clientAnswering(() => cooking([onBrisketBox], true))
+    );
+    await waitFor(() => expect(result.current).toEqual({ status: 'incomplete' }));
+  });
+
+  it('hands the caller the Problem when the API answers an error', async () => {
+    const { result } = renderWithClient(
+      useActiveCooks,
+      clientAnswering(() =>
         Promise.resolve({
-          error: { error: 'INTERNAL_SERVER_ERROR' },
+          error: { error: 'INTERNAL_SERVER_ERROR', message: 'boom', requestId: 'req-x' },
           response: new Response(null, { status: 500 }),
-        }),
-    ],
-    ['it cannot reach the API', () => Promise.reject(new TypeError('Failed to fetch'))],
-    ['the API reports more pages', () => cooking([onBrisketBox], true)],
-  ] as const)('is null (unknown) when %s', async (_, answer) => {
-    const { result } = renderWithClient(useCookingDeviceIds, clientAnswering(answer));
-    await waitFor(() => expect(result.current).toBeNull());
+        })
+      )
+    );
+    await waitFor(() =>
+      expect(result.current).toEqual({
+        status: 'failed',
+        problem: {
+          status: 500,
+          code: 'INTERNAL_SERVER_ERROR',
+          message: 'boom',
+          requestId: 'req-x',
+        },
+      })
+    );
+  });
+
+  it('hands the caller the Problem when it cannot reach the API', async () => {
+    const { result } = renderWithClient(
+      useActiveCooks,
+      clientAnswering(() => Promise.reject(new TypeError('Failed to fetch')))
+    );
+    await waitFor(() =>
+      expect(result.current).toEqual({ status: 'failed', problem: { message: 'Failed to fetch' } })
+    );
+  });
+
+  it('hands the caller a redirecting Problem when the page leaves for sign-in', async () => {
+    const { result } = renderWithClient(
+      useActiveCooks,
+      clientAnswering(() => Promise.reject(new InteractionRedirectError()))
+    );
+    await waitFor(() =>
+      expect(result.current).toEqual({
+        status: 'failed',
+        problem: {
+          message: 'Your session needs you to sign in again. Redirecting to Microsoft…',
+          redirecting: true,
+        },
+      })
+    );
   });
 
   it.each([
@@ -155,15 +201,16 @@ describe('useCookingDeviceIds', () => {
     async (_, settle) => {
       const late = deferred<Answer>();
       const { result, use } = renderWithClient(
-        useCookingDeviceIds,
+        useActiveCooks,
         clientAnswering(() => late.promise)
       );
 
       use(clientAnswering(() => cooking([])));
-      await waitFor(() => expect(result.current).toEqual(new Set()));
+      const none = { status: 'read', byDevice: new Map() };
+      await waitFor(() => expect(result.current).toEqual(none));
 
       await land(settle(late), late.promise);
-      expect(result.current).toEqual(new Set());
+      expect(result.current).toEqual(none);
     }
   );
 });

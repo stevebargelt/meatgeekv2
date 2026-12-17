@@ -136,3 +136,32 @@ function activeCookId(body: unknown): string | undefined {
   const value = body.activeCookId;
   return typeof value === 'string' && value !== '' ? value : undefined;
 }
+
+/**
+ * A list read in one page: every item, or not known to be complete (#904).
+ * The page is all there is only when the API says no more follow; with
+ * `hasMore` the first page is withheld, so no caller can treat it as the
+ * whole list. Nobody pages to the end: with `limit: 100`, the API's largest
+ * page, `hasMore` on the Active Cooks means over 100 Devices (a Device has at
+ * most one Active Cook).
+ */
+export type ListRead<T> = { complete: true; items: T[] } | { complete: false };
+
+/**
+ * Runs a list call as `callApi` does, and answers its page as a ListRead:
+ * `items` picks the page's items out of its data, which must say `hasMore`.
+ */
+export async function callList<A extends Answer & { data?: { hasMore: boolean } }, T>(
+  call: () => Promise<A>,
+  items: (page: SuccessData<A>) => T[]
+): Promise<Outcome<ListRead<T>>> {
+  const outcome = await callApi(call);
+  if (!outcome.ok) return outcome;
+  // A's constraint makes a list's success data say hasMore.
+  const page: unknown = outcome.data;
+  const more = typeof page === 'object' && page !== null && 'hasMore' in page && page.hasMore;
+  const read: ListRead<T> = more
+    ? { complete: false }
+    : { complete: true, items: items(outcome.data) };
+  return { ok: true, data: read, response: outcome.response };
+}
