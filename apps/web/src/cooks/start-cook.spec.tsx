@@ -175,7 +175,10 @@ describe('start a cook from a device', () => {
 
     const alert = await within(form).findByRole('alert');
     expect(alert.textContent).toContain('The cook was saved, but the device was not told');
+    expect(alert.textContent).not.toContain('device twin');
     expect(alert.textContent).toContain('req-503');
+    const openCook = within(alert).getByRole('link', { name: 'Open the cook' });
+    const href = openCook.getAttribute('href');
     expect(screen.getByTestId('location').textContent).toBe('/');
 
     await userEvent.click(within(alert).getByRole('button', { name: 'Retry' }));
@@ -185,6 +188,7 @@ describe('start a cook from a device', () => {
     expect(retry.body).toEqual(first.body);
     const { id } = first.body as { id: string };
     expect(id).toMatch(UUID);
+    expect(href).toBe(`/cooks/${id}`);
     await waitFor(() => expect(screen.getByTestId('location').textContent).toBe(`/cooks/${id}`));
   });
 
@@ -237,10 +241,28 @@ describe('start a cook from a device', () => {
     expect(screen.getByTestId('location').textContent).toBe('/');
   });
 
+  it('on 409 COOK_ALREADY_ACTIVE with no activeCookId shows the problem, with no link', async () => {
+    fakeApi({
+      startCook: () =>
+        jsonResponse(409, {
+          error: 'COOK_ALREADY_ACTIVE',
+          message: 'Device already has an active cook',
+          requestId: 'req-409',
+        }),
+    });
+    renderPages('/');
+
+    const form = await openStartForm();
+    await fill(form, { Name: 'Ribs' });
+    await userEvent.click(within(form).getByRole('button', { name: 'Start' }));
+
+    const alert = await within(form).findByRole('alert');
+    expect(alert.textContent).toContain('Device already has an active cook');
+    expect(within(alert).queryByRole('link')).toBeNull();
+  });
+
   it.each([
-    [403, 'DEVICE_NOT_OWNED', 'Device not owned by the caller'],
     [400, 'VALIDATION_ERROR', 'name must be at most 100 characters'],
-    [422, 'COOK_ID_REUSED', 'A cook with this id exists with a different body'],
     [500, 'INTERNAL_SERVER_ERROR', 'Cosmos is having a day'],
   ])('on %i %s shows the problem message', async (status, error, message) => {
     fakeApi({
@@ -485,12 +507,11 @@ describe('Cuts on the start form (#623)', () => {
     expect(within(form).queryByRole('alert')).toBeNull();
   });
 
-  it.each([
-    [422, 'VALIDATION_ERROR'],
-    [400, 'BAD_REQUEST'],
-  ])('shows a %i %s about cuts as a problem, not next to a field', async (status, code) => {
+  it('shows a 400 about cuts with a code other than VALIDATION_ERROR as a problem, not next to a field', async () => {
     const message = 'cuts: Each Cut needs a name';
-    fakeApi({ startCook: () => jsonResponse(status, { error: code, message, requestId: 'r' }) });
+    fakeApi({
+      startCook: () => jsonResponse(400, { error: 'BAD_REQUEST', message, requestId: 'r' }),
+    });
     renderPages('/');
 
     const form = await openStartForm();

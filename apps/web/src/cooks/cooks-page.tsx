@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useApi } from '../api/api-context';
 import type { Cook, Device } from '../api/client';
-import { problemFromError, problemFromResponse, type ApiProblem } from '../api/problem';
+import { callApi } from '../api/outcome';
+import type { ApiProblem } from '../api/problem';
 import { ProblemMessage } from '../api/problem-message';
 import { formatDateTime } from './time';
 import { StartCookEntry } from './start-cook-entry';
@@ -45,38 +46,31 @@ export function CooksPage() {
   // is dropped instead of appended.
   const generation = useRef(0);
 
-  async function fetchPage(continuationToken: string | undefined) {
-    const { data, error, response } = await api.GET('/cooks', {
-      params: { query: { limit: PAGE_SIZE, deviceId, status, continuationToken } },
-    });
-    if (data === undefined) {
-      return { ok: false as const, problem: problemFromResponse(error, response) };
-    }
-    return { ok: true as const, page: data };
+  function fetchPage(continuationToken: string | undefined) {
+    return callApi(() =>
+      api.GET('/cooks', {
+        params: { query: { limit: PAGE_SIZE, deviceId, status, continuationToken } },
+      })
+    );
   }
 
   useEffect(() => {
     const mine = ++generation.current;
     setState({ status: 'loading' });
-    (async () => {
-      try {
-        const result = await fetchPage(undefined);
-        if (generation.current !== mine) return;
-        setState(
-          result.ok
-            ? {
-                status: 'loaded',
-                cooks: result.page.cooks,
-                continuationToken: result.page.continuationToken,
-                hasMore: result.page.hasMore,
-                loadingMore: false,
-              }
-            : { status: 'error', problem: result.problem }
-        );
-      } catch (err) {
-        if (generation.current === mine)
-          setState({ status: 'error', problem: problemFromError(err) });
-      }
+    void (async () => {
+      const result = await fetchPage(undefined);
+      if (generation.current !== mine) return;
+      setState(
+        result.ok
+          ? {
+              status: 'loaded',
+              cooks: result.data.cooks,
+              continuationToken: result.data.continuationToken,
+              hasMore: result.data.hasMore,
+              loadingMore: false,
+            }
+          : { status: 'error', problem: result.problem }
+      );
     })();
     // fetchPage reads only api, deviceId and status.
   }, [api, deviceId, status]);
@@ -85,19 +79,14 @@ export function CooksPage() {
     if (state.status !== 'loaded' || state.loadingMore) return;
     const mine = generation.current;
     setState({ ...state, loadingMore: true, moreProblem: undefined });
-    let next: Partial<Extract<ListState, { status: 'loaded' }>>;
-    try {
-      const result = await fetchPage(state.continuationToken);
-      next = result.ok
-        ? {
-            cooks: [...state.cooks, ...result.page.cooks],
-            continuationToken: result.page.continuationToken,
-            hasMore: result.page.hasMore,
-          }
-        : { moreProblem: result.problem };
-    } catch (err) {
-      next = { moreProblem: problemFromError(err) };
-    }
+    const result = await fetchPage(state.continuationToken);
+    const next: Partial<Extract<ListState, { status: 'loaded' }>> = result.ok
+      ? {
+          cooks: [...state.cooks, ...result.data.cooks],
+          continuationToken: result.data.continuationToken,
+          hasMore: result.data.hasMore,
+        }
+      : { moreProblem: result.problem };
     if (generation.current !== mine) return;
     setState(prev => (prev.status === 'loaded' ? { ...prev, ...next, loadingMore: false } : prev));
   }

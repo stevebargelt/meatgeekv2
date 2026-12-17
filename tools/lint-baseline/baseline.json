@@ -498,14 +498,10 @@
   "apps/web/src/cooks/cooks-page.spec.tsx": {
     "@typescript-eslint/consistent-type-assertions": 3
   },
-  "apps/web/src/cooks/cooks-page.tsx": {
-    "@typescript-eslint/no-floating-promises": 1
-  },
   "apps/web/src/cooks/start-cook-entry.spec.tsx": {
     "@typescript-eslint/consistent-type-assertions": 8
   },
   "apps/web/src/cooks/start-cook-form.tsx": {
-    "@typescript-eslint/consistent-type-assertions": 1,
     "@typescript-eslint/no-floating-promises": 1
   },
   "apps/web/src/cooks/start-cook.spec.tsx": {

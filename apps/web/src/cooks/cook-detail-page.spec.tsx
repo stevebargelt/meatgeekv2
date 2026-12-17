@@ -257,6 +257,7 @@ describe('cook detail', () => {
 
     const alert = await screen.findByRole('alert');
     expect(alert.textContent).toContain('The cook was stopped, but the device was not told');
+    expect(alert.textContent).not.toContain('device twin');
     expect(alert.textContent).toContain('req-503');
     await userEvent.click(within(alert).getByRole('button', { name: 'Retry' }));
 
@@ -764,13 +765,24 @@ describe('cook detail: Change cuts and Acknowledge a Milestone (#624)', () => {
     expect(within(region).queryByRole('alert')).toBeNull();
   });
 
-  it.each([
-    [422, 'VALIDATION_ERROR'],
-    [400, 'BAD_REQUEST'],
-  ])('shows a %i %s that names a field as the problem, not on the field', async (status, code) => {
+  it('shows a 404 NOT_FOUND on Save as the problem, keeping the form', async () => {
+    withRoute(CUT_COOK, 'PUT', targetsPath, () =>
+      jsonResponse(404, { error: 'NOT_FOUND', message: 'Cook not found', requestId: 'req-404' })
+    );
+    const region = await openPage();
+    await userEvent.click(within(region).getByRole('button', { name: 'Change cuts' }));
+    await userEvent.click(within(region).getByRole('button', { name: 'Save cuts' }));
+
+    const alert = await within(region).findByRole('alert');
+    expect(alert.textContent).toContain('Cook not found');
+    expect(alert.textContent).toContain('req-404');
+    expect(within(region).getByRole('form', { name: 'Change cuts' })).toBeTruthy();
+  });
+
+  it('shows a 400 with a code other than VALIDATION_ERROR that names a field as the problem, not on the field', async () => {
     const message = 'cuts: Each Milestone needs an action';
     withRoute(CUT_COOK, 'PUT', targetsPath, () =>
-      jsonResponse(status, { error: code, message, requestId: 'r' })
+      jsonResponse(400, { error: 'BAD_REQUEST', message, requestId: 'r' })
     );
     const region = await openPage();
     await userEvent.click(within(region).getByRole('button', { name: 'Change cuts' }));

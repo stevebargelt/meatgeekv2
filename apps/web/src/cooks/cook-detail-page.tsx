@@ -2,7 +2,8 @@ import { useState, type ReactNode } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useApi } from '../api/api-context';
 import type { Cook } from '../api/client';
-import { problemFromError, problemFromResponse, type ApiProblem } from '../api/problem';
+import { callApi } from '../api/outcome';
+import type { ApiProblem } from '../api/problem';
 import { ProblemMessage } from '../api/problem-message';
 import { LivePanel } from '../live/live-panel';
 import { deviceUnit, formatTemperature, formatTemperatureSpread } from '../live/format';
@@ -130,7 +131,7 @@ type StopState =
 
 /**
  * Stop with a confirm step. POST /cooks/{cookId}/stop is safe to resend (a
- * completed cook is returned again), so a 503 offers Retry.
+ * completed cook is returned again), so a deviceTwinFailed refusal offers Retry.
  */
 function StopCook({ cook, onStopped }: { cook: Cook; onStopped: (cook: Cook) => void }) {
   const api = useApi();
@@ -138,23 +139,14 @@ function StopCook({ cook, onStopped }: { cook: Cook; onStopped: (cook: Cook) => 
 
   async function stop() {
     setState({ step: 'stopping' });
-    try {
-      const { data, error, response } = await api.POST('/cooks/{cookId}/stop', {
-        params: { path: { cookId: cook.id } },
-      });
-      if (data !== undefined) {
-        onStopped(data);
-        return;
-      }
-      const problem = problemFromResponse(error, response);
-      setState(
-        response.status === 503 && problem.code === 'DEVICE_TWIN_UPDATE_FAILED'
-          ? { step: 'twin-failed', problem }
-          : { step: 'problem', problem }
-      );
-    } catch (err) {
-      setState({ step: 'problem', problem: problemFromError(err) });
-    }
+    const answer = await callApi(
+      () => api.POST('/cooks/{cookId}/stop', { params: { path: { cookId: cook.id } } }),
+      { action: 'stopCook' }
+    );
+    if (answer.ok) onStopped(answer.data);
+    else if (answer.problem.refusal?.kind === 'deviceTwinFailed') {
+      setState({ step: 'twin-failed', problem: answer.problem });
+    } else setState({ step: 'problem', problem: answer.problem });
   }
 
   if (state.step === 'confirming') {
@@ -175,7 +167,6 @@ function StopCook({ cook, onStopped }: { cook: Cook; onStopped: (cook: Cook) => 
   if (state.step === 'twin-failed') {
     return (
       <div className="notice" role="alert">
-        <p>The cook was stopped, but the device was not told. Retry to tell the device.</p>
         <p>
           <ProblemMessage variant="inline" problem={state.problem} />
         </p>
