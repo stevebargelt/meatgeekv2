@@ -142,8 +142,10 @@ function activeCookId(body: unknown): string | undefined {
  * The page is all there is only when the API says no more follow; with
  * `hasMore` the first page is withheld, so no caller can treat it as the
  * whole list. Nobody pages to the end: with `limit: 100`, the API's largest
- * page, `hasMore` on the Active Cooks means over 100 Devices (a Device has at
- * most one Active Cook).
+ * page, a whole list of Active Cooks fits one page unless the caller has over
+ * 100 Devices (a Device has at most one Active Cook). The API may still say
+ * `hasMore` on a shorter page (ADR 0019); that reads as incomplete too, the
+ * safe answer, since every Device is then offered and the 409 says which is busy.
  */
 export type ListRead<T> = { complete: true; items: T[] } | { complete: false };
 
