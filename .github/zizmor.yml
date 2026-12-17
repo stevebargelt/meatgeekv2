@@ -56,7 +56,6 @@ rules:
       - agent-update-branch.yml
       - app-deploy-dev.yml
       - architecture-site.yml
-      - infra-deploy-prod.yml
       - ios-live-proof.yml
       # DEBT: no top-level permissions block, so jobs without their own take
       # the repository default.
@@ -74,6 +73,5 @@ rules:
       - architecture-site.yml
       - ci.yml
       - hat.yml
-      - infra-deploy-prod.yml
       - ios.yml
       - test-repeat.yml

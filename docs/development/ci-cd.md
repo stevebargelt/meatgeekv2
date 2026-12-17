@@ -349,12 +349,12 @@ Owner setup, once:
 4. Actions → Deploy Web Production → Run workflow on `main`. It worked when
    `curl -s https://meatgeekv2-web.vercel.app/version.json` shows the `main` tip's sha.
 
-#### Prod web by promotion (#917, built in part)
+#### Prod web by promotion (#917)
 
 Prod moves to promotion ([Kit ADR 0006](https://github.com/stevebargelt/stevieb-kit/blob/main/docs/adr/0006-verified-merge-promoted-prod.md)):
 prod web serves only a commit dev proved, as the same build. The Kit's `agent-promote.yml` records `dev-proven` on the
-commit dev runs and, for the newest one, runs the `prod` environment's `PROMOTE_COMMAND`. The web half is in place;
-it is off until the repository variable `WEB_PROMOTION` is `true`:
+commit dev runs and, for the newest one, runs the `prod` environment's `PROMOTE_COMMAND`. The web half is on: the
+repository variable `WEB_PROMOTION` is `true` (since 2026-12-17; `false` puts back the deploy from `main`):
 
 - **Stage.** With `WEB_PROMOTION`, `web-deploy-prod.yml` builds every green `main` commit (the CI'd commit, no
   `should-deploy.sh` skip; each commit has its own `concurrency` group, so none is cancelled) and runs `vercel deploy
