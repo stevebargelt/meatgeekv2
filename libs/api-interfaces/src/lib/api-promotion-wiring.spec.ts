@@ -60,14 +60,25 @@ describe('app-deploy-prod.yml: the promoted commit, behind API_PROMOTION (#917)'
     expect(cond).toContain("vars.API_PROMOTION != 'true' &&");
   });
 
-  it('resolve-promoted runs only after Agent promote, with API_PROMOTION and PROD_DEPLOY_ENABLED', () => {
+  it('resolve-promoted runs only after Agent promote or Deploy Prod Infrastructure, with API_PROMOTION and PROD_DEPLOY_ENABLED', () => {
     expect(oneLine(resolve?.if)).toBe(
-      "github.event.workflow_run.name == 'Agent promote' && vars.API_PROMOTION == 'true' && vars.PROD_DEPLOY_ENABLED == 'true'"
+      "(github.event.workflow_run.name == 'Agent promote' || github.event.workflow_run.name == 'Deploy Prod Infrastructure') && vars.API_PROMOTION == 'true' && vars.PROD_DEPLOY_ENABLED == 'true'"
     );
     expect(resolve?.environment).toBeUndefined();
     const pick = (resolve?.steps ?? []).find(s => s.id === 'pick');
     expect(pick?.run).toContain('bash tools/promotion/api-to-promote.sh');
     expect(resolve?.outputs?.['sha']).toBe('${{ steps.pick.outputs.sha }}');
+  });
+
+  it('with INFRA_PROMOTION the API waits for prod-infra, the status infra-deploy-prod.yml records', () => {
+    const pick = (resolve?.steps ?? []).find(s => s.id === 'pick');
+    expect(pick?.env?.['REQUIRE_CONTEXT']).toBe(
+      "${{ vars.INFRA_PROMOTION == 'true' && 'prod-infra' || '' }}"
+    );
+    expect(pick?.env?.['DEPLOYED_CONTEXT']).toBeUndefined(); // the script's default, prod-api
+    expect(SCRIPT).toContain('DEPLOYED_CONTEXT="${DEPLOYED_CONTEXT:-prod-api}"');
+    expect(SCRIPT).toContain('newest "$sha" "$REQUIRE_CONTEXT"');
+    expect(readWorkflow('infra-deploy-prod.yml')).toContain('context=prod-infra');
   });
 
   it('promote-api builds and deploys exactly the picked commit, only when there is one', () => {
@@ -92,7 +103,7 @@ describe('app-deploy-prod.yml: the promoted commit, behind API_PROMOTION (#917)'
     expect(record?.env?.['OUTCOME']).toBe('${{ job.status }}');
     expect(promote?.env?.['SHA']).toBe('${{ needs.resolve-promoted.outputs.sha }}');
     expect(promote?.permissions?.['statuses']).toBe('write');
-    expect(SCRIPT).toContain('newest "$sha" prod-api');
+    expect(SCRIPT).toContain('newest "$sha" "$DEPLOYED_CONTEXT"');
     expect(SCRIPT).toContain('newest "$sha" prod-promoted');
     expect(SCRIPT).toContain('newest "$sha" dev-proven');
   });

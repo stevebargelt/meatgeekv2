@@ -404,18 +404,49 @@ It also runs after every **Agent promote** run instead:
   Terraform output, and records `prod-api` (success, or failure so the next Agent promote run retries) on it.
 
 So the prod API runs the commit prod web serves, one dev proved. The promote job itself has no Azure login, which is
-why the API deploy is this workflow and not part of `PROMOTE_COMMAND`. Tests: `tools/promotion/api-to-promote.test.sh`
-(fake `gh`, no network), run by `ci.yml`'s `shellcheck` job; the wiring:
-`libs/api-interfaces/src/lib/api-promotion-wiring.spec.ts`.
+why the API deploy is this workflow and not part of `PROMOTE_COMMAND`. With `INFRA_PROMOTION` also `true` the pick
+waits until prod infrastructure runs the commit (`REQUIRE_CONTEXT=prod-infra`: its newest `prod-infra` is success),
+and the workflow also runs after each **Deploy Prod Infrastructure** run, so the API deploys right after its
+infrastructure. Tests: `tools/promotion/api-to-promote.test.sh` (fake `gh`, no network), run by `ci.yml`'s
+`shellcheck` job; the wiring: `libs/api-interfaces/src/lib/api-promotion-wiring.spec.ts`.
+
+#### Prod infrastructure by promotion (#917)
+
+With the repository variable `INFRA_PROMOTION` set to `true`, `infra-deploy-prod.yml` also runs after every **Agent
+promote** run. Its dispatch path (`guard`, `deploy-infra`) stays plan-only, and prod's first apply is always that
+path plus the operator.
+
+- **Pick.** `resolve-promoted` runs `tools/promotion/api-to-promote.sh` with `DEPLOYED_CONTEXT=prod-infra`: the
+  newest promoted, dev-proven commit, unless its newest `prod-infra` is success, or `error` (held for the owner).
+- **Apply.** `promote-infra` (environment `production`, the prod infra-apply identity
+  `vars.AZURE_INFRA_APPLY_CLIENT_ID`) checks out that commit and binds prod state. It refuses empty prod state (the
+  first apply creates the whole stack and is the operator's), plans to `tfplan.bin`, runs the secret gate and the
+  destroy guard on it, applies exactly that plan, then runs the post-apply state secret gate, a final drift plan and
+  the live host-storage gate (assert only; prod has no remediation step).
+- **Destroys wait for the owner.** The guard runs with no authorization, so any delete, replace, deposed object or
+  forget stops the run before the apply. The greenfield check, the secret gate and the guard are the gates that hold
+  a commit: the run records `prod-infra` `error`, which the pick never retries, and opens (or comments on) one
+  `needs-owner` issue, "Prod infrastructure promotion held: a gate refused the prod plan". The owner reviews the plan
+  (dispatch the workflow), applies it by hand, and records `prod-infra` success on the commit (the issue gives the
+  command); or reverts the change, and the next promoted commit plans again.
+- **Record.** `prod-infra` success when every step passed, `error` when a gate held it, otherwise failure (the next
+  Agent promote run retries).
+
+Switch on, in order: create the prod infra-apply identity (Contributor and a conditioned RBAC Administrator on the
+prod resource group, Storage Blob Data Contributor on prod's state container, federated on the `production`
+subject; bootstrap does not create it, as it does not create prod's app-deployment identity, #221) and publish its
+client id as the `production` environment variable `AZURE_INFRA_APPLY_CLIENT_ID`; set the `production` environment
+secrets `APNS_KEY_ID` and `APNS_TEAM_ID` when prod sends notifications; apply prod once by hand; then set
+`INFRA_PROMOTION=true`. The wiring: `libs/api-interfaces/src/lib/infra-promotion-wiring.spec.ts`.
 
 ### Prod
 
 Production deployment is **not** in `ci.yml`. It lives in two standalone workflows so infrastructure and the app can be deployed independently:
 
-| Workflow                | Triggers                                                                                                                                                                                                         | What it deploys                                                                                                                                                                                                                              |
-| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `infra-deploy-prod.yml` | `workflow_dispatch` only (manual / recovery)                                                                                                                                                                     | Terraform infrastructure — **plan-only** (`terraform init` binding the prod remote backend + `terraform plan`, **no `apply`**); the prod apply is still the operator's out-of-band step until **MG-25** activates CI-run prod reconciliation |
-| `app-deploy-prod.yml`   | `workflow_run` — after the **CI/CD Pipeline** workflow completes, or with `API_PROMOTION` after **Agent promote** ([Prod API by promotion](#prod-api-by-promotion-917)); no push trigger, no `workflow_dispatch` | Functions API only, via `nx deploy api --functionApp=<prod Function App name>`                                                                                                                                                               |
+| Workflow                | Triggers                                                                                                                                                                                                         | What it deploys                                                                                                                                                                                                                |
+| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `infra-deploy-prod.yml` | `workflow_dispatch` (manual / recovery), and with `INFRA_PROMOTION` after **Agent promote** ([Prod infrastructure by promotion](#prod-infrastructure-by-promotion-917))                                          | Terraform infrastructure — the dispatch path is **plan-only** (`terraform init` binding the prod remote backend + `terraform plan`, **no `apply`**); with `INFRA_PROMOTION` the promoted commit's gated, saved plan is applied |
+| `app-deploy-prod.yml`   | `workflow_run` — after the **CI/CD Pipeline** workflow completes, or with `API_PROMOTION` after **Agent promote** ([Prod API by promotion](#prod-api-by-promotion-917)); no push trigger, no `workflow_dispatch` | Functions API only, via `nx deploy api --functionApp=<prod Function App name>`                                                                                                                                                 |
 
 Prod is **API-only** on Azure. The web app's one production is Vercel's, deployed by `web-deploy-prod.yml` (see [Web deploy](#web-deploy)). The old `nx deploy web` target (`az staticwebapp deploy`) is gone; there is no Static Web App.
 
@@ -440,11 +471,11 @@ This means prod app deploys only ever happen **after green CI on a push to `main
 
 #### Infra deploy: plan-only, manual — pending MG-25
 
-`infra-deploy-prod.yml` is **`workflow_dispatch`-only** and **plan-only** — it binds the per-environment `azurerm` remote backend (`terraform init -reconfigure -backend-config=environments/backend-prod.hcl -backend-config="storage_account_name=$(scripts/state-account-name.sh "$ARM_SUBSCRIPTION_ID")"` — the derived state-account name is injected as an extra `-backend-config` because the `backend-*.hcl` files deliberately omit it; prod's isolated state key `meatgeek-v2/prod.tfstate`) and runs `terraform plan -var-file=environments/prod.tfvars -out=tfplan`, but **does not `apply`**.
+`infra-deploy-prod.yml`'s dispatch path is **plan-only** (its promotion path, behind `INFRA_PROMOTION`, is [Prod infrastructure by promotion](#prod-infrastructure-by-promotion-917)) — it binds the per-environment `azurerm` remote backend (`terraform init -reconfigure -backend-config=environments/backend-prod.hcl -backend-config="storage_account_name=$(scripts/state-account-name.sh "$ARM_SUBSCRIPTION_ID")"` — the derived state-account name is injected as an extra `-backend-config` because the `backend-*.hcl` files deliberately omit it; prod's isolated state key `meatgeek-v2/prod.tfstate`) and runs `terraform plan -var-file=environments/prod.tfvars -out=tfplan`, but **does not `apply`**.
 
 This is a **not-yet**, not a never. CI-run reconciliation is the intended steady state for both environments; dev is live under MG-23 and **prod activates under MG-25**. Prod stays manual today because prod state is still greenfield — an unattended apply would create the entire prod stack on its first run — and because prod has no equivalent of dev's least-privilege infra-apply identity yet. Until MG-25, prod infra runs are dispatched by hand, stop at the plan, and the apply is the operator's out-of-band step after reviewing that plan.
 
-**Credentials and environment.** Both prod workflows authenticate via **per-environment OIDC** — `azure/login@v2` with the GitHub-Environment-scoped federated credential (subject `environment:production`), **not** the retired long-lived `AZURE_CREDENTIALS_PROD` service-principal secret. Each declares `permissions: id-token: write` so `azure/login` can mint a short-lived OIDC token (`app-deploy-prod.yml` on each deploy job, its workflow-level permissions being `{}`), and reads the `AZURE_CLIENT_ID` / `AZURE_TENANT_ID` / `AZURE_SUBSCRIPTION_ID` **`production` Environment variables** (with `ARM_SUBSCRIPTION_ID` sourced from `AZURE_SUBSCRIPTION_ID` for Terraform). These variables only resolve for jobs that declare `environment: production` — in `app-deploy-prod.yml` those are the deploy jobs, `deploy-api` and `promote-api`; in `infra-deploy-prod.yml` both the `guard` and `deploy-infra` jobs. Both workflows set `concurrency` to not cancel in-progress runs. In `app-deploy-prod.yml` it is a job-level group, `app-deploy-prod-production`, on the two deploy jobs only: every Agent promote run starts that workflow, and with a workflow-level group such a run, whose jobs all skip, would cancel a pending CI run's deploy (GitHub keeps one pending run per group). The infra workflow's `guard` job checks that the three OIDC Environment variables are set and skips cleanly (green) if any is absent. The app workflow has no such guard — it is gated by `PROD_DEPLOY_ENABLED`. There are no long-lived deploy secrets to commit.
+**Credentials and environment.** Both prod workflows authenticate via **per-environment OIDC** — `azure/login@v2` with the GitHub-Environment-scoped federated credential (subject `environment:production`), **not** the retired long-lived `AZURE_CREDENTIALS_PROD` service-principal secret. Each declares `permissions: id-token: write` so `azure/login` can mint a short-lived OIDC token (`app-deploy-prod.yml` on each deploy job, its workflow-level permissions being `{}`), and reads the `AZURE_CLIENT_ID` / `AZURE_TENANT_ID` / `AZURE_SUBSCRIPTION_ID` **`production` Environment variables** (with `ARM_SUBSCRIPTION_ID` sourced from `AZURE_SUBSCRIPTION_ID` for Terraform). These variables only resolve for jobs that declare `environment: production` — in `app-deploy-prod.yml` those are the deploy jobs, `deploy-api` and `promote-api`; in `infra-deploy-prod.yml` the `guard`, `deploy-infra` and `promote-infra` jobs, each declaring its own permissions (the workflow's are `{}`). Both workflows set `concurrency` to not cancel in-progress runs. In `app-deploy-prod.yml` it is a job-level group, `app-deploy-prod-production`, on the two deploy jobs only: every Agent promote run starts that workflow, and with a workflow-level group such a run, whose jobs all skip, would cancel a pending CI run's deploy (GitHub keeps one pending run per group). The infra workflow's `guard` job checks that the three OIDC Environment variables are set and skips cleanly (green) if any is absent. The app workflow has no such guard — it is gated by `PROD_DEPLOY_ENABLED`. There are no long-lived deploy secrets to commit.
 
 ### Architecture site (HAR-52)
 

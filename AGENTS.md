@@ -231,7 +231,8 @@ issue. On a merge that touches `apps/collector/**`:
 `collector.yml` checks and builds the Device's collector and publishes the GitHub release `collector-v<version>`
 when that version has none yet.
 
-Not started by a merge: `infra-deploy-prod.yml` (manual, plan only), `mutation.yml`'s whole-project run (nightly at
+Not started by a merge: `infra-deploy-prod.yml` (plan only by hand; with the repository variable `INFRA_PROMOTION`,
+not set, it applies prod's promoted commit after each Agent promote run, #917), `mutation.yml`'s whole-project run (nightly at
 06:47 UTC and on demand; uploads the StrykerJS reports), `ios-live-proof.yml` (daily at 09:17 UTC and on
 demand, besides the merge above; on demand it can build a branch: `gh workflow run ios-live-proof.yml --ref main -f
 ref=<branch>`), `test-repeat.yml` (nightly at 07:17 UTC on what changed since its last run, every suite on Sundays, and on

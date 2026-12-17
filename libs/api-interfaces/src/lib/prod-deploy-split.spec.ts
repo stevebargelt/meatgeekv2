@@ -17,8 +17,9 @@
  *
  * What it protects (the MG-21 corrective invariants):
  *   app-deploy-prod.yml — auto-deploy the API only after a green CI run:
- *     - trigger is `workflow_run` on ['CI/CD Pipeline', 'Agent promote'] (the
- *       second for promote-api, #917), types [completed] — and
+ *     - trigger is `workflow_run` on ['CI/CD Pipeline', 'Agent promote',
+ *       'Deploy Prod Infrastructure'] (the last two for promote-api, #917),
+ *       types [completed] — and
  *       there is NO `push` trigger and NO `workflow_dispatch` (a push must not
  *       reach prod without first passing CI).
  *     - the deploy job's `if` requires ALL of: the CI run's conclusion=='success',
@@ -33,10 +34,11 @@
  *       app-deploy-prod-production (cancel-in-progress false); the workflow has
  *       none, so a run whose jobs all skip never cancels a pending deploy (#917).
  *     - Azure Functions Core Tools is pinned to an explicit version (never @latest).
- *   infra-deploy-prod.yml — manual/recovery, plan-only:
+ *   infra-deploy-prod.yml — the dispatch path is plan-only:
  *     - has `workflow_dispatch`, NO `push` trigger, and NO live `terraform apply`
- *       anywhere (plan-only; the greenfield apply is the operator's out-of-band
+ *       outside promote-infra (the greenfield apply is the operator's out-of-band
  *       MG-24 acceptance step, behind the azurerm remote-state backend).
+ *       promote-infra (#917, behind INFRA_PROMOTION) is infra-promotion-wiring.spec.ts's.
  *     - concurrency.cancel-in-progress === false (never cancel an in-flight run).
  *     - a credential guard derives has_creds from the OIDC identity vars
  *       (AZURE_CLIENT_ID / AZURE_TENANT_ID / AZURE_SUBSCRIPTION_ID), NOT the
@@ -243,14 +245,19 @@ describe('MG-21: prod deploy split (corrective / Option A)', () => {
     const deploy = jobs['deploy-api'];
     const steps = deploy?.steps ?? [];
 
-    it('triggers on workflow_run of "CI/CD Pipeline" or "Agent promote" (completed) only', () => {
+    it('triggers on workflow_run of "CI/CD Pipeline", "Agent promote" or "Deploy Prod Infrastructure" (completed) only', () => {
       expect(Object.keys(on)).toContain('workflow_run');
       const workflowRun = (on['workflow_run'] ?? {}) as {
         workflows?: string[];
         types?: string[];
       };
-      // Agent promote: promote-api, with API_PROMOTION (#917; api-promotion-wiring.spec.ts).
-      expect(workflowRun.workflows).toEqual(['CI/CD Pipeline', 'Agent promote']);
+      // Agent promote and Deploy Prod Infrastructure: promote-api, with
+      // API_PROMOTION (#917; api-promotion-wiring.spec.ts).
+      expect(workflowRun.workflows).toEqual([
+        'CI/CD Pipeline',
+        'Agent promote',
+        'Deploy Prod Infrastructure',
+      ]);
       expect(workflowRun.types).toEqual(['completed']);
     });
 
@@ -428,9 +435,13 @@ describe('MG-21: prod deploy split (corrective / Option A)', () => {
   });
 
   describe('infra-deploy-prod.yml (manual/recovery, plan-only)', () => {
-    const wf = readWorkflow('infra-deploy-prod.yml');
-    const raw = rawWorkflow('infra-deploy-prod.yml');
-    const on = triggers(wf);
+    const full = readWorkflow('infra-deploy-prod.yml');
+    // The dispatch path. promote-infra and resolve-promoted, the promotion path
+    // behind INFRA_PROMOTION (#917), are infra-promotion-wiring.spec.ts's.
+    const { guard, 'deploy-infra': deployInfra } = full.jobs ?? {};
+    const wf: Workflow = { ...full, jobs: { guard, 'deploy-infra': deployInfra } };
+    const raw = yaml.dump(wf);
+    const on = triggers(full);
 
     it('is manual-only: has workflow_dispatch and NO push trigger', () => {
       expect(Object.keys(on)).toContain('workflow_dispatch');
@@ -439,7 +450,11 @@ describe('MG-21: prod deploy split (corrective / Option A)', () => {
       expect(Object.keys(on)).not.toContain('push');
     });
 
-    it('is plan-only: NO live `terraform apply` step anywhere (greenfield apply is operator-run)', () => {
+    it('the dispatch path is plan-only: NO live `terraform apply` step (greenfield apply is operator-run)', () => {
+      expect(guard?.if).toBe("github.event_name == 'workflow_dispatch'");
+      expect(Object.keys(full.jobs ?? {}).sort()).toEqual(
+        ['deploy-infra', 'guard', 'promote-infra', 'resolve-promoted'].sort()
+      );
       const jobs = wf.jobs ?? {};
       const hasApplyStep = Object.values(jobs).some(job =>
         (job.steps ?? []).some(s => /terraform\s+apply\b/.test(String(s.run ?? '')))
@@ -456,7 +471,7 @@ describe('MG-21: prod deploy split (corrective / Option A)', () => {
     });
 
     it('never cancels an in-flight infra run', () => {
-      expect(wf.concurrency?.['cancel-in-progress']).toBe(false);
+      expect(full.concurrency?.['cancel-in-progress']).toBe(false);
     });
 
     it('plan authenticates via the OIDC PLAN/read identity (AZURE_CLIENT_ID), not the app-deployment identity', () => {

@@ -1264,8 +1264,10 @@ model {
         `API_PROMOTION` also `true` (#917) it deploys after each Agent promote run instead: only the
         newest commit promoted to prod (status `prod-promoted`, which needs `dev-proven`), recording
         `prod-api` on it.
-        `infra-deploy-prod.yml` (Deploy Prod Infrastructure) is dispatched by hand and only plans:
-        prod's apply is not activated. Both sign in by OIDC through the production environment's
+        `infra-deploy-prod.yml` (Deploy Prod Infrastructure) only plans when dispatched by hand. With
+        `INFRA_PROMOTION` (#917) it applies the newest promoted commit after each Agent promote run,
+        recording `prod-infra`; empty prod state or any delete, replace or forget holds the commit
+        for the owner, and the API then waits for `prod-infra`. Both sign in by OIDC through the production environment's
         own identity, never a stored secret.
       '''
     }
