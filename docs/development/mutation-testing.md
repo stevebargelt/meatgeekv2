@@ -5,7 +5,10 @@ string to `""`) and runs the tests. Each change is a **mutant**. A mutant the te
 pass on is a change no test notices, and on a line the pull request changed it is a **finding**:
 
 - **uncovered** (`NoCoverage`): no test runs the line at all;
-- **survived** (`Survived`): tests run the line, but none fails when it changes.
+- **survived** (`Survived`): tests run the line, but none fails when it changes;
+- **static survivor** (`Survived` with `static: true`, #965): a survivor on code that runs when its module loads, such as a module-level constant.
+  StrykerJS ran it only against tests that load the module inside a test, not the spec that imports it at file load,
+  so it cannot tell whether a test pins the line.
 
 It covers `api`, `web` and the Go modules `data-pusher` and `device-controller` (`COVERED_PROJECTS` in
 [`tools/mutation/lib.mjs`](../../tools/mutation/lib.mjs)). On a pull request it is a gate on the changed lines (#975):
@@ -77,8 +80,9 @@ Read it as: "if line 42 said `t <= low`, every test would still pass." Here no t
 
 A row marked `listed` is a **static survivor**: a mutant in code that runs when its module loads (a module-level
 constant), which StrykerJS ran only against the tests that load the module inside a test, not every test file, so it
-cannot credit the spec that pins the value (#965). It does not fail the check. Below the findings, the comment lists
-every suppression with its reason.
+cannot credit the spec that pins the value (#965). It does not fail the check, the counts give it as `static`, not
+`survived`, and the score leaves it out; check it by hand (step 3 below). Below the findings, the comment lists every
+suppression with its reason.
 
 The comment shows at most 20 findings, those that fail first. All of them, with `fails` on each, are in
 `findings.json` in the run's `mutation-comment` artifact:
@@ -99,7 +103,10 @@ not a pass for that file.
 <project>:mutate --mutate <file>:<line>-<line>` to see it killed.
 2. **Uncovered**: the same as step 1. A test that only runs the line turns `uncovered` into `survived`; it must also
    fail on the mutant. A line no test can reach is often dead code; delete it instead.
-3. **Equivalent mutant**, one that behaves exactly like the original for every input: no test can kill it. Here
+3. **Static**: make the change by hand and run the file's spec. If a test fails, the spec pins the line and nothing
+   is needed (say so in the review, with the command you ran and the test that failed); if none fails, add a test as
+   in step 1.
+4. **Equivalent mutant**, one that behaves exactly like the original for every input: no test can kill it. Here
    `BlockStatement` empties the early return's block, and the `map` below returns `[]` for an empty list too.
    Suppress it on the line above, with the mutator's name (from `findings.json` or the HTML report) and the reason:
 

@@ -1,0 +1,19 @@
+diff --git a/apps/api/src/functions/devices/device-quiet.ts b/apps/api/src/functions/devices/device-quiet.ts
+index 1111111..2222222 100644
+--- a/apps/api/src/functions/devices/device-quiet.ts
++++ b/apps/api/src/functions/devices/device-quiet.ts
+@@ -45,7 +45,7 @@
+-export const SILENT_AFTER_MS = 10 * 60 * 1000;
+-
+-/** Every 5 minutes, on the minute (NCRONTAB: second first, six fields). */
+-export const DEVICE_SILENCE_SCHEDULE = '0 */5 * * * *';
+-
+-/** The first word of the line; the alert query matches it. Source-fixed. */
+-export const DEVICE_SILENCE_MARKER = 'deviceSilence';
++export const QUIET_AFTER_MS = 10 * 60 * 1000;
++
++/** Every 5 minutes, on the minute (NCRONTAB: second first, six fields). */
++export const DEVICE_QUIET_SCHEDULE = '0 */5 * * * *';
++
++/** The first word of the line; the alert query matches it. Source-fixed. */
++export const DEVICE_QUIET_MARKER = 'deviceQuiet';

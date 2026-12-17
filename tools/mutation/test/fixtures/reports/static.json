@@ -1,0 +1,143 @@
+{
+  "schemaVersion": "2",
+  "thresholds": {
+    "high": 80,
+    "low": 60
+  },
+  "projectRoot": "/work/apps/api",
+  "files": {
+    "src/functions/devices/device-quiet.ts": {
+      "language": "typescript",
+      "source": "// device-quiet.ts (fixture): lines 45-51 as in #961\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\nexport const QUIET_AFTER_MS = 10 * 60 * 1000;\n\n/** Every 5 minutes, on the minute (NCRONTAB: second first, six fields). */\nexport const DEVICE_QUIET_SCHEDULE = '0 */5 * * * *';\n\n/** The first word of the line; the alert query matches it. Source-fixed. */\nexport const DEVICE_QUIET_MARKER = 'deviceQuiet';\n\nexport function isQuiet(ageMs: number) {\n  return ageMs >= QUIET_AFTER_MS;\n}",
+      "mutants": [
+        {
+          "id": "1",
+          "status": "Survived",
+          "mutatorName": "ArithmeticOperator",
+          "location": {
+            "start": {
+              "line": 45,
+              "column": 31
+            },
+            "end": {
+              "line": 45,
+              "column": 45
+            }
+          },
+          "replacement": "10 * 60 / 1000",
+          "static": true,
+          "coveredBy": ["10", "11", "12", "13", "14", "15"]
+        },
+        {
+          "id": "2",
+          "status": "Survived",
+          "mutatorName": "ArithmeticOperator",
+          "location": {
+            "start": {
+              "line": 45,
+              "column": 31
+            },
+            "end": {
+              "line": 45,
+              "column": 38
+            }
+          },
+          "replacement": "10 / 60",
+          "static": true,
+          "coveredBy": ["10", "11", "12", "13", "14", "15"]
+        },
+        {
+          "id": "3",
+          "status": "Survived",
+          "mutatorName": "StringLiteral",
+          "location": {
+            "start": {
+              "line": 48,
+              "column": 38
+            },
+            "end": {
+              "line": 48,
+              "column": 53
+            }
+          },
+          "replacement": "\"\"",
+          "static": true,
+          "coveredBy": ["10", "11", "12", "13", "14", "15"]
+        },
+        {
+          "id": "4",
+          "status": "Survived",
+          "mutatorName": "StringLiteral",
+          "location": {
+            "start": {
+              "line": 51,
+              "column": 36
+            },
+            "end": {
+              "line": 51,
+              "column": 49
+            }
+          },
+          "replacement": "\"\"",
+          "static": true,
+          "coveredBy": ["10", "11", "12", "13", "14", "15"]
+        },
+        {
+          "id": "5",
+          "status": "Killed",
+          "mutatorName": "StringLiteral",
+          "location": {
+            "start": {
+              "line": 51,
+              "column": 36
+            },
+            "end": {
+              "line": 51,
+              "column": 49
+            }
+          },
+          "replacement": "\"Stryker was here!\"",
+          "static": true,
+          "coveredBy": ["10", "11", "12", "13", "14", "15"],
+          "killedBy": ["10"]
+        },
+        {
+          "id": "6",
+          "status": "Survived",
+          "mutatorName": "ArithmeticOperator",
+          "location": {
+            "start": {
+              "line": 45,
+              "column": 31
+            },
+            "end": {
+              "line": 45,
+              "column": 45
+            }
+          },
+          "replacement": "10 * 60 + 1000",
+          "static": false,
+          "coveredBy": ["20"]
+        },
+        {
+          "id": "7",
+          "status": "Survived",
+          "mutatorName": "EqualityOperator",
+          "location": {
+            "start": {
+              "line": 54,
+              "column": 10
+            },
+            "end": {
+              "line": 54,
+              "column": 33
+            }
+          },
+          "replacement": "ageMs > QUIET_AFTER_MS",
+          "static": false,
+          "coveredBy": ["20"]
+        }
+      ]
+    }
+  }
+}

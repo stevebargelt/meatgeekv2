@@ -239,6 +239,14 @@ export function planFromDiff(diffText, projects = COVERED_PROJECTS) {
  * ran failed. NoCoverage: no test ran the line. CompileError and RuntimeError:
  * the mutant was invalid and says nothing about the tests. Pending is not
  * counted; Ignored is read by ignoredKind.
+ *
+ * A Survived mutant the report marks `static: true` counts as `static`, not
+ * survived (#965). Its code runs when the module loads (a module-level
+ * constant), and with `ignoreStatic` on, StrykerJS runs only the tests it saw
+ * load the module inside a test: a spec that imports the module at file load,
+ * the usual way, is attributed to no test and never runs against the mutant.
+ * So a static survivor says nothing about whether a test pins the line, and
+ * the score leaves it out.
  */
 const STATUS_KIND = {
   Killed: 'killed',
@@ -608,7 +616,15 @@ export function reportFindings(
   const findings = [];
   /** @type {Suppression[]} */
   const suppressions = [];
-  const counts = { mutants: 0, killed: 0, timeout: 0, survived: 0, uncovered: 0, invalid: 0 };
+  const counts = {
+    mutants: 0,
+    killed: 0,
+    timeout: 0,
+    survived: 0,
+    uncovered: 0,
+    invalid: 0,
+    static: 0,
+  };
   let runtimeMs = null;
   /**
    * Planned files the report has no entry for. StrykerJS omits a file it made
@@ -637,9 +653,12 @@ export function reportFindings(
         suppressions.push({ project: planned.project, file, line, mutator, reason });
         continue;
       }
+      // A static survivor counts as static, not survived (#965), and leaves
+      // the score like an invalid mutant: it says nothing about the tests.
+      const isStatic = m.kind === 'survived' && m.static;
       if (m.kind !== 'unexplained') {
         counts.mutants++;
-        counts[m.kind]++;
+        counts[isStatic ? 'static' : m.kind]++;
       }
       if (m.kind !== 'uncovered' && m.kind !== 'survived' && m.kind !== 'unexplained') continue;
       findings.push({
@@ -651,7 +670,7 @@ export function reportFindings(
         mutator: m.mutator,
         original: m.original,
         mutated: m.mutated,
-        ...(m.kind === 'survived' && m.static ? { static: /** @type {true} */ (true) } : {}),
+        ...(isStatic ? { static: /** @type {true} */ (true) } : {}),
       });
     }
     // Gremlins skips a mutant outside the lines its own `git diff` found. One
@@ -687,7 +706,6 @@ export function reportFindings(
       runtimeMs,
       missing,
       failing: findings.filter(failsCheck).length,
-      static: findings.filter(f => f.static).length,
       suppressed: suppressions.length,
     },
   };
@@ -724,7 +742,8 @@ const HOW_TO_GO =
 const STATIC_NOTE =
   'A static survivor is a mutant StrykerJS ran only against the tests that load its module inside a ' +
   'test, not every test file, so it cannot credit a test that pins the value (#965). It is listed and ' +
-  'does not fail the check.';
+  'does not fail the check. Its line runs when its module loads (a module-level constant): make the ' +
+  'change by hand and run the spec: if a test fails, nothing to do; if none does, add one.';
 
 const STATUS_LABEL = {
   NoCoverage: 'uncovered',
@@ -815,15 +834,19 @@ export function renderComment(
       `No findings: every valid mutant on a changed line in ${scope} was killed or timed out.`
     );
   } else {
+    const staticCount = s.static > 0 ? `, ${s.static} static` : '';
     out.push(
-      `**${s.uncovered} uncovered, ${s.survived} survived** on changed lines in ${scope}. ` +
-        'Uncovered: no test runs the line. Survived: tests run it, but none failed when it changed.'
+      `**${s.uncovered} uncovered, ${s.survived} survived${staticCount}** on changed lines in ${scope}. ` +
+        'Uncovered: no test runs the line. Survived: tests run it, but none failed when it changed.' +
+        (s.static > 0
+          ? ' Static: it runs at module load; check it by hand (see the note below).'
+          : '')
     );
   }
   out.push('');
   out.push(
     `Mutants: ${s.mutants} (killed ${s.killed}, timed out ${s.timeout}, survived ${s.survived}, ` +
-      `uncovered ${s.uncovered}, invalid ${s.invalid}). ` +
+      `uncovered ${s.uncovered}, invalid ${s.invalid}${s.static > 0 ? `, static ${s.static}` : ''}). ` +
       `Score: ${s.score === null ? 'n/a' : `${s.score}%`}. Runtime: ${formatRuntime(s.runtimeMs)}.`
   );
   if (findings.length > 0) {
@@ -843,7 +866,8 @@ export function renderComment(
     const rest = findings.length - shown.length;
     if (rest > 0)
       out.push('', `…and ${rest} more not shown. The full list is in the run's artifacts.`);
-    out.push('', HOW_TO);
+    // HOW_TO speaks of changes no test noticed: a static survivor is not one.
+    if (failing.length > 0) out.push('', HOW_TO);
     const goFinding = findings.some(
       f => toolOf(projects.find(p => p.name === f.project) ?? {}) === 'gremlins'
     );

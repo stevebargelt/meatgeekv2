@@ -97,6 +97,7 @@ Only mutants that start on a planned line count. Statuses:
 | ------------------------------ | ----------- | ---------- |
 | `NoCoverage`                   | uncovered   | yes, first |
 | `Survived`                     | survived    | yes        |
+| `Survived` with `static: true` | static      | yes, last  |
 | `Killed`                       | killed      | no         |
 | `Timeout`                      | timed out   | no         |
 | `CompileError`, `RuntimeError` | invalid     | no         |
@@ -122,6 +123,15 @@ What fails the check (#975): every finding except a static survivor.
   or `NOT COVERED` mutant on a row's file, line and mutator is a suppression
   with the row's reason. `ci.mjs pr` passes the doc when it is there.
 
+A **static** mutant (#965) changes code that runs when its module loads, such
+as a module-level constant. With `ignoreStatic` on (both configs), StrykerJS
+runs it against only the tests it saw load the module inside a test; a spec
+that imports the module at file load is attributed to no test and never runs.
+So a static survivor says nothing about whether a test pins the line: the
+comment lists it as `static survivor` (a `Survived` finding with `static:
+true`), after the survivors, with a note on checking it by hand; the counts
+give it as `static`, not `survived`, and the score leaves it out.
+
 The score is (killed + timed out) / (killed + timed out + survived +
 uncovered), or none when that is zero. The runtime is `--runtime-ms`, the
 time the caller measured around `stryker run`. StrykerJS 10's JSON report
@@ -144,7 +154,8 @@ Outputs:
 - **`--summary FILE`:** `{ nothingToMutate, mutants, killed, timeout,
 survived, uncovered, invalid, score, runtimeMs, missing, findings, failing,
 static, suppressed }` for the job summary (`missing`: planned files the
-  report has no entry for; `failing`: findings that fail the check).
+  report has no entry for; `failing`: findings that fail the check;
+  `static`: static survivors, counted apart from `survived`).
 - **`--findings FILE`:** every finding (uncapped) as JSON, each with `fails`
   (whether it fails the check), for `ci.mjs gate`.
 

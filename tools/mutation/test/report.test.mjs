@@ -268,3 +268,88 @@ test('formatRuntime', () => {
   assert.equal(formatRuntime(60_000), '1m 00s');
   assert.equal(formatRuntime(725_000), '12m 05s');
 });
+
+// #965: on #961, StrykerJS reported 4 survivors on device-quiet.ts's
+// module-level constants although device-quiet.spec.ts pins all three. Each
+// mutant was `static: true` (it runs when the module loads) and `coveredBy`
+// only the 6 tests that load main.ts inside a test; with `ignoreStatic` on,
+// StrykerJS ran just those, and the spec that imports the module at file load
+// never ran against it. Such a survivor is labelled static, never survived.
+test('a static survivor is labelled static, not survived, and leaves the score', () => {
+  const staticPlan = planFromDiff(
+    readFileSync(path.join(FIXTURES, 'diffs', 'static.diff'), 'utf8')
+  );
+  const STATIC_FILE = 'apps/api/src/functions/devices/device-quiet.ts';
+  const result = reportFindings(staticPlan, { api: report('static') });
+  const row = (line, mutator, original, mutated, isStatic = true) => ({
+    project: 'api',
+    file: STATIC_FILE,
+    line,
+    status: 'Survived',
+    mutator,
+    original,
+    mutated,
+    ...(isStatic ? { static: true } : {}),
+  });
+  assert.deepEqual(result.findings, [
+    // The `static: false` survivor stays a survivor, and comes before the static rows.
+    row(45, 'ArithmeticOperator', '10 * 60 * 1000', '10 * 60 + 1000', false),
+    row(45, 'ArithmeticOperator', '10 * 60 * 1000', '10 * 60 / 1000'),
+    row(45, 'ArithmeticOperator', '10 * 60', '10 / 60'),
+    row(48, 'StringLiteral', "'0 */5 * * * *'", '""'),
+    row(51, 'StringLiteral', "'deviceQuiet'", '""'),
+  ]);
+  // The killed static mutant counts as killed; line 54 is not a changed line.
+  // A static row says nothing about the tests, so the score leaves it out.
+  assert.deepEqual(result.summary, {
+    mutants: 6,
+    killed: 1,
+    timeout: 0,
+    survived: 1,
+    uncovered: 0,
+    invalid: 0,
+    static: 4,
+    score: 50,
+    runtimeMs: null,
+    missing: [],
+    failing: 1,
+    suppressed: 0,
+  });
+
+  const comment = renderComment(staticPlan, result);
+  assert.match(comment, /\*\*0 uncovered, 1 survived, 4 static\*\* on changed lines in `api`\./);
+  assert.match(comment, /make the change by hand and run the spec/);
+  assert.match(
+    comment,
+    /Mutants: 6 \(killed 1, timed out 0, survived 1, uncovered 0, invalid 0, static 4\)\. Score: 50%\./
+  );
+  const rows = comment.split('\n').filter(l => /^\| (\*\*fails\*\*|listed) /.test(l));
+  const f = `\`${STATIC_FILE}\``;
+  assert.deepEqual(rows, [
+    `| **fails** | survived | ${f} | 45 | ArithmeticOperator | <code>10 * 60 * 1000</code> | <code>10 * 60 + 1000</code> |`,
+    `| listed | static survivor | ${f} | 45 | ArithmeticOperator | <code>10 * 60 * 1000</code> | <code>10 * 60 / 1000</code> |`,
+    `| listed | static survivor | ${f} | 45 | ArithmeticOperator | <code>10 * 60</code> | <code>10 / 60</code> |`,
+    `| listed | static survivor | ${f} | 48 | StringLiteral | <code>'0 */5 * * * *'</code> | <code>""</code> |`,
+    `| listed | static survivor | ${f} | 51 | StringLiteral | <code>'deviceQuiet'</code> | <code>""</code> |`,
+  ]);
+});
+
+test('only static rows: no "change no test noticed" advice, only the static note', () => {
+  const staticPlan = planFromDiff(
+    readFileSync(path.join(FIXTURES, 'diffs', 'static.diff'), 'utf8')
+  );
+  const r = report('static');
+  const entry = r.files['src/functions/devices/device-quiet.ts'];
+  entry.mutants = entry.mutants.filter(m => m.static === true);
+  const comment = renderComment(staticPlan, reportFindings(staticPlan, { api: r }));
+  assert.match(comment, /\*\*0 uncovered, 0 survived, 4 static\*\*/);
+  // The headline defines every status it counts, static included.
+  assert.match(comment, /Static: it runs at module load; check it by hand/);
+  assert.doesNotMatch(comment, /Each finding is a change no test noticed/);
+  assert.match(comment, /make the change by hand and run the spec/);
+});
+
+test('a comment with no static row does not mention static', () => {
+  const comment = renderComment(plan, run('mixed'));
+  assert.doesNotMatch(comment, /static/i);
+});

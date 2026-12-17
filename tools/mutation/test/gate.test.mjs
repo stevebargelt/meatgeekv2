@@ -157,7 +157,8 @@ test('a static survivor (#965) is listed and passes; one ignoreStatic left out i
     [['Survived', 20, 'StringLiteral', true, false]]
   );
   assert.deepEqual(suppressions, []);
-  assert.deepEqual([summary.failing, summary.static, summary.survived], [0, 1, 1]);
+  // A static survivor counts as static, not survived, and leaves the score (#965).
+  assert.deepEqual([summary.failing, summary.static, summary.survived], [0, 1, 0]);
   const g = gateOn('gate-static');
   assert.equal(g.status, 0, g.stderr);
   assert.match(

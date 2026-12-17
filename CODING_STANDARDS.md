@@ -99,7 +99,8 @@ that mutant, or, only for an equivalent mutant (one that behaves exactly like th
 `// Stryker disable next-line <Mutator>: <why it is equivalent>`, which ignores every mutant that mutator makes on the
 line, so each must be equivalent; never `all`, never file-wide. A suppression with no reason, or naming no mutator, or file-wide (no `Stryker restore` below it), fails the check too. A Go
 mutant is suppressed by a row in its package's table in the mutation testing doc. A static survivor (#965) is listed
-and does not fail it. The comment lists every suppression with its reason. See
+and does not fail it; it is checked by hand: make the change, run the spec; a test that fails settles it, otherwise
+add one. The comment lists every suppression with its reason. See
 [mutation testing](docs/development/mutation-testing.md).
 
 ## State survives the app's lifecycle
