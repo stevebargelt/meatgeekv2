@@ -1,4 +1,4 @@
-import { expect, test, type Locator, type Page, type Response } from '@playwright/test';
+import { expect, test, type Locator, type Page, type Response, type Route } from '@playwright/test';
 import {
   assertChartShows,
   describeExit,
@@ -34,6 +34,7 @@ import {
   type StoredChart,
 } from './helpers';
 import { expectLivePanelConnected } from './live-panel';
+import { ApiConnections, watchApiConnections } from './resend-connection';
 import { signInWithMicrosoft } from './microsoft-sign-in';
 
 /**
@@ -42,8 +43,9 @@ import { signInWithMicrosoft } from './microsoft-sign-in';
  * web device with the code it reports (HAR-141), starts a cook on it, sees a
  * reading simdevice pushes through IoT Hub and SignalR, sees the live panel go
  * from Live to Online or Offline once the Readings stop (#880), stops the cook, sees
- * on the devices page the Device's state and latest Reading's age (#297) and
- * releases the device. See "Live browser proof" in
+ * on the devices page the Device's state and latest Reading's age (#297),
+ * releases the device, and sees a request that got no answer sent once more on
+ * a new connection (#1043). See "Live browser proof" in
  * docs/development/live-acceptance.md.
  *
  * Nothing secret is written out: no password, TOTP secret or code, claim
@@ -77,6 +79,11 @@ const APP_TIMEOUT_MS = 30_000;
 const APP_TIMEOUT_S = APP_TIMEOUT_MS / 1000;
 /** simdevice's own bound on the twin sync before the claim (`--twin --timeout`). */
 const TWIN_SYNC_TIMEOUT = '60s';
+/** #1043: the web app's time limit on one attempt (REQUEST_TIME_LIMIT_MS in
+ *  apps/web/src/api/request-policy.ts), after which it sends a GET once more. */
+const REQUEST_TIME_LIMIT_MS = 20_000;
+/** #1045: step 13's wait for the resend's answer: the held attempt's time limit, then one API read. */
+const RESEND_TIMEOUT_MS = REQUEST_TIME_LIMIT_MS + APP_TIMEOUT_MS;
 /** The claim page: its form can hold the claim code, so no screenshot is taken there. */
 const CLAIM_PATH = '/devices/claim';
 
@@ -129,6 +136,8 @@ class ApiWatch {
   activeCooks?: Response;
   /** #919: requests the app's API client sent once more after no answer. */
   retries = 0;
+  /** #1045: of those, the ones step 13 caused on purpose. */
+  forcedRetries = 0;
   /** The page's own Authorization header, for cleanup only. Never printed. */
   bearer?: string;
 
@@ -171,6 +180,7 @@ test('live: sign in with TOTP, claim the device, start a cook, see a pushed read
   let api: ApiWatch | undefined;
   let apiBaseUrl = '';
   let connection: ConnectionSwitch | undefined;
+  let connections: ApiConnections | undefined;
 
   try {
     await test.step('1. wait for the build', async () => {
@@ -211,6 +221,9 @@ test('live: sign in with TOTP, claim the device, start a cook, see a pushed read
       api = new ApiWatch(page, apiBaseUrl);
       // #878: before the cook page opens its connection, so step 9 can drop it.
       connection = await ConnectionSwitch.install(page, apiBaseUrl);
+      // #1045: before the first API request, so step 13 sees every connection the page used.
+      connections = new ApiConnections(apiBaseUrl);
+      await watchApiConnections(page, connections);
     });
     const watch = api as ApiWatch;
 
@@ -674,18 +687,80 @@ test('live: sign in with TOTP, claim the device, start a cook, see a pushed read
       claimed = false;
       log(`Released device ${env.deviceId}`);
     });
+
+    await test.step('13. a request with no answer is sent once more, on a new connection (#1043)', async () => {
+      const record = connections;
+      if (record === undefined) throw new Error('step 1 did not install the connection record');
+      const devicesUrl = `${apiBaseUrl}/devices`;
+      const devicesPath = new URL(devicesUrl).pathname;
+      // The page's next GET /devices is held: never answered, never sent on.
+      const held: { route?: Route } = {};
+      const hold = async (route: Route) => {
+        if (held.route === undefined && route.request().method() === 'GET') {
+          held.route = route;
+          return;
+        }
+        await route.fallback();
+      };
+      const isDevices = (url: URL) => url.href === devicesUrl;
+      await page.route(isDevices, hold);
+      const before = record.responses;
+      const retriesBefore = watch.retries;
+      try {
+        await page.reload();
+        await expect
+          .poll(() => held.route !== undefined, {
+            message: `the reloaded devices page sent no GET /devices within ${APP_TIMEOUT_S} s`,
+            timeout: APP_TIMEOUT_MS,
+          })
+          .toBe(true);
+        log(`Holding the page's GET ${devicesPath}; it gets no answer`);
+        await expect
+          .poll(() => record.lastResend('GET', devicesPath, before)?.status, {
+            message:
+              `the app did not send GET ${devicesPath} once more and get 200 within ` +
+              `${RESEND_TIMEOUT_MS / 1000} s of holding it`,
+            timeout: RESEND_TIMEOUT_MS,
+          })
+          .toBe(200);
+      } finally {
+        await page.unroute(isDevices, hold);
+        await held.route?.abort().catch(() => undefined);
+      }
+      watch.forcedRetries = watch.retries - retriesBefore;
+      expect(
+        watch.forcedRetries,
+        'the app sent GET /devices once more without its warning line'
+      ).toBeGreaterThan(0);
+      const resend = record.lastResend('GET', devicesPath, before);
+      log(
+        `The resend answered ${resend?.status} on connection ${resend?.connectionId}; ` +
+          `${record.responses} API responses on record`
+      );
+      expect(
+        resend?.sharedWith,
+        `the resend rode connection ${resend?.connectionId}, which other API responses used: ` +
+          'it must go out on a new connection (credentials: include), so the API must allow credentials'
+      ).toEqual([]);
+      // The app took the answer: CORS let it through, so the page lists the devices.
+      await expect(
+        page.getByRole('table').or(page.getByText(/^You have no devices yet/)),
+        'after the resend, the devices page did not list the devices'
+      ).toBeVisible({ timeout: APP_TIMEOUT_MS });
+    });
   } finally {
     sim?.kill();
     // #919: printed on every run, so a dropped request the proof rode out stays
-    // seen; a METRIC line, so Deploy Dev App's run summary shows it too.
-    if (api) log(`METRIC web-requests-sent-again ${api.retries}`);
+    // seen; a METRIC line, so Deploy Dev App's run summary shows it too. Step
+    // 13's resend is on purpose, so it is not counted.
+    if (api) log(`METRIC web-requests-sent-again ${api.retries - api.forcedRetries}`);
     if (cookId && !cookStopped) {
-      await test.step('13. cleanup: stop the cook through the API', async () => {
+      await test.step('14. cleanup: stop the cook through the API', async () => {
         await stopThroughApi(apiBaseUrl, cookId as string, api?.bearer);
       });
     }
     if (claimed) {
-      await test.step('13. cleanup: release the device through the API', async () => {
+      await test.step('14. cleanup: release the device through the API', async () => {
         await releaseThroughApi(apiBaseUrl, env.deviceId, api?.bearer);
       });
     }
