@@ -1,6 +1,7 @@
 import Foundation
 import HTTPTypes
 public import OpenAPIRuntime
+import OpenAPIURLSession
 
 /// #919: how long the app waits for the API, and which requests it sends
 /// twice. Now and then a request routed to a dev Functions instance that is
@@ -56,8 +57,15 @@ public struct NoAnswerError: Error, Equatable, Sendable, LocalizedError {
 /// `traceparent` and the middlewares see one request and its final outcome.
 /// (A transport rather than a middleware: a middleware's `next` cannot be
 /// handed to `Deadline`, whose work may outlive the call.)
+///
+/// #1037: an attempt that got no answer was most likely queued on a pooled
+/// HTTP/2 connection to a draining instance, and a retry on the same
+/// `URLSession` rides that same connection. So an attempt that runs out of
+/// time replaces its connection pool (`ConnectionPool.replace`) before the
+/// retry: the retry, and every request after it, opens a new connection,
+/// which the front end routes to a live instance.
 struct RequestPolicyTransport: ClientTransport {
-    let base: any ClientTransport
+    let connections: ConnectionPool
     let sleep: LiveSleep
 
     func send(
@@ -70,14 +78,74 @@ struct RequestPolicyTransport: ClientTransport {
         let attempts = 1 + (safe ? RequestPolicy.retriesWhenSafe : 0)
         let mark = RequestLogMark.current
         for attempt in 1...attempts {
+            let connection = connections.current
             do {
-                return try await Deadline.within(RequestPolicy.timeLimit, sleep: sleep) { [base] in
-                    try await base.send(request, body: body, baseURL: baseURL, operationID: operationID)
+                return try await Deadline.within(RequestPolicy.timeLimit, sleep: sleep) {
+                    try await connection.transport.send(
+                        request, body: body, baseURL: baseURL, operationID: operationID
+                    )
                 }
             } catch is DeadlinePassed {
+                connections.replace(connection)
                 if attempt < attempts { mark?.sentAgain(after: RequestPolicy.timeLimit) }
             }
         }
         throw NoAnswerError()
+    }
+}
+
+/// #1037: the connection pool the app's API requests go through, which a
+/// request that got no answer replaces. In the app each connection is its
+/// own `URLSession`, which keeps its own pool of HTTP connections; a test
+/// hands out its own transports.
+final class ConnectionPool: @unchecked Sendable {
+    /// One pool's transport, and how to close the pool.
+    struct Connection: Sendable {
+        let transport: any ClientTransport
+        let close: @Sendable () -> Void
+        fileprivate let id = UUID()
+    }
+
+    private let open: @Sendable () -> Connection
+    private let lock = NSLock()
+    private var connection: Connection
+
+    init(open: @escaping @Sendable () -> Connection) {
+        self.open = open
+        connection = open()
+    }
+
+    /// The pool new attempts go through.
+    var current: Connection { lock.withLock { connection } }
+
+    /// Closes `stale` and opens a new pool in its place, unless another
+    /// request has already replaced it. Requests still on `stale` finish
+    /// there (or run out of time and retry on the new one).
+    func replace(_ stale: Connection) {
+        let replaced: Bool = lock.withLock {
+            guard connection.id == stale.id else { return false }
+            connection = open()
+            return true
+        }
+        if replaced { stale.close() }
+    }
+
+    /// A test's transport: the same one, whatever replaces it.
+    static func fixed(_ transport: any ClientTransport) -> ConnectionPool {
+        ConnectionPool { Connection(transport: transport, close: {}) }
+    }
+
+    /// The app's: each pool its own `URLSession`, closed with
+    /// `finishTasksAndInvalidate` so requests already on it are not cancelled.
+    /// `makeSession` is for a test that watches the sessions.
+    static func urlSession(
+        makeSession: @escaping @Sendable () -> URLSession = { URLSession(configuration: .default) }
+    ) -> ConnectionPool {
+        ConnectionPool {
+            let session = makeSession()
+            return Connection(transport: URLSessionTransport(configuration: .init(session: session))) {
+                session.finishTasksAndInvalidate()
+            }
+        }
     }
 }
