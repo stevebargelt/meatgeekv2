@@ -35,7 +35,7 @@ describe('ApiConnections', () => {
       request('4', '/devices'),
       response('4', 12),
     ]);
-    expect(connections.lastResend('GET', '/api/devices')).toEqual({
+    expect(connections.lastResend('GET', '/api/devices', 0)).toEqual({
       status: 200,
       connectionId: 12,
       sharedWith: [],
@@ -55,7 +55,7 @@ describe('ApiConnections', () => {
       request('5', '/cooks?status=active'),
       response('5', 7),
     ]);
-    expect(connections.lastResend('GET', '/api/devices')?.sharedWith).toEqual([
+    expect(connections.lastResend('GET', '/api/devices', 0)?.sharedWith).toEqual([
       'GET /api/devices',
       'GET /api/cooks',
     ]);
@@ -75,7 +75,7 @@ describe('ApiConnections', () => {
       request('5', '/devices'),
       response('5', 20),
     ]);
-    expect(connections.lastResend('GET', '/api/devices')).toEqual({
+    expect(connections.lastResend('GET', '/api/devices', 0)).toEqual({
       status: 200,
       connectionId: 20,
       sharedWith: [],
@@ -91,7 +91,7 @@ describe('ApiConnections', () => {
       request('3', '/devices'),
       response('3', 8),
     ]);
-    expect(connections.lastResend('GET', '/api/devices')).toEqual({
+    expect(connections.lastResend('GET', '/api/devices', 0)).toEqual({
       status: 200,
       connectionId: 8,
       sharedWith: [],
@@ -100,9 +100,9 @@ describe('ApiConnections', () => {
 
   it('says there is no resend when none was answered', () => {
     const connections = feed([request('1', '/devices'), warning(), request('2', '/devices')]);
-    expect(connections.lastResend('GET', '/api/devices')).toBeUndefined();
+    expect(connections.lastResend('GET', '/api/devices', 0)).toBeUndefined();
     expect(
-      feed([request('1', '/devices'), response('1', 3)]).lastResend('GET', '/api/devices')
+      feed([request('1', '/devices'), response('1', 3)]).lastResend('GET', '/api/devices', 0)
     ).toBe(undefined);
   });
 
@@ -117,7 +117,7 @@ describe('ApiConnections', () => {
       request('4', '/devices'),
       response('4', 6),
     ]);
-    expect(connections.lastResend('GET', '/api/devices')?.connectionId).toBe(6);
+    expect(connections.lastResend('GET', '/api/devices', 0)?.connectionId).toBe(6);
   });
 
   it('looks only after the responses the step saw before it began', () => {
@@ -147,7 +147,7 @@ describe('ApiConnections', () => {
       request('2', '/devices'),
       response('2', 7),
     ]);
-    expect(connections.lastResend('GET', '/api/devices')).toEqual({
+    expect(connections.lastResend('GET', '/api/devices', 0)).toEqual({
       status: 200,
       connectionId: 7,
       sharedWith: [],

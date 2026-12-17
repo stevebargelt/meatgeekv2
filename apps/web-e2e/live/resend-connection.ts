@@ -89,7 +89,7 @@ export class ApiConnections {
    * the first `after` ({@link responses} read earlier), or undefined when none
    * was answered.
    */
-  lastResend(method: string, path: string, after = 0): Resend | undefined {
+  lastResend(method: string, path: string, after: number): Resend | undefined {
     const resend = this.answered
       .slice(after)
       .reverse()
