@@ -23,7 +23,10 @@
         "{workspaceRoot}/eslint.config.js",
         "{workspaceRoot}/tools/lint-baseline/**/*",
         "{workspaceRoot}/knip.json",
-        { "projects": ["api", "web", "web-e2e", "api-interfaces", "api-specs"], "input": "default" }
+        {
+          "projects": ["api", "web", "web-e2e", "api-interfaces", "api-specs", "live-proofs"],
+          "input": "default"
+        }
       ],
       "options": {
         "command": "node tools/lint-baseline/check.mjs libs/api-interfaces && npx knip --no-config-hints"
