@@ -349,12 +349,12 @@ Owner setup, once:
 4. Actions → Deploy Web Production → Run workflow on `main`. It worked when
    `curl -s https://meatgeekv2-web.vercel.app/version.json` shows the `main` tip's sha.
 
-#### Prod web by promotion (#917, built in part)
+#### Prod web by promotion (#917)
 
 Prod moves to promotion ([Kit ADR 0006](https://github.com/stevebargelt/stevieb-kit/blob/main/docs/adr/0006-verified-merge-promoted-prod.md)):
 prod web serves only a commit dev proved, as the same build. The Kit's `agent-promote.yml` records `dev-proven` on the
-commit dev runs and, for the newest one, runs the `prod` environment's `PROMOTE_COMMAND`. The web half is in place;
-it is off until the repository variable `WEB_PROMOTION` is `true`:
+commit dev runs and, for the newest one, runs the `prod` environment's `PROMOTE_COMMAND`. The web half is on: the
+repository variable `WEB_PROMOTION` is `true` (since 2026-12-17; `false` puts back the deploy from `main`):
 
 - **Stage.** With `WEB_PROMOTION`, `web-deploy-prod.yml` builds every green `main` commit (the CI'd commit, no
   `should-deploy.sh` skip; each commit has its own `concurrency` group, so none is cancelled) and runs `vercel deploy
@@ -375,12 +375,13 @@ it is off until the repository variable `WEB_PROMOTION` is `true`:
   is new for each build and could be neither. The alias and the proof run in the `acceptance-user-totp` group, so no
   other run moves the host in between. Tests: `tools/vercel/stage-alias.test.sh`, run by `ci.yml`'s `shellcheck` job.
 
-Before `WEB_PROMOTION` is switched on, the owner: re-runs `apps/infrastructure/bootstrap/bootstrap.sh` (it writes the
-staging host's two redirect URIs onto `meatgeek-v2-dev-web`); adds to the `development` environment the secrets
-`VERCEL_TOKEN`, `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID` (the `vercel-production` values) and
-`VERCEL_AUTOMATION_BYPASS_SECRET` (the project's Protection Bypass for Automation).
+The owner's setup for `WEB_PROMOTION`, done once (2026-12-17) and needed again only after the dev web app
+registration or these environments are recreated: `apps/infrastructure/bootstrap/bootstrap.sh` (it writes the staging
+host's two redirect URIs onto `meatgeek-v2-dev-web`); the `development` environment's secrets `VERCEL_TOKEN`,
+`VERCEL_ORG_ID`, `VERCEL_PROJECT_ID` (the `vercel-production` values) and `VERCEL_AUTOMATION_BYPASS_SECRET` (the
+project's Protection Bypass for Automation).
 
-When it is switched on, the `prod` environment holds:
+The `prod` environment holds:
 
 - the variable `PROMOTE_COMMAND`, `gh api "repos/$GITHUB_REPOSITORY/contents/tools/vercel/promote-web.sh?ref=$SHA" -H
 'Accept: application/vnd.github.raw' > "$RUNNER_TEMP/promote-web.sh" && bash "$RUNNER_TEMP/promote-web.sh" "$SHA"`
