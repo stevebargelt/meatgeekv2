@@ -71,6 +71,8 @@ describe('callApi: refusals come from the error code', () => {
   it.each([
     [404, 'NOT_FOUND', 'notFound', API_SAYS],
     [404, 'DEVICE_NOT_FOUND', 'notFound', API_SAYS],
+    [404, 'USER_NOT_FOUND', 'notFound', API_SAYS],
+    [404, 'RECIPE_NOT_FOUND', 'notFound', API_SAYS],
     [409, 'COOK_ACTIVE', 'cookActive', 'Stop the active cook on this device before releasing it.'],
     [
       403,
@@ -279,6 +281,17 @@ describe('callApi: the id a User quotes', () => {
     const outcome = await callApi(() => api.GET('/devices'));
 
     expect(!outcome.ok && outcome.problem.traceId).toBe(TRACE_ID);
+  });
+
+  it('a failure with Content-Length 0 (openapi-fetch leaves error undefined) is still a failure', async () => {
+    const api = answering(
+      () => new Response(null, { status: 503, headers: { 'Content-Length': '0' } })
+    );
+
+    const outcome = await callApi(() => api.GET('/devices'));
+
+    expect(outcome.ok).toBe(false);
+    expect(!outcome.ok && outcome.problem.status).toBe(503);
   });
 
   it('keeps the body’s requestId when the header is absent or empty', async () => {

@@ -38,6 +38,8 @@ type ErrorCode = components['schemas']['ErrorCode'];
 const REFUSALS = {
   NOT_FOUND: 'notFound',
   DEVICE_NOT_FOUND: 'notFound',
+  USER_NOT_FOUND: 'notFound',
+  RECIPE_NOT_FOUND: 'notFound',
   COOK_ACTIVE: 'cookActive',
   COOK_ALREADY_ACTIVE: 'cookAlreadyActive',
   CLAIM_REFUSED: 'claimRefused',
@@ -88,8 +90,10 @@ type SuccessData<A> = A extends { data: infer D; error?: never }
 
 /**
  * Runs `call` and answers its outcome. Success is the operation's 2xx
- * (`response.ok`; openapi-fetch sets `error` exactly when it is not). A throw (the network, the token, the page
- * leaving for sign-in) becomes a Problem too.
+ * (`response.ok`). Not `error === undefined`: openapi-fetch leaves `error`
+ * undefined for a failure with an empty body (a 204, HEAD or Content-Length 0
+ * answer), so only the status tells success. A throw (the network, the token,
+ * the page leaving for sign-in) becomes a Problem too.
  */
 export async function callApi<A extends Answer>(
   call: () => Promise<A>,
