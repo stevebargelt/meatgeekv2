@@ -17,7 +17,8 @@
  *
  * What it protects (the MG-21 corrective invariants):
  *   app-deploy-prod.yml — auto-deploy the API only after a green CI run:
- *     - trigger is `workflow_run` on ['CI/CD Pipeline'], types [completed] — and
+ *     - trigger is `workflow_run` on ['CI/CD Pipeline', 'Agent promote'] (the
+ *       second for promote-api, #917), types [completed] — and
  *       there is NO `push` trigger and NO `workflow_dispatch` (a push must not
  *       reach prod without first passing CI).
  *     - the deploy job's `if` requires ALL of: the CI run's conclusion=='success',
@@ -27,7 +28,10 @@
  *     - a stale-SHA guard step compares the CI'd head_sha to the current main tip
  *       and every subsequent (deploy) step is gated on its `fresh` output.
  *     - there is NO credential-guard job; `environment: production` appears ONLY
- *       on the deploy job, nowhere else.
+ *       on the deploy jobs (deploy-api, promote-api), nowhere else.
+ *     - those two jobs share the job-level concurrency group
+ *       app-deploy-prod-production (cancel-in-progress false); the workflow has
+ *       none, so a run whose jobs all skip never cancels a pending deploy (#917).
  *     - Azure Functions Core Tools is pinned to an explicit version (never @latest).
  *   infra-deploy-prod.yml — manual/recovery, plan-only:
  *     - has `workflow_dispatch`, NO `push` trigger, and NO live `terraform apply`
@@ -199,15 +203,19 @@ function assertUsesOidcLogin(
   raw: string,
   expectedClientVar: 'AZURE_CLIENT_ID' | 'AZURE_APP_DEPLOY_CLIENT_ID' = 'AZURE_CLIENT_ID'
 ): void {
-  // `id-token: write` is required for azure/login to mint the federated token.
-  expect(String((wf.permissions ?? {})['id-token'] ?? '')).toBe('write');
-
   // Every azure/login step uses a client-id (OIDC), never a `creds:` secret.
   const loginSteps: WfStep[] = [];
   for (const job of Object.values(wf.jobs ?? {})) {
-    for (const s of job.steps ?? []) {
-      if (typeof s.uses === 'string' && s.uses.startsWith('azure/login')) loginSteps.push(s);
+    const jobLogins = (job.steps ?? []).filter(
+      s => typeof s.uses === 'string' && s.uses.startsWith('azure/login')
+    );
+    // `id-token: write` is required for azure/login to mint the federated token:
+    // the job's own permissions when it has them (they replace the workflow's), else the workflow's.
+    if (jobLogins.length > 0) {
+      const perms = job.permissions ?? wf.permissions ?? {};
+      expect(String(perms['id-token'] ?? '')).toBe('write');
     }
+    loginSteps.push(...jobLogins);
   }
   expect(loginSteps.length).toBeGreaterThan(0);
   // The identity this workflow's login(s) must NOT use — the OTHER of the two.
@@ -235,13 +243,14 @@ describe('MG-21: prod deploy split (corrective / Option A)', () => {
     const deploy = jobs['deploy-api'];
     const steps = deploy?.steps ?? [];
 
-    it('triggers on workflow_run of "CI/CD Pipeline" (completed) only', () => {
+    it('triggers on workflow_run of "CI/CD Pipeline" or "Agent promote" (completed) only', () => {
       expect(Object.keys(on)).toContain('workflow_run');
       const workflowRun = (on['workflow_run'] ?? {}) as {
         workflows?: string[];
         types?: string[];
       };
-      expect(workflowRun.workflows).toEqual(['CI/CD Pipeline']);
+      // Agent promote: promote-api, with API_PROMOTION (#917; api-promotion-wiring.spec.ts).
+      expect(workflowRun.workflows).toEqual(['CI/CD Pipeline', 'Agent promote']);
       expect(workflowRun.types).toEqual(['completed']);
     });
 
@@ -364,13 +373,14 @@ describe('MG-21: prod deploy split (corrective / Option A)', () => {
       }
     });
 
-    it('binds environment: production ONLY to the deploy job (deploy-api), nowhere else', () => {
+    it('binds environment: production ONLY to the deploy jobs (deploy-api, promote-api), nowhere else', () => {
       const jobsWithEnv = Object.entries(jobs).filter(([, j]) => j.environment !== undefined);
-      expect(jobsWithEnv.map(([name]) => name)).toEqual(['deploy-api']);
+      expect(jobsWithEnv.map(([name]) => name)).toEqual(['deploy-api', 'promote-api']);
       expect(deploy?.environment).toBe('production');
+      expect(jobs['promote-api']?.environment).toBe('production');
       // Belt-and-braces against a stray environment: line anywhere in the file.
       const envLines = raw.match(/^\s*environment:\s*production\b/gm) ?? [];
-      expect(envLines.length).toBe(1);
+      expect(envLines.length).toBe(2);
     });
 
     it('pins Azure Functions Core Tools to a concrete version (never @latest)', () => {
@@ -388,8 +398,18 @@ describe('MG-21: prod deploy split (corrective / Option A)', () => {
       );
     });
 
-    it('never cancels an in-flight app deploy', () => {
-      expect(wf.concurrency?.['cancel-in-progress']).toBe(false);
+    it('never cancels an in-flight app deploy, and a run whose jobs skip never cancels a pending one', () => {
+      // #917: Agent promote starts this workflow hourly and on every issue comment. A
+      // workflow-level group keeps one pending run, so such a run (all jobs skipped)
+      // would replace a pending CI run and drop its deploy. Only the deploy jobs queue.
+      expect(wf.concurrency).toBeUndefined();
+      for (const name of ['deploy-api', 'promote-api']) {
+        expect(jobs[name]?.concurrency).toEqual({
+          group: 'app-deploy-prod-production',
+          'cancel-in-progress': false,
+        });
+      }
+      expect(jobs['resolve-promoted']?.concurrency).toBeUndefined();
     });
 
     it('func-publish authenticates via the OIDC APP-DEPLOYMENT identity (AZURE_APP_DEPLOY_CLIENT_ID), not the plan/Reader identity', () => {

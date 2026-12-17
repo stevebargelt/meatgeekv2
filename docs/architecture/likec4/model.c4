@@ -1260,7 +1260,10 @@ model {
       description '''
         Prod is API-only, and nothing deploys it today. `app-deploy-prod.yml` (Deploy Prod App)
         would publish the Function App after a green CI run of a push to main, but only when the
-        repository variable `PROD_DEPLOY_ENABLED` is `true`; it is not set, so the job skips.
+        repository variable `PROD_DEPLOY_ENABLED` is `true`; it is not set, so the job skips. With
+        `API_PROMOTION` also `true` (#917) it deploys after each Agent promote run instead: only the
+        newest commit promoted to prod (status `prod-promoted`, which needs `dev-proven`), recording
+        `prod-api` on it.
         `infra-deploy-prod.yml` (Deploy Prod Infrastructure) is dispatched by hand and only plans:
         prod's apply is not activated. Both sign in by OIDC through the production environment's
         own identity, never a stored secret.
