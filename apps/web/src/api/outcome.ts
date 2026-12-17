@@ -87,8 +87,8 @@ type SuccessData<A> = A extends { data: infer D; error?: never }
   : never;
 
 /**
- * Runs `call` and answers its outcome. Success is the operation's 2xx: no
- * error body and `response.ok`. A throw (the network, the token, the page
+ * Runs `call` and answers its outcome. Success is the operation's 2xx
+ * (`response.ok`; openapi-fetch sets `error` exactly when it is not). A throw (the network, the token, the page
  * leaving for sign-in) becomes a Problem too.
  */
 export async function callApi<A extends Answer>(
@@ -106,9 +106,9 @@ export async function callApi<A extends Answer>(
   return { ok: false, problem: classify(problemFromResponse(error, response), error, action) };
 }
 
-/** No error body and a 2xx: openapi-fetch then holds the operation's success data. */
+/** A 2xx: openapi-fetch then holds the operation's success data and no error body. */
 function succeeded<A extends Answer>(answer: A): answer is A & { data: SuccessData<A> } {
-  return answer.error === undefined && answer.response.ok;
+  return answer.response.ok;
 }
 
 function classify(

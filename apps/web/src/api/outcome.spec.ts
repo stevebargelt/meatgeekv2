@@ -83,7 +83,8 @@ describe('callApi: refusals come from the error code', () => {
     [400, 'VALIDATION_ERROR', 'validation', API_SAYS],
   ])('%i %s is %s, worded "%s"', async (status, code, kind, words) => {
     const api = answering(() => errorResponse(status, code, API_SAYS, 'inv-1'));
-    const outcome = await callApi(() => api.GET('/devices'));
+    // An action changes only the device-twin refusal's words, never these.
+    const outcome = await callApi(() => api.GET('/devices'), { action: 'releaseDevice' });
 
     expect(outcome).toEqual({
       ok: false,
