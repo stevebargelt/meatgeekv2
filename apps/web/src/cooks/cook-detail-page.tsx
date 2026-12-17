@@ -3,7 +3,7 @@ import { Link, useParams } from 'react-router-dom';
 import { useApi } from '../api/api-context';
 import type { Cook } from '../api/client';
 import { problemFromError, problemFromResponse, type ApiProblem } from '../api/problem';
-import { ProblemMessage, ProblemText } from '../api/problem-message';
+import { ProblemMessage } from '../api/problem-message';
 import { LivePanel } from '../live/live-panel';
 import { deviceUnit, formatTemperature, formatTemperatureSpread } from '../live/format';
 import { CookAlarms } from './cook-alarms';
@@ -176,8 +176,8 @@ function StopCook({ cook, onStopped }: { cook: Cook; onStopped: (cook: Cook) => 
     return (
       <div className="notice" role="alert">
         <p>The cook was stopped, but the device was not told. Retry to tell the device.</p>
-        <p className="problem">
-          <ProblemText problem={state.problem} />
+        <p>
+          <ProblemMessage variant="inline" problem={state.problem} />
         </p>
         <button type="button" onClick={() => void stop()}>
           Retry

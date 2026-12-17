@@ -3,7 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { useApi } from '../api/api-context';
 import type { Device, StartCookRequest } from '../api/client';
 import { problemFromError, problemFromResponse, type ApiProblem } from '../api/problem';
-import { ProblemMessage, ProblemText } from '../api/problem-message';
+import { ProblemMessage } from '../api/problem-message';
 import { Field } from '../app/field';
 import { validateLabel } from '../devices/validation';
 import { deviceUnit, unitSymbol } from '../live/format';
@@ -187,8 +187,8 @@ export function StartCookForm({ onClose, ...target }: StartCookTarget & { onClos
             The cook was saved, but the device was not told about it. Retry to tell the device.{' '}
             <Link to={`/cooks/${encodeURIComponent(outcome.body.id)}`}>Open the cook</Link>
           </p>
-          <p className="problem">
-            <ProblemText problem={outcome.problem} />
+          <p>
+            <ProblemMessage variant="inline" problem={outcome.problem} />
           </p>
           <button type="button" disabled={sending} onClick={() => void send(outcome.body)}>
             {sending ? 'Retrying…' : 'Retry'}

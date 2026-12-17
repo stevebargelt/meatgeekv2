@@ -2,7 +2,8 @@ import { useState, type FormEvent } from 'react';
 import { useApi } from '../api/api-context';
 import type { Cook, Cut, Milestone } from '../api/client';
 import { problemFromError, problemFromResponse, type ApiProblem } from '../api/problem';
-import { ProblemMessage, ProblemText } from '../api/problem-message';
+import { callApi } from '../api/outcome';
+import { ProblemMessage } from '../api/problem-message';
 import { formatTemperature, type TemperatureUnit } from '../live/format';
 import { CutsEditor } from './start-cook-cuts';
 import { formatDateTime } from './time';
@@ -228,21 +229,14 @@ function MilestoneItem({
   async function acknowledge() {
     setBusy(true);
     setProblem(undefined);
-    try {
-      const { data, error, response } = await api.POST(
-        '/cooks/{cookId}/milestones/{milestoneId}/acknowledge',
-        { params: { path: { cookId, milestoneId: milestone.id } } }
-      );
-      if (data !== undefined) {
-        onChanged(data);
-        return;
-      }
-      setProblem(problemFromResponse(error, response));
-    } catch (err) {
-      setProblem(problemFromError(err));
-    } finally {
-      setBusy(false);
-    }
+    const outcome = await callApi(() =>
+      api.POST('/cooks/{cookId}/milestones/{milestoneId}/acknowledge', {
+        params: { path: { cookId, milestoneId: milestone.id } },
+      })
+    );
+    setBusy(false);
+    if (outcome.ok) onChanged(outcome.data);
+    else setProblem(outcome.problem);
   }
 
   const what = [formatTemperature(milestone.temperature, unit), milestone.action];
@@ -263,11 +257,7 @@ function MilestoneItem({
           Acknowledge
         </button>
       )}
-      {problem !== undefined && (
-        <span className="problem">
-          <ProblemText problem={problem} />
-        </span>
-      )}
+      {problem !== undefined && <ProblemMessage variant="inline" problem={problem} />}
     </li>
   );
 }
