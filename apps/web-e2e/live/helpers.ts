@@ -54,7 +54,7 @@ export interface LiveEnv {
    * #1054: {@link webHeaders} for the browser's own requests to the web app,
    * plus a request for Vercel's bypass cookie. page.route never sees a
    * followed redirect, such as the return from Microsoft's sign-in, so that
-   * request reaches the staging host with only the cookie the first routed
+   * request reaches the staging host carrying only the cookie the first routed
    * request set; samesitenone so a cross-site return (GET or form POST)
    * carries it.
    */
@@ -114,6 +114,10 @@ export function readLiveEnv(
     throw new LiveEnvError(`The live browser proof has bad inputs: ${problems.join('; ')}.`);
   }
 
+  const bypass = value('VERCEL_AUTOMATION_BYPASS_SECRET');
+  const webHeaders: Readonly<Record<string, string>> = bypass
+    ? { 'x-vercel-protection-bypass': bypass }
+    : {};
   return {
     webBaseUrl,
     expectedSha,
@@ -129,14 +133,9 @@ export function readLiveEnv(
     },
     simdeviceBin: value('ACCEPTANCE_SIMDEVICE_BIN'),
     runId: value('GITHUB_RUN_ID') || now.toISOString().replace(/[-:]/g, '').replace(/\..*$/, 'Z'),
-    webHeaders: value('VERCEL_AUTOMATION_BYPASS_SECRET')
-      ? { 'x-vercel-protection-bypass': value('VERCEL_AUTOMATION_BYPASS_SECRET') }
-      : {},
-    browserWebHeaders: value('VERCEL_AUTOMATION_BYPASS_SECRET')
-      ? {
-          'x-vercel-protection-bypass': value('VERCEL_AUTOMATION_BYPASS_SECRET'),
-          'x-vercel-set-bypass-cookie': 'samesitenone',
-        }
+    webHeaders,
+    browserWebHeaders: bypass
+      ? { ...webHeaders, 'x-vercel-set-bypass-cookie': 'samesitenone' }
       : {},
     stagedBuild: value('WEB_STAGED_BUILD') === 'true',
   };
