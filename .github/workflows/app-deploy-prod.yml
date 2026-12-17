@@ -12,10 +12,13 @@ name: Deploy Prod App
 # - 'true': deploy-api skips; promote-api, after each Agent promote run, deploys
 #   the commit agent-promote.yml last promoted (newest prod-promoted success,
 #   which needs dev-proven success), the commit prod web then serves, and records
-#   the status prod-api on it (tools/promotion/api-to-promote.sh).
+#   the status prod-api on it (tools/promotion/api-to-promote.sh). With
+#   INFRA_PROMOTION too, it waits until infra-deploy-prod.yml has applied that
+#   commit to prod (status prod-infra success), and runs again after each Deploy
+#   Prod Infrastructure run, so the API deploys right after its infrastructure.
 on:
   workflow_run:
-    workflows: ['CI/CD Pipeline', 'Agent promote']
+    workflows: ['CI/CD Pipeline', 'Agent promote', 'Deploy Prod Infrastructure']
     types: [completed]
 
 # Each job declares what it needs. The deploy jobs sign in by OIDC through the
@@ -180,7 +183,8 @@ jobs:
   # this job then ends the run.
   resolve-promoted:
     if: >-
-      github.event.workflow_run.name == 'Agent promote' &&
+      (github.event.workflow_run.name == 'Agent promote' ||
+       github.event.workflow_run.name == 'Deploy Prod Infrastructure') &&
       vars.API_PROMOTION == 'true' &&
       vars.PROD_DEPLOY_ENABLED == 'true'
     runs-on: ubuntu-latest
@@ -202,6 +206,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           BRANCH: ${{ github.event.repository.default_branch }}
+          # With INFRA_PROMOTION, the API deploys a commit only once prod
+          # infrastructure runs it (infra-deploy-prod.yml records prod-infra).
+          REQUIRE_CONTEXT: ${{ vars.INFRA_PROMOTION == 'true' && 'prod-infra' || '' }}
         run: |
           sha="$(bash tools/promotion/api-to-promote.sh)"
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
