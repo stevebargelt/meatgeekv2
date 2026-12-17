@@ -262,7 +262,9 @@ describe('start a cook from a device', () => {
   });
 
   it.each([
+    [403, 'DEVICE_NOT_OWNED', 'Device not owned by the caller'],
     [400, 'VALIDATION_ERROR', 'name must be at most 100 characters'],
+    [422, 'COOK_ID_REUSED', 'A cook with this id exists with a different body'],
     [500, 'INTERNAL_SERVER_ERROR', 'Cosmos is having a day'],
   ])('on %i %s shows the problem message', async (status, error, message) => {
     fakeApi({

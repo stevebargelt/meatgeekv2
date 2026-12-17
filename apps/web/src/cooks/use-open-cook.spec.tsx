@@ -356,6 +356,22 @@ describe('useOpenCook', () => {
     await waitFor(() => expect(open().chart).toEqual({ status: 'not-available' }));
   });
 
+  // #904: the error code decides, so a 404 with no code (a host route miss) is a problem.
+  it('a Cook read answered 404 with no error code is a problem, not "not found"', async () => {
+    fakeServer({ cook: () => new Response('', { status: 404 }) });
+    const { open } = openCook();
+    await waitFor(() => expect(open().cook.status).toBe('error'));
+  });
+
+  it('a chart read answered 404 with no error code is a problem, not "not available"', async () => {
+    fakeServer({
+      cook: () => jsonResponse(200, COMPLETED),
+      chart: () => new Response('', { status: 404 }),
+    });
+    const { open } = openCook();
+    await waitFor(() => expect(open().chart.status).toBe('error'));
+  });
+
   it('a chart read that fails on the network is a problem', async () => {
     fakeServer({
       cook: () => jsonResponse(200, COMPLETED),
