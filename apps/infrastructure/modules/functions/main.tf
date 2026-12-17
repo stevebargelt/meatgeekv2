@@ -288,9 +288,13 @@ resource "azapi_resource" "function_app" {
         # Explicit origins, no wildcard; an empty list allows no cross-origin access.
         # App Service CORS has no header list: a preflight gets back the headers it
         # asked for, so the web app's Authorization, traceparent and tracestate pass.
+        # Credentials are allowed for those origins only so the web app can resend a
+        # request that got no answer on a new connection: it sends the resend with
+        # credentials (#1043, apps/web/src/api/request-policy.ts). The API sets no
+        # cookie and authenticates by bearer token, so this lets nothing more through.
         cors = {
           allowedOrigins     = var.cors_allowed_origins
-          supportCredentials = false
+          supportCredentials = true
         }
 
         # TLS 1.2 floor on the app and its SCM endpoint — the values the azurerm

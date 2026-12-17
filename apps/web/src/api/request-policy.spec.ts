@@ -70,6 +70,23 @@ describe('boundedFetch', () => {
     expect(onRetry).toHaveBeenCalledTimes(1);
   });
 
+  it('sends the retry with credentials, so the browser opens a new connection for it (#1043)', async () => {
+    const inits: (RequestInit | undefined)[] = [];
+    const { fetch: dropping } = droppingFetch(1);
+    const fetch = jest.fn((request: Request, init?: RequestInit) => {
+      inits.push(init);
+      return dropping(request, init);
+    });
+    const pending = boundedFetch({ fetch, onRetry: () => undefined })(
+      new Request(`${BASE}/devices`)
+    );
+
+    await jest.advanceTimersByTimeAsync(REQUEST_TIME_LIMIT_MS);
+    await pending;
+
+    expect(inits.map(i => i?.credentials)).toEqual([undefined, 'include']);
+  });
+
   it('fails with NoAnswerError when the retry gets no answer either', async () => {
     const { fetch, calls } = droppingFetch(2);
     const pending = boundedFetch({ fetch, onRetry: () => undefined })(

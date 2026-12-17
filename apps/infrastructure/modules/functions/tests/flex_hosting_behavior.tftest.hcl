@@ -310,8 +310,8 @@ run "app_settings_are_exactly_the_declared_collection" {
   }
   # CORS and the TLS floor travel in the same siteConfig PUT.
   assert {
-    condition     = jsonencode(azapi_resource.function_app.body.properties.siteConfig.cors.allowedOrigins) == jsonencode(var.cors_allowed_origins) && azapi_resource.function_app.body.properties.siteConfig.cors.supportCredentials == false
-    error_message = "CORS must be exactly the per-environment allowed origins, without credentials"
+    condition     = jsonencode(azapi_resource.function_app.body.properties.siteConfig.cors.allowedOrigins) == jsonencode(var.cors_allowed_origins) && azapi_resource.function_app.body.properties.siteConfig.cors.supportCredentials == true
+    error_message = "CORS must be exactly the per-environment allowed origins, with credentials (the web app's resend, #1043)"
   }
   assert {
     condition     = azapi_resource.function_app.body.properties.siteConfig.minTlsVersion == "1.2" && azapi_resource.function_app.body.properties.siteConfig.scmMinTlsVersion == "1.2"
