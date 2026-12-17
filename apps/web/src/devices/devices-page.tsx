@@ -2,7 +2,8 @@ import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useApi } from '../api/api-context';
 import type { Device } from '../api/client';
-import { problemFromError, problemFromResponse, type ApiProblem } from '../api/problem';
+import { callApi } from '../api/outcome';
+import type { ApiProblem } from '../api/problem';
 import { ProblemMessage } from '../api/problem-message';
 import { useActiveCooks, type ActiveCooks } from '../cooks/use-devices';
 import { DeviceRow } from './device-row';
@@ -55,19 +56,14 @@ export function DevicesPage({ clock = Date.now }: DevicesPageProps = {}) {
 
   useEffect(() => {
     let current = true;
-    (async () => {
-      try {
-        const { data, error, response } = await api.GET('/devices');
-        if (!current) return;
-        if (data === undefined) {
-          setState({ status: 'error', problem: problemFromResponse(error, response) });
-        } else {
-          setState({ status: 'loaded', devices: data.devices, readAt: clock() });
-        }
-      } catch (err) {
-        if (current) setState({ status: 'error', problem: problemFromError(err) });
-      }
-    })();
+    void callApi(() => api.GET('/devices')).then(outcome => {
+      if (!current) return;
+      setState(
+        outcome.ok
+          ? { status: 'loaded', devices: outcome.data.devices, readAt: clock() }
+          : { status: 'error', problem: outcome.problem }
+      );
+    });
     return () => {
       current = false;
     };
