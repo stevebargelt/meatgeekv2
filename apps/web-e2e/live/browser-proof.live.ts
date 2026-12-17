@@ -34,7 +34,7 @@ import {
   type StoredChart,
 } from './helpers';
 import { expectLivePanelConnected } from './live-panel';
-import { ApiConnections, watchApiConnections } from './resend-connection';
+import { ApiConnections, REQUEST_TIME_LIMIT_MS, watchApiConnections } from './resend-connection';
 import { signInWithMicrosoft } from './microsoft-sign-in';
 
 /**
@@ -79,9 +79,6 @@ const APP_TIMEOUT_MS = 30_000;
 const APP_TIMEOUT_S = APP_TIMEOUT_MS / 1000;
 /** simdevice's own bound on the twin sync before the claim (`--twin --timeout`). */
 const TWIN_SYNC_TIMEOUT = '60s';
-/** #1043: the web app's time limit on one attempt (REQUEST_TIME_LIMIT_MS in
- *  apps/web/src/api/request-policy.ts), after which it sends a GET once more. */
-const REQUEST_TIME_LIMIT_MS = 20_000;
 /** #1045: step 13's wait for the resend's answer: the held attempt's time limit, then one API read. */
 const RESEND_TIMEOUT_MS = REQUEST_TIME_LIMIT_MS + APP_TIMEOUT_MS;
 /** The claim page: its form can hold the claim code, so no screenshot is taken there. */
@@ -726,8 +723,9 @@ test('live: sign in with TOTP, claim the device, start a cook, see a pushed read
       } finally {
         await page.unroute(isDevices, hold);
         await held.route?.abort().catch(() => undefined);
+        // Here, so a failed step 13 still keeps its own resend out of the METRIC.
+        watch.forcedRetries = watch.retries - retriesBefore;
       }
-      watch.forcedRetries = watch.retries - retriesBefore;
       expect(
         watch.forcedRetries,
         'the app sent GET /devices once more without its warning line'

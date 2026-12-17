@@ -1,4 +1,24 @@
-import { ApiConnections, type NetworkEvent } from './resend-connection';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { ApiConnections, REQUEST_TIME_LIMIT_MS, type NetworkEvent } from './resend-connection';
+
+/** #1045: step 13's copies of the web app's limit and warning must match the app. */
+describe("the web app's request policy, as step 13 copies it", () => {
+  const policy = readFileSync(resolve(__dirname, '../../web/src/api/request-policy.ts'), 'utf8');
+
+  it("waits the app's own time limit before the resend", () => {
+    expect(policy).toContain('export const REQUEST_TIME_LIMIT_MS = 20_000;');
+    expect(REQUEST_TIME_LIMIT_MS).toBe(20_000);
+  });
+
+  it('reads the warning the app logs before a resend', () => {
+    expect(policy).toContain(
+      '`MeatGeek API: ${request.method} ${new URL(request.url).pathname} got no answer; ` +\n' +
+        "      'sending it once more'"
+    );
+    expect(policy).toContain('console.warn(');
+  });
+});
 
 /** #1045: which API connection the app's no-answer resend rode, from the page's CDP events. */
 describe('ApiConnections', () => {

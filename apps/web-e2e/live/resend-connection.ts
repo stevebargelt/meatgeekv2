@@ -39,7 +39,17 @@ export interface Resend {
   readonly sharedWith: readonly string[];
 }
 
-/** The console line the app logs before a resend (request-policy.ts's warnRetry). */
+/**
+ * #1043: the web app's time limit on one attempt (REQUEST_TIME_LIMIT_MS in
+ * apps/web/src/api/request-policy.ts), after which it sends a GET once more.
+ * resend-connection.test.ts fails when they part.
+ */
+export const REQUEST_TIME_LIMIT_MS = 20_000;
+
+/**
+ * The console line the app logs before a resend (request-policy.ts's
+ * warnRetry). resend-connection.test.ts fails when they part.
+ */
 const WARNING = /^MeatGeek API: (\S+) (\S+) got no answer; sending it once more$/;
 
 interface SentRequest {
