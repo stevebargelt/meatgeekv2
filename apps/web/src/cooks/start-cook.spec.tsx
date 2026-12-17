@@ -12,6 +12,7 @@ import {
 } from '../test/fakes';
 import { accessibleDescription } from '../test/a11y';
 import { renderPages } from '../test/render';
+import { ACTIVE_COOKS_INCOMPLETE } from '../devices/devices-page';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
@@ -304,6 +305,7 @@ describe('device row and active cooks', () => {
     expect(within(busy).queryByRole('button', { name: 'Start cook' })).toBeNull();
     const idle = screen.getByText('Offset').closest('tr') as HTMLElement;
     expect(within(idle).getByRole('button', { name: 'Start cook' })).toBeTruthy();
+    expect(screen.queryByText(ACTIVE_COOKS_INCOMPLETE)).toBeNull();
 
     const cookCalls = requests.filter(r => apiPath(r).startsWith('/cooks'));
     expect(cookCalls).toHaveLength(1);
@@ -323,6 +325,23 @@ describe('device row and active cooks', () => {
     expect((await screen.findByRole('alert')).textContent).toContain(
       'Could not check which devices are cooking: boom'
     );
+  });
+
+  it('treats more active cooks than one page as "may be busy": every device offers Start cook (#904)', async () => {
+    const cook = makeCook({ id: 'cook-on-brisket-box', name: 'Saturday brisket' });
+    installFetch(req =>
+      apiPath(req) === '/devices'
+        ? jsonResponse(200, { devices: [BRISKET_BOX, OFFSET] })
+        : jsonResponse(200, { cooks: [cook], limit: 100, hasMore: true, continuationToken: 'n' })
+    );
+    renderPages('/');
+
+    expect((await screen.findByText(ACTIVE_COOKS_INCOMPLETE)).getAttribute('role')).toBe('status');
+    // A later page could hold Offset's cook too, so the first page is not the
+    // list: no row claims to know, and the API's 409 says which is busy.
+    expect(screen.getAllByRole('button', { name: 'Start cook' })).toHaveLength(2);
+    expect(screen.queryByRole('link', { name: /^Cooking:/ })).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 });
 

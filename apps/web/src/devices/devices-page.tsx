@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useApi } from '../api/api-context';
-import type { Cook, Device } from '../api/client';
-import { problemFromError, problemFromResponse, type ApiProblem } from '../api/problem';
+import type { Device } from '../api/client';
+import { callApi } from '../api/outcome';
+import type { ApiProblem } from '../api/problem';
 import { ProblemMessage } from '../api/problem-message';
+import { useActiveCooks, type ActiveCooks } from '../cooks/use-devices';
 import { DeviceRow } from './device-row';
 
 type ListState =
@@ -12,8 +14,13 @@ type ListState =
   | { status: 'loaded'; devices: Device[]; readAt: number }
   | { status: 'error'; problem: ApiProblem };
 
-/** The caller's active cooks keyed by device id, or why they could not be read. */
-type ActiveCooks = Map<string, Cook> | { problem: ApiProblem } | undefined;
+/**
+ * What the Devices page says when the Active Cooks are incomplete (`hasMore`):
+ * every Device may be busy, as on Start Cook (#904).
+ */
+export const ACTIVE_COOKS_INCOMPLETE =
+  'You have more active cooks than MeatGeek reads at once, so any device may be busy. ' +
+  'Starting a cook on a busy device says so.';
 
 interface DevicesPageProps {
   /**
@@ -49,50 +56,23 @@ export function DevicesPage({ clock = Date.now }: DevicesPageProps = {}) {
 
   useEffect(() => {
     let current = true;
-    (async () => {
-      try {
-        const { data, error, response } = await api.GET('/devices');
-        if (!current) return;
-        if (data === undefined) {
-          setState({ status: 'error', problem: problemFromResponse(error, response) });
-        } else {
-          setState({ status: 'loaded', devices: data.devices, readAt: clock() });
-        }
-      } catch (err) {
-        if (current) setState({ status: 'error', problem: problemFromError(err) });
-      }
-    })();
+    void callApi(() => api.GET('/devices')).then(outcome => {
+      if (!current) return;
+      setState(
+        outcome.ok
+          ? { status: 'loaded', devices: outcome.data.devices, readAt: clock() }
+          : { status: 'error', problem: outcome.problem }
+      );
+    });
     return () => {
       current = false;
     };
   }, [api, reloads, clock]);
 
-  // One GET /cooks?status=active for the page, not one call per device. It is
-  // not re-read when the device list is: renaming or releasing a device does
-  // not start or stop a cook. A user has at most one active cook per device;
-  // 100 is the API's largest page.
-  const [activeCooks, setActiveCooks] = useState<ActiveCooks>(undefined);
-  useEffect(() => {
-    let current = true;
-    (async () => {
-      try {
-        const { data, error, response } = await api.GET('/cooks', {
-          params: { query: { status: 'active', limit: 100 } },
-        });
-        if (!current) return;
-        if (data === undefined) {
-          setActiveCooks({ problem: problemFromResponse(error, response) });
-        } else {
-          setActiveCooks(new Map(data.cooks.map(cook => [cook.deviceId, cook])));
-        }
-      } catch (err) {
-        if (current) setActiveCooks({ problem: problemFromError(err) });
-      }
-    })();
-    return () => {
-      current = false;
-    };
-  }, [api]);
+  // One GET /cooks?status=active for the page, not one call per device, read
+  // as Start Cook reads it. It is not re-read when the device list is:
+  // renaming or releasing a device does not start or stop a cook.
+  const activeCooks = useActiveCooks();
 
   return (
     <section className="devices">
@@ -101,7 +81,7 @@ export function DevicesPage({ clock = Date.now }: DevicesPageProps = {}) {
         <Link to="/devices/claim">Claim a device</Link>
       </p>
       {notice && <ProblemMessage problem={notice} />}
-      {state.status === 'loaded' && activeCooks && 'problem' in activeCooks && (
+      {state.status === 'loaded' && activeCooks.status === 'failed' && (
         <ProblemMessage
           problem={{
             ...activeCooks.problem,
@@ -111,7 +91,7 @@ export function DevicesPage({ clock = Date.now }: DevicesPageProps = {}) {
       )}
       <DeviceList
         state={state}
-        activeCooks={activeCooks instanceof Map ? activeCooks : undefined}
+        activeCooks={activeCooks}
         onChanged={refresh}
         onReleased={released}
         onNotFound={deviceGone}
@@ -122,7 +102,7 @@ export function DevicesPage({ clock = Date.now }: DevicesPageProps = {}) {
 
 interface DeviceListProps {
   state: ListState;
-  activeCooks: Map<string, Cook> | undefined;
+  activeCooks: ActiveCooks;
   onChanged: () => void;
   onReleased: (deviceId: string) => void;
   onNotFound: (problem: ApiProblem) => void;
@@ -140,31 +120,39 @@ function DeviceList({ state, activeCooks, onChanged, onReleased, onNotFound }: D
       <p className="muted">You have no devices yet. Claim one with the code your device shows.</p>
     );
   }
+  const byDevice = activeCooks.status === 'read' ? activeCooks.byDevice : undefined;
   return (
-    <table className="device-table">
-      <thead>
-        <tr>
-          <th scope="col">Name</th>
-          <th scope="col">ID</th>
-          <th scope="col">Model</th>
-          <th scope="col">Location</th>
-          <th scope="col">Status</th>
-          <th scope="col">Cook</th>
-        </tr>
-      </thead>
-      <tbody>
-        {state.devices.map(device => (
-          <DeviceRow
-            key={device.id}
-            device={device}
-            now={state.readAt}
-            activeCook={activeCooks?.get(device.id)}
-            onChanged={onChanged}
-            onReleased={onReleased}
-            onNotFound={onNotFound}
-          />
-        ))}
-      </tbody>
-    </table>
+    <>
+      {activeCooks.status === 'incomplete' && (
+        <p className="muted" role="status">
+          {ACTIVE_COOKS_INCOMPLETE}
+        </p>
+      )}
+      <table className="device-table">
+        <thead>
+          <tr>
+            <th scope="col">Name</th>
+            <th scope="col">ID</th>
+            <th scope="col">Model</th>
+            <th scope="col">Location</th>
+            <th scope="col">Status</th>
+            <th scope="col">Cook</th>
+          </tr>
+        </thead>
+        <tbody>
+          {state.devices.map(device => (
+            <DeviceRow
+              key={device.id}
+              device={device}
+              now={state.readAt}
+              activeCook={byDevice?.get(device.id)}
+              onChanged={onChanged}
+              onReleased={onReleased}
+              onNotFound={onNotFound}
+            />
+          ))}
+        </tbody>
+      </table>
+    </>
   );
 }
