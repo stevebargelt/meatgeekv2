@@ -2,7 +2,6 @@ import Foundation
 import HTTPTypes
 public import MeatGeekAPI
 public import OpenAPIRuntime
-import OpenAPIURLSession
 
 /// Supplies the bearer token for each API request: an Entra ID access token
 /// for the API's audience. Called once per request, so it can refresh.
@@ -27,8 +26,9 @@ public enum APIClientFactory {
     ///     which exports through `/otlp`.
     ///   - metrics: where a failed call is counted (`app_errors`).
     ///   - breadcrumbs: where each call's crash-report breadcrumb goes (#223).
-    ///   - transport: how requests are sent; URLSession unless a test passes
-    ///     its own.
+    ///   - transport: how requests are sent, for a test. Nil (the app):
+    ///     URLSession, through a `ConnectionPool` that a request with no
+    ///     answer replaces (#1037).
     ///   - requestLog: #656: where each request's steps are logged; only
     ///     under the live proof's `MEATGEEK_LIVE_LOG=1`.
     ///   - sleep: #919: the clock each attempt's `RequestPolicy.timeLimit`
@@ -39,7 +39,36 @@ public enum APIClientFactory {
         tracer: any RequestTracer = NewTraceTracer(),
         metrics: any AppMetrics = NoAppMetrics(),
         breadcrumbs: any APICallBreadcrumbs = NoAPICallBreadcrumbs(),
-        transport: any ClientTransport = URLSessionTransport(),
+        transport: (any ClientTransport)? = nil,
+        requestLog: RequestLog? = nil,
+        sleep: @escaping LiveSleep = LiveServices.realSleep
+    ) -> Client {
+        makeClient(
+            baseURL: baseURL,
+            accessToken: accessToken,
+            tracer: tracer,
+            metrics: metrics,
+            breadcrumbs: breadcrumbs,
+            connections: connections(for: transport),
+            requestLog: requestLog,
+            sleep: sleep
+        )
+    }
+
+    /// #1037: a test's transport, or, in the app, URLSession pools that a
+    /// request with no answer replaces.
+    static func connections(for transport: (any ClientTransport)?) -> ConnectionPool {
+        transport.map(ConnectionPool.fixed) ?? .urlSession()
+    }
+
+    /// As above, with the connection pools requests go through.
+    static func makeClient(
+        baseURL: URL,
+        accessToken: @escaping AccessTokenProvider,
+        tracer: any RequestTracer = NewTraceTracer(),
+        metrics: any AppMetrics = NoAppMetrics(),
+        breadcrumbs: any APICallBreadcrumbs = NoAPICallBreadcrumbs(),
+        connections: ConnectionPool,
         requestLog: RequestLog? = nil,
         sleep: @escaping LiveSleep = LiveServices.realSleep
     ) -> Client {
@@ -57,7 +86,7 @@ public enum APIClientFactory {
         return Client(
             serverURL: baseURL,
             configuration: configuration,
-            transport: RequestPolicyTransport(base: transport, sleep: sleep),
+            transport: RequestPolicyTransport(connections: connections, sleep: sleep),
             middlewares: middlewares
         )
     }
@@ -75,7 +104,7 @@ public enum APIClientFactory {
         tracer: any RequestTracer,
         metrics: any AppMetrics,
         breadcrumbs: any APICallBreadcrumbs,
-        transport: any ClientTransport = URLSessionTransport(),
+        transport: (any ClientTransport)? = nil,
         requestLog: RequestLog? = nil
     ) -> Client {
         makeClient(

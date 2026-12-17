@@ -251,6 +251,22 @@ more", and the live proof's runner prints how many there were on every run,
 as `METRIC ios-requests-sent-again <n>`, which the run summary shows (the web
 live proof prints `METRIC web-requests-sent-again <n>`).
 
+**A new connection after no answer (#1037).** A request with no answer was
+most likely queued on a pooled HTTP/2 connection to a draining instance, and a
+resend through the same `URLSession` would ride that same connection: on two
+live-proof reds the claim and its resend never reached any instance while
+other callers' requests reached the new ones. So requests go through a
+`ConnectionPool` whose connection is its own `URLSession`; an attempt that runs
+out of time replaces it (`finishTasksAndInvalidate` on the old session, so
+other requests on it are not cancelled), and the resend and every later request
+open a new connection. Requests stuck on the same stale session replace it once.
+The web client's resend (#920, `apps/web/src/api/request-policy.ts`) has the
+same flaw and no fix: `fetch` gives page script no hold on the browser's
+connection pool (no option opens a new connection or closes one), and aborting
+the attempt resets only its HTTP/2 stream, so the resend may ride the same
+connection until the browser drops it itself (the server's GOAWAY, a reset, or
+its own idle limit).
+
 **Trace id and metrics (#597).** A third middleware, `TraceIDMiddleware`,
 puts an error answer's `X-Request-ID` (the request's trace id) in its JSON
 body's `requestId` before the client decodes it, and an undocumented answer's

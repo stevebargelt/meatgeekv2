@@ -98,6 +98,90 @@ struct RequestPolicyTests {
         #expect(transport.bodies.allSatisfy { $0 == transport.bodies.first && !$0.isEmpty })
     }
 
+    /// #1037: the first attempt's connection may be one to a draining
+    /// instance, which URLSession's pool keeps handing back. The retry goes
+    /// through a fresh connection pool, the stale one is closed, and later
+    /// requests use the fresh one.
+    @Test("a retry goes through a new connection pool, the stale one is closed, and later requests use the new one")
+    func retryOnNewConnection() async throws {
+        let hang = Hang()
+        defer { hang.release() }
+        let connections = FakeConnections([
+            DroppingTransport(drops: 1, hang: hang, answer: .json(status: .ok, Fixtures.claimedDevice)),
+            DroppingTransport(drops: 0, hang: hang, answer: .json(status: .ok, Fixtures.claimedDevice)),
+        ])
+        let clock = VirtualClock()
+        let client = APIClientFactory.makeClient(
+            baseURL: Self.baseURL, accessToken: { "token" }, connections: connections.pool, sleep: clock.sleep
+        )
+        let call = Task { try await client.claimDevice(body: .json(Self.claimBody)) }
+
+        await Self.dropAttempt(1, hang: hang, clock: clock)
+        #expect(try await call.value.ok.body.json.id == "meatgeek3")
+
+        #expect(connections.transports[0].sent == ["claimDevice"])
+        #expect(connections.transports[1].sent == ["claimDevice"])
+        #expect(connections.opened == 2)
+        #expect(connections.closed == [0])
+
+        _ = try await client.claimDevice(body: .json(Self.claimBody))
+
+        #expect(connections.transports[1].sent == ["claimDevice", "claimDevice"])
+        #expect(connections.opened == 2)
+        #expect(connections.closed == [0])
+    }
+
+    @Test("concurrent requests stuck on one stale connection replace it once")
+    func staleConnectionReplacedOnce() async throws {
+        let hang = Hang()
+        defer { hang.release() }
+        let connections = FakeConnections([
+            DroppingTransport(drops: 2, hang: hang, answer: .json(status: .ok, Fixtures.deviceList)),
+            DroppingTransport(drops: 0, hang: hang, answer: .json(status: .ok, Fixtures.deviceList)),
+        ])
+        let clock = VirtualClock()
+        let client = APIClientFactory.makeClient(
+            baseURL: Self.baseURL, accessToken: { "token" }, connections: connections.pool, sleep: clock.sleep
+        )
+        let first = Task { try await client.getDevices() }
+        let second = Task { try await client.getDevices() }
+
+        await until("both attempts waiting on their time limits") {
+            hang.waiting == 2 && clock.pending == [RequestPolicy.timeLimit, RequestPolicy.timeLimit]
+        }
+        clock.advance(by: RequestPolicy.timeLimit)
+        _ = try await first.value
+        _ = try await second.value
+
+        #expect(connections.transports[1].sent == ["getDevices", "getDevices"])
+        #expect(connections.opened == 2)
+        #expect(connections.closed == [0])
+    }
+
+    @Test("the app's pool: each connection is its own URLSession, and a replaced one is invalidated")
+    func urlSessionPool() async {
+        let sessions = Sessions()
+        let pool = ConnectionPool.urlSession { sessions.make() }
+
+        let first = pool.current
+        pool.replace(first)
+        pool.replace(first)
+
+        #expect(sessions.made == 2)
+        await until("the first session is invalidated") { sessions.invalidated == [0] }
+    }
+
+    @Test("the app's client goes through URLSession pools; a test's transport is the same whatever replaces it")
+    func defaultPools() {
+        let fake = DroppingTransport(drops: 0, hang: Hang(), answer: .init(status: .ok, body: nil))
+        let fixed = ConnectionPool.fixed(fake)
+        fixed.replace(fixed.current)
+        #expect(fixed.current.transport as? DroppingTransport === fake)
+        let app = APIClientFactory.connections(for: nil)
+        #expect(String(describing: type(of: app.current.transport)) == "URLSessionTransport")
+        #expect(APIClientFactory.connections(for: fake).current.transport as? DroppingTransport === fake)
+    }
+
     @Test("a POST the API does not make idempotent is sent once, then fails with the app's normal error")
     func negotiateNotRetried() async {
         let hang = Hang()
@@ -232,6 +316,64 @@ final class DroppingTransport: ClientTransport, @unchecked Sendable {
         var headers = HTTPFields()
         if let contentType = answer.contentType { headers[.contentType] = contentType }
         return (HTTPResponse(status: answer.status, headerFields: headers), answer.body.map { HTTPBody($0) })
+    }
+}
+
+/// #1037: a `ConnectionPool` whose n-th connection is `transports[n]`.
+/// Records how many it opened and which it closed.
+final class FakeConnections: @unchecked Sendable {
+    let transports: [DroppingTransport]
+    private let lock = NSLock()
+    private var openedCount = 0
+    private var closedIndices: [Int] = []
+
+    init(_ transports: [DroppingTransport]) {
+        self.transports = transports
+    }
+
+    var opened: Int { lock.withLock { openedCount } }
+    var closed: [Int] { lock.withLock { closedIndices } }
+
+    lazy var pool = ConnectionPool { [self] in
+        let index = lock.withLock {
+            openedCount += 1
+            return openedCount - 1
+        }
+        return ConnectionPool.Connection(transport: transports[index]) { [self] in
+            lock.withLock { closedIndices.append(index) }
+        }
+    }
+}
+
+/// Makes the URLSessions of `ConnectionPool.urlSession`, each with a
+/// delegate that records when it is invalidated.
+final class Sessions: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+    private var ended: [Int] = []
+
+    var made: Int { lock.withLock { count } }
+    var invalidated: [Int] { lock.withLock { ended } }
+
+    func make() -> URLSession {
+        let index = lock.withLock {
+            count += 1
+            return count - 1
+        }
+        let delegate = InvalidationDelegate { [self] in lock.withLock { ended.append(index) } }
+        return URLSession(configuration: .ephemeral, delegate: delegate, delegateQueue: nil)
+    }
+}
+
+private final class InvalidationDelegate: NSObject, URLSessionDelegate, @unchecked Sendable {
+    let invalidated: @Sendable () -> Void
+
+    init(invalidated: @escaping @Sendable () -> Void) {
+        self.invalidated = invalidated
+    }
+
+    func urlSession(_ session: URLSession, didBecomeInvalidWithError error: (any Error)?) {
+        invalidated()
     }
 }
 
