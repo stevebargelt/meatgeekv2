@@ -270,7 +270,7 @@ describe('rename a device', () => {
     expect(patch?.body).toEqual({ name: 'Big Smoke' });
   });
 
-  it('shows the server message inline on 409', async () => {
+  it('shows the name conflict inline on 409', async () => {
     signIn();
     fakeApi([BRISKET], req =>
       req.method === 'PATCH'
@@ -289,8 +289,10 @@ describe('rename a device', () => {
       .getByRole('form', { name: 'Rename Brisket Box' })
       .closest('tr') as HTMLElement;
     const alert = await within(row).findByRole('alert');
-    expect(alert.textContent).toContain('You already have a device with this name.');
+    expect(alert.textContent).toContain('You already have a device with that name.');
     expect(alert.textContent).toContain('req-dup');
+    // The form stays open, ready to save again.
+    expect(within(row).getByRole('button', { name: 'Save' }).hasAttribute('disabled')).toBe(false);
   });
 
   it('says the device was not found on 404 and refreshes the list', async () => {
@@ -301,8 +303,9 @@ describe('rename a device', () => {
       if (cooks) return cooks;
       if (req.method === 'PATCH') {
         devices = [];
+        // As the real route (deviceNotFound in devices-http.ts).
         return jsonResponse(404, {
-          error: 'DEVICE_NOT_FOUND',
+          error: 'NOT_FOUND',
           message: 'Device not found',
           requestId: 'req-404',
         });
@@ -316,5 +319,22 @@ describe('rename a device', () => {
     expect(await screen.findByText(/meatgeek3 was not found/)).toBeTruthy();
     expect(await screen.findByText(/You have no devices yet/)).toBeTruthy();
     expect(deviceCalls(requests).map(r => r.method)).toEqual(['GET', 'PATCH', 'GET']);
+  });
+
+  it('closes the rename form on 404, even while the list still shows the device', async () => {
+    signIn();
+    const { requests } = fakeApi([BRISKET], req =>
+      req.method === 'PATCH'
+        ? jsonResponse(404, { error: 'NOT_FOUND', message: 'Device not found' })
+        : undefined
+    );
+    renderApp();
+
+    await rename('Gone');
+
+    expect(await screen.findByText(/meatgeek3 was not found/)).toBeTruthy();
+    await waitFor(() => expect(deviceCalls(requests)).toHaveLength(3));
+    expect(screen.queryByRole('form', { name: 'Rename Brisket Box' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Rename' })).toBeTruthy();
   });
 });

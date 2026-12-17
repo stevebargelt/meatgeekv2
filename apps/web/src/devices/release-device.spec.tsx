@@ -4,16 +4,16 @@ import {
   BRISKET_BOX,
   OFFSET,
   apiPath,
+  deferred,
   errorResponse,
   installFetch,
   jsonResponse,
   type RecordedRequest,
 } from '../test/fakes';
 import { renderPages } from '../test/render';
-import { RELEASE_MESSAGES } from './device-row';
 
 /** Two devices; `release` answers each DELETE /devices/{id}. */
-function fakeApi(release: (req: RecordedRequest) => Response) {
+function fakeApi(release: (req: RecordedRequest) => Response | Promise<Response>) {
   return installFetch(req => {
     const path = apiPath(req);
     if (req.method === 'DELETE') return release(req);
@@ -82,28 +82,56 @@ describe('release a device', () => {
 
     const row = await rowOf('Brisket Box');
     const alert = await within(row).findByRole('alert');
-    expect(alert.textContent).toContain(RELEASE_MESSAGES.cookActive);
+    expect(alert.textContent).toContain('Stop the active cook on this device before releasing it.');
     expect(alert.textContent).toContain('req-409');
     expect(screen.queryByRole('group', { name: /^Confirm release/ })).toBeNull();
     expect(within(row).getByRole('button', { name: 'Release' })).toBeTruthy();
   });
 
-  it('on 503 says to try again, and a second try can succeed', async () => {
+  it('on 503 DEVICE_TWIN_UPDATE_FAILED says it is still yours, and Retry resends the release (#1049)', async () => {
     let answers = 0;
+    const retried = deferred<Response>();
     const { requests } = fakeApi(() =>
       answers++ === 0
         ? errorResponse(503, 'DEVICE_TWIN_UPDATE_FAILED', 'The device twin could not be patched.')
-        : new Response(null, { status: 204 })
+        : retried.promise
     );
     renderPages('/');
 
     await releaseBrisket();
     const alert = await within(await rowOf('Brisket Box')).findByRole('alert');
-    expect(alert.textContent).toContain(RELEASE_MESSAGES.busy);
+    expect(alert.textContent).toContain(
+      'MeatGeek could not reach the device, so it is still yours. Retry to release it.'
+    );
+    expect(alert.textContent).toContain('req-503');
+    expect(screen.queryByRole('group', { name: /^Confirm release/ })).toBeNull();
+
+    await userEvent.click(within(alert).getByRole('button', { name: 'Retry' }));
+    // While the retry is in flight its button says so and cannot be pressed again; no confirm step.
+    expect(within(alert).getByRole('button', { name: 'Retrying…' }).hasAttribute('disabled')).toBe(
+      true
+    );
+    expect(screen.queryByRole('group', { name: /^Confirm release/ })).toBeNull();
+    retried.resolve(new Response(null, { status: 204 }));
+    await waitFor(() => expect(screen.queryByText('Brisket Box')).toBeNull());
+    expect(deletes(requests).map(r => apiPath(r))).toEqual([
+      `/devices/${BRISKET_BOX.id}`,
+      `/devices/${BRISKET_BOX.id}`,
+    ]);
+  });
+
+  it('on a 503 with no code shows the server message, not "busy" (#1049)', async () => {
+    fakeApi(() => jsonResponse(503, { message: 'Service Unavailable', requestId: 'req-gw' }));
+    renderPages('/');
 
     await releaseBrisket();
-    await waitFor(() => expect(screen.queryByText('Brisket Box')).toBeNull());
-    expect(deletes(requests)).toHaveLength(2);
+
+    const row = await rowOf('Brisket Box');
+    const alert = await within(row).findByRole('alert');
+    expect(alert.textContent).toContain('Service Unavailable');
+    expect(alert.textContent).toContain('req-gw');
+    expect(alert.textContent).not.toMatch(/busy/);
+    expect(within(row).queryByRole('button', { name: 'Retry' })).toBeNull();
   });
 
   it('on 404 says the device was not found and re-reads the list', async () => {

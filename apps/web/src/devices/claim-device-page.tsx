@@ -3,7 +3,8 @@ import { flushSync } from 'react-dom';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useApi } from '../api/api-context';
 import type { ClaimDeviceRequest } from '../api/client';
-import { problemFromError, problemFromResponse, type ApiProblem } from '../api/problem';
+import { callApi } from '../api/outcome';
+import type { ApiProblem } from '../api/problem';
 import { ProblemMessage } from '../api/problem-message';
 import { Field, type FieldControl } from '../app/field';
 import {
@@ -12,15 +13,6 @@ import {
   type ClaimDeviceInput,
   type FieldErrors,
 } from './validation';
-
-/** What each refusal of POST /devices/claim says. Every 403 is the same, as the API intends. */
-export const CLAIM_MESSAGES = {
-  refused:
-    "That code doesn't match this device, or it has expired or been used. " +
-    'Run the setup command on the device again to get a fresh code.',
-  conflict: 'You already have a device with that name.',
-  busy: 'The device service is busy — try again.',
-} as const;
 
 /**
  * `/devices/claim[?deviceId=<id>]`: claim a device with the code it shows
@@ -40,6 +32,9 @@ export function ClaimDevicePage() {
   }));
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const [problem, setProblem] = useState<ApiProblem | null>(null);
+  // The claim that could not tell the Device (503 DEVICE_TWIN_UPDATE_FAILED):
+  // Retry resends it as it was, which is safe (ADR-0011, HAR-136).
+  const [retryBody, setRetryBody] = useState<ClaimDeviceRequest | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
   // Formatting the code moves characters, so the caret is put back after the
@@ -78,24 +73,24 @@ export function ClaimDevicePage() {
     };
     const location = input.location.trim();
     if (location !== '') body.location = location;
+    await send(body as ClaimDeviceRequest);
+  }
 
+  /** POST /devices/claim; the refusal's words are the API outcome's. */
+  async function send(body: ClaimDeviceRequest) {
     setSubmitting(true);
-    try {
-      const { data, error, response } = await api.POST('/devices/claim', {
-        body: body as ClaimDeviceRequest,
-      });
-      if (data !== undefined) {
-        // Committed before the page goes, so the field is blank even then.
-        flushSync(() => setInput(current => ({ ...current, claimCode: '' })));
-        navigate('/');
-        return;
-      }
-      setProblem(claimProblem(problemFromResponse(error, response)));
-    } catch (err) {
-      setProblem(problemFromError(err));
-    } finally {
-      setSubmitting(false);
+    const outcome = await callApi(() => api.POST('/devices/claim', { body }), {
+      action: 'claimDevice',
+    });
+    setSubmitting(false);
+    if (outcome.ok) {
+      // Committed before the page goes, so the field is blank even then.
+      flushSync(() => setInput(current => ({ ...current, claimCode: '' })));
+      navigate('/');
+      return;
     }
+    setProblem(outcome.problem);
+    setRetryBody(outcome.problem.refusal?.kind === 'deviceTwinFailed' ? body : null);
   }
 
   const field = (key: keyof ClaimDeviceInput, control: FieldControl) => ({
@@ -147,7 +142,18 @@ export function ClaimDevicePage() {
         >
           {control => <input {...field('location', control)} onChange={set('location')} />}
         </Field>
-        {problem && <ProblemMessage problem={problem} />}
+        {problem && retryBody ? (
+          <div className="notice" role="alert">
+            <p>
+              <ProblemMessage variant="inline" problem={problem} />
+            </p>
+            <button type="button" disabled={submitting} onClick={() => void send(retryBody)}>
+              {submitting ? 'Retrying…' : 'Retry'}
+            </button>
+          </div>
+        ) : (
+          problem && <ProblemMessage problem={problem} />
+        )}
         <div className="actions">
           <button type="submit" disabled={submitting}>
             {submitting ? 'Claiming…' : 'Claim device'}
@@ -157,12 +163,4 @@ export function ClaimDevicePage() {
       </form>
     </section>
   );
-}
-
-/** The message for a refused claim; a 400 or anything unexpected keeps the API's. */
-function claimProblem(problem: ApiProblem): ApiProblem {
-  if (problem.status === 403) return { ...problem, message: CLAIM_MESSAGES.refused };
-  if (problem.status === 409) return { ...problem, message: CLAIM_MESSAGES.conflict };
-  if (problem.status === 503) return { ...problem, message: CLAIM_MESSAGES.busy };
-  return problem;
 }
