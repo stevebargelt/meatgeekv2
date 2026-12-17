@@ -718,6 +718,11 @@ jobs:
         # commit's staged build (#917). Fake gh and vercel, no network.
         run: bash tools/vercel/promote-web.test.sh
 
+      - name: Web staging host
+        # tools/vercel/stage-alias.sh: web-acceptance proves the staged build
+        # it points the staging host at (#917). Fake gh and vercel, no network.
+        run: bash tools/vercel/stage-alias.test.sh
+
   workflow-lint:
     runs-on: ubuntu-latest
     timeout-minutes: 5

@@ -8,6 +8,7 @@ name: Deploy Dev App
 #            deploy          publish the API
 #            acceptance      `nx run api:acceptance` against it
 #            web-acceptance  the live browser proof against the production web app
+#                            (with WEB_PROMOTION, this commit's staged build: #917)
 #
 # After the infra apply, so a commit's infrastructure (the Easy Auth caller list
 # among it) is in place before its API is tested. The live iOS proof is
@@ -30,6 +31,7 @@ permissions:
   contents: read
   id-token: write
   actions: read
+  statuses: read # web-staged, with WEB_PROMOTION (tools/vercel/stage-alias.sh)
 
 env:
   NODE_VERSION: '24'
@@ -37,6 +39,10 @@ env:
   COREPACK_ENABLE_DOWNLOAD_PROMPT: '0'
   # Same Core Tools pin as app-deploy-prod.yml.
   FUNC_CORE_TOOLS_VERSION: '4.12.1'
+  # #917, prod by promotion: with WEB_PROMOTION, web-acceptance proves this
+  # commit's staged build on the staging host, not production.
+  WEB_PROMOTION: ${{ vars.WEB_PROMOTION == 'true' }}
+  STAGING_HOST: meatgeekv2-web-staging.vercel.app
 
 # One dev deploy at a time; never cancel a publish half way. GitHub keeps only
 # the newest pending run in the group, which is the one worth deploying.
@@ -544,7 +550,9 @@ jobs:
       group: acceptance-user-totp
       cancel-in-progress: false
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # 30 for the proof, plus up to 15 for the staging wait with WEB_PROMOTION
+    # (tools/vercel/stage-alias.sh, #917).
+    timeout-minutes: 45
     environment: development
     steps:
       # Full history: the proof's build check asks `git merge-base
@@ -699,6 +707,26 @@ jobs:
             exit 1
           fi
 
+      # #917, prod by promotion: with WEB_PROMOTION, production moves only by
+      # promoting a proven commit's staged build, so the proof runs on that
+      # build. tools/vercel/stage-alias.sh waits for this commit's web-staged
+      # (web-deploy-prod.yml) and points the staging host, a CORS origin of
+      # the dev API and a sign-in redirect URI, at it. Inside this job's
+      # acceptance-user-totp group, so no other run moves the host meanwhile.
+      # The Vercel secrets are the development environment's (owner setup:
+      # docs/development/ci-cd.md, "Prod web by promotion").
+      - name: Point the staging host at this commit's staged build
+        if: env.WEB_PROMOTION == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ needs.deploy.outputs.sha }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+        # STAGING_HOST comes from the workflow env, so the alias and
+        # WEB_BASE_URL below name one host.
+        run: bash tools/vercel/stage-alias.sh "$SHA"
+
       # HAR-139: simdevice runs in DPS mode as the web device, with the state
       # dir the step above made; the runner hands it no credential. The
       # password and TOTP secret are repository secrets, which GitHub masks.
@@ -709,7 +737,13 @@ jobs:
       # the run summary.
       - name: Run the live browser proof
         env:
-          WEB_BASE_URL: https://meatgeekv2-web.vercel.app
+          WEB_BASE_URL: ${{ env.WEB_PROMOTION == 'true' && format('https://{0}', env.STAGING_HOST) || 'https://meatgeekv2-web.vercel.app' }}
+          # The staging host serves exactly this commit's staged build, so the
+          # proof accepts no other (apps/web-e2e/live/helpers.ts acceptedBuilds).
+          WEB_STAGED_BUILD: ${{ env.WEB_PROMOTION }}
+          # Sent to the web app's own origin only (apps/web-e2e/live/helpers.ts):
+          # the staging host is behind Vercel's Deployment Protection.
+          VERCEL_AUTOMATION_BYPASS_SECRET: ${{ env.WEB_PROMOTION == 'true' && secrets.VERCEL_AUTOMATION_BYPASS_SECRET || '' }}
           ACCEPTANCE_API_BASE_URL: https://${{ needs.deploy.outputs.hostname }}/api
           EXPECTED_WEB_SHA: ${{ needs.deploy.outputs.sha }}
           ACCEPTANCE_USER_UPN: ${{ vars.ACCEPTANCE_USER_UPN }}
@@ -733,10 +767,15 @@ jobs:
         run: |
           set -euo pipefail
           LOG="$RUNNER_TEMP/web-acceptance.log"
+          if [ "$WEB_PROMOTION" = true ]; then
+            where="staged web build" url="https://$STAGING_HOST"
+          else
+            where="production web app" url="https://meatgeekv2-web.vercel.app"
+          fi
           {
-            echo "## Live browser proof — production web app"
+            echo "## Live browser proof — $where"
             echo
-            echo "Commit \`$SHA\`, https://meatgeekv2-web.vercel.app"
+            echo "Commit \`$SHA\`, $url"
             echo
             if [ -s "$LOG" ]; then
               echo '```'
@@ -754,7 +793,8 @@ jobs:
 
       # Leak check over the raw proof output (before GitHub's masking) and every
       # sign-in diagnostic: connection-string keys, password, TOTP secret and
-      # codes, claim codes, PEM keys. Prints line numbers only, and deletes any
+      # codes, claim codes, PEM keys, and with WEB_PROMOTION the Vercel bypass
+      # secret (#917). Prints line numbers only, and deletes any
       # diagnostic with a finding before the upload. Exit 0 clean, 1 finding
       # (handled), 2 could not finish; the upload needs `checked`.
       - name: Check the proof's output and sign-in diagnostics for leaked secrets
@@ -763,6 +803,7 @@ jobs:
         env:
           ACCEPTANCE_USER_PASSWORD: ${{ secrets.ACCEPTANCE_USER_PASSWORD }}
           ACCEPTANCE_USER_TOTP_SECRET: ${{ secrets.ACCEPTANCE_USER_TOTP_SECRET }}
+          VERCEL_AUTOMATION_BYPASS_SECRET: ${{ env.WEB_PROMOTION == 'true' && secrets.VERCEL_AUTOMATION_BYPASS_SECRET || '' }}
         run: |
           set -euo pipefail
           rc=0
