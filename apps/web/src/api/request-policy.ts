@@ -14,6 +14,21 @@
  * answer, and a fetch that fails fast (offline, a refused connection) or that
  * the caller aborted is thrown as it came: the screens decide what to do with
  * those (#872's catch-up reads do not retry a network failure).
+ *
+ * #1043: the resend must not ride the first attempt's connection. Aborting an
+ * attempt resets only its HTTP/2 stream, and the browser would send the resend
+ * on the same pooled connection, to the same stopping instance, which does not
+ * answer it either. `fetch` has no option that asks for a new connection, but
+ * Chromium and Firefox keep requests with credentials and requests without in
+ * separate connection pools (Chromium keys its pools on privacy mode, Firefox
+ * on its anonymous flag). The first attempt goes without credentials (the
+ * default `same-origin`, to the API's other origin), so the resend is sent with
+ * `credentials: 'include'`. The API authenticates by bearer token and sets no
+ * cookie, so the resend carries nothing more; its CORS answers
+ * `Access-Control-Allow-Credentials: true` for its listed origins
+ * (`supportCredentials` in apps/infrastructure/modules/functions/main.tf).
+ * Safari's pooling is not documented: there the resend may still share the
+ * connection, as it did before.
  */
 
 /** Each attempt's time limit. */
@@ -21,6 +36,9 @@ export const REQUEST_TIME_LIMIT_MS = 20_000;
 
 /** How many more times a request that is safe to repeat is sent. */
 export const RETRIES_WHEN_SAFE = 1;
+
+/** What the resend changes so the browser sends it on a new connection (#1043). */
+const RESEND_CREDENTIALS: RequestCredentials = 'include';
 
 const SAFE_METHODS: ReadonlySet<string> = new Set(['GET', 'HEAD', 'OPTIONS', 'PUT', 'DELETE']);
 
@@ -75,7 +93,7 @@ export function boundedFetch(
     const send = options.fetch ?? ((input, init) => globalThis.fetch(input, init));
     const attempts = 1 + (isSafeToRepeat(request) ? RETRIES_WHEN_SAFE : 0);
     for (let attempt = 1; ; attempt++) {
-      const outcome = await attemptOnce(send, request);
+      const outcome = await attemptOnce(send, request, attempt > 1);
       if (outcome.kind === 'answer') {
         return outcome.response;
       }
@@ -97,7 +115,8 @@ type Outcome =
 
 async function attemptOnce(
   send: (input: Request, init?: RequestInit) => Promise<Response>,
-  request: Request
+  request: Request,
+  isResend: boolean
 ): Promise<Outcome> {
   const controller = new AbortController();
   // The race settles on the abort even if the fetch ignores its signal. It
@@ -119,10 +138,10 @@ async function attemptOnce(
       onCallerAbort();
     }
     // Each attempt sends its own copy, so a body can be sent twice.
-    const response = await Promise.race([
-      send(request.clone(), { signal: controller.signal }),
-      aborted,
-    ]);
+    const init: RequestInit = isResend
+      ? { signal: controller.signal, credentials: RESEND_CREDENTIALS }
+      : { signal: controller.signal };
+    const response = await Promise.race([send(request.clone(), init), aborted]);
     return { kind: 'answer', response };
   } catch (error) {
     return timedOut ? { kind: 'timedOut' } : { kind: 'failed', error };
