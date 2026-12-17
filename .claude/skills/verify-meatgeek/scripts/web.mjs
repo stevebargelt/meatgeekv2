@@ -61,7 +61,11 @@ const log = line => {
   appendFileSync(resolve(evidenceDir, 'steps.log'), `${new Date().toISOString()} ${line}\n`);
 };
 
-const config = await (await fetch(`${base}/config.json`)).json();
+// A Vercel preview sits behind Deployment Protection: run web.mjs under with-vercel-bypass,
+// and the bypass header goes to the preview's own origin only, never to the API or sign-in.
+const bypass = process.env.VERCEL_AUTOMATION_BYPASS_SECRET;
+const bypassHeaders = bypass ? { 'x-vercel-protection-bypass': bypass } : {};
+const config = await (await fetch(`${base}/config.json`, { headers: bypassHeaders })).json();
 const verifySh = resolve(repo, '.claude/skills/verify-meatgeek/scripts/verify.sh');
 const fetchToken = () => execFileSync(verifySh, ['token'], { encoding: 'utf8' }).trim();
 let accessToken = fetchToken();
@@ -211,6 +215,11 @@ async function signInStandIn(route) {
 const browser = await chromium.launch({ headless: !flag('--headed') });
 const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
 await context.route(`${LOGIN}/**`, signInStandIn);
+if (bypass) {
+  await context.route(`${new URL(base).origin}/**`, route =>
+    route.continue({ headers: { ...route.request().headers(), ...bypassHeaders } })
+  );
+}
 const page = await context.newPage();
 const consoleErrors = [];
 page.on('console', m => m.type() === 'error' && consoleErrors.push(m.text()));
@@ -247,6 +256,14 @@ const api = async (method, path, body) => {
 let failed = false;
 try {
   step(`open ${base} as ${user.upn}`);
+  if (bypass) {
+    // The redirect back from sign-in is a navigation the route above does not reach, so
+    // Vercel's bypass cookie covers the session; then open the bare URL, which no shot names.
+    const setCookie = new URL(base);
+    setCookie.searchParams.set('x-vercel-protection-bypass', bypass);
+    setCookie.searchParams.set('x-vercel-set-bypass-cookie', 'true');
+    await page.goto(setCookie.href);
+  }
   await page.goto(base);
   await page.getByRole('heading', { name: 'Sign in to MeatGeek' }).waitFor();
   await page.getByRole('button', { name: 'Sign in' }).click();
