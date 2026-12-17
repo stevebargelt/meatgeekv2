@@ -39,7 +39,9 @@
  *       outside promote-infra (the greenfield apply is the operator's out-of-band
  *       MG-24 acceptance step, behind the azurerm remote-state backend).
  *       promote-infra (#917, behind INFRA_PROMOTION) is infra-promotion-wiring.spec.ts's.
- *     - concurrency.cancel-in-progress === false (never cancel an in-flight run).
+ *     - deploy-infra and promote-infra share the job-level concurrency group
+ *       infra-deploy-prod-production (cancel-in-progress false); the workflow
+ *       has none, so a run whose jobs all skip never cancels a pending run (#917).
  *     - a credential guard derives has_creds from the OIDC identity vars
  *       (AZURE_CLIENT_ID / AZURE_TENANT_ID / AZURE_SUBSCRIPTION_ID), NOT the
  *       retired long-lived AZURE_CREDENTIALS_PROD service-principal secret.
@@ -471,7 +473,16 @@ describe('MG-21: prod deploy split (corrective / Option A)', () => {
     });
 
     it('never cancels an in-flight infra run', () => {
-      expect(full.concurrency?.['cancel-in-progress']).toBe(false);
+      // Job-level, as in app-deploy-prod.yml: every Agent promote run starts
+      // this workflow (#917), and a workflow-level group would let a run whose
+      // jobs all skip cancel a pending plan or apply.
+      expect(full.concurrency).toBeUndefined();
+      for (const job of [deployInfra, full.jobs?.['promote-infra']]) {
+        expect(job?.concurrency).toEqual({
+          group: 'infra-deploy-prod-production',
+          'cancel-in-progress': false,
+        });
+      }
     });
 
     it('plan authenticates via the OIDC PLAN/read identity (AZURE_CLIENT_ID), not the app-deployment identity', () => {

@@ -40,9 +40,11 @@ on:
 # docs/adr/0016-one-azure-identity-per-github-environment.md.
 permissions: {}
 
-concurrency:
-  group: infra-deploy-prod-production
-  cancel-in-progress: false
+# No workflow-level concurrency: a group keeps one pending run, and every Agent
+# promote run (hourly, and on each issue comment) starts this workflow, so a
+# run whose jobs all skip would cancel a pending run's plan or apply. The two
+# jobs that touch prod state share a job-level group instead; a skipped job
+# never enters it.
 
 jobs:
   guard:
@@ -75,6 +77,9 @@ jobs:
     if: needs.guard.outputs.has_creds == 'true'
     runs-on: ubuntu-latest
     environment: production
+    concurrency:
+      group: infra-deploy-prod-production
+      cancel-in-progress: false
     permissions:
       id-token: write
       contents: read
@@ -159,6 +164,9 @@ jobs:
     # bounds dev's) must exist. This repo does not create it; without it the
     # login below fails closed rather than applying.
     environment: production
+    concurrency:
+      group: infra-deploy-prod-production
+      cancel-in-progress: false
     permissions:
       id-token: write
       contents: read
@@ -204,18 +212,21 @@ jobs:
             -backend-config="storage_account_name=$STATE_ACCOUNT"
 
       # Empty prod state means prod was never applied: the first apply creates
-      # the whole stack, and is the operator's (the dispatch path above).
+      # the whole stack, and is the operator's (the dispatch path above). Only
+      # empty state holds the commit (outputs.empty); state that cannot be read
+      # fails the run without holding it, so the next promote run retries.
       - name: Refuse a greenfield prod (first apply is the operator's)
         id: existing
         run: |
           cd apps/infrastructure
           ERR="$(mktemp)"
           if ! ADDRS="$(terraform state list 2>"$ERR")"; then
-            echo "Could not read prod state — failing closed." >&2
+            echo "Could not read prod state — failing closed; the next promote run retries." >&2
             cat "$ERR" >&2
             exit 1
           fi
           if [ -z "$ADDRS" ]; then
+            echo "empty=true" >> "$GITHUB_OUTPUT"
             echo "Prod state holds no resources: the first prod apply is the operator's, never a promotion's." >&2
             exit 1
           fi
@@ -294,29 +305,11 @@ jobs:
               --only-show-errors --output json \
             | scripts/assert-live-host-storage.sh --account-name "$SA"
 
-      # The newest prod-infra on the commit, read by tools/promotion/api-to-promote.sh:
-      # success stops a re-apply and lets the prod API deploy the commit; error
-      # (a gate refused) holds it for the owner; failure lets the next run retry.
-      - name: Record prod-infra
-        if: always()
-        env:
-          GH_TOKEN: ${{ github.token }}
-          OUTCOME: ${{ job.status }}
-          HELD: ${{ steps.existing.outcome == 'failure' || steps.secrets.outcome == 'failure' || steps.guard.outcome == 'failure' }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: |
-          state=failure description="Prod infrastructure apply failed; the next promote run retries"
-          if [ "$OUTCOME" = success ]; then
-            state=success description="Prod infrastructure runs the promoted commit"
-          elif [ "$HELD" = true ]; then
-            state=error description="Held for the owner: a gate refused the prod plan"
-          fi
-          gh api "repos/$GITHUB_REPOSITORY/statuses/$SHA" -f state="$state" -f context=prod-infra \
-            -f target_url="$RUN_URL" -f description="$description" >/dev/null
-          echo "prod-infra $state on \`$SHA\`." >> "$GITHUB_STEP_SUMMARY"
-
+      # Before the status: if the issue cannot be opened, no error status holds
+      # the commit silently; the next promote run plans it again and retries.
       - name: Open or update the held prod apply issue
-        if: always() && (steps.existing.outcome == 'failure' || steps.secrets.outcome == 'failure' || steps.guard.outcome == 'failure')
+        id: held_issue
+        if: always() && (steps.existing.outputs.empty == 'true' || steps.secrets.outcome == 'failure' || steps.guard.outcome == 'failure')
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
@@ -336,3 +329,25 @@ jobs:
           else
             gh issue create --repo "$REPO" --title "$title" --body "$body" --label needs-owner
           fi
+
+      # The newest prod-infra on the commit, read by tools/promotion/api-to-promote.sh:
+      # success stops a re-apply and lets the prod API deploy the commit; error
+      # (a gate refused, and the owner's issue says so) holds it for the owner;
+      # failure lets the next run retry.
+      - name: Record prod-infra
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OUTCOME: ${{ job.status }}
+          HELD: ${{ (steps.existing.outputs.empty == 'true' || steps.secrets.outcome == 'failure' || steps.guard.outcome == 'failure') && steps.held_issue.outcome == 'success' }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          state=failure description="Prod infrastructure apply failed; the next promote run retries"
+          if [ "$OUTCOME" = success ]; then
+            state=success description="Prod infrastructure runs the promoted commit"
+          elif [ "$HELD" = true ]; then
+            state=error description="Held for the owner: a gate refused the prod plan"
+          fi
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$SHA" -f state="$state" -f context=prod-infra \
+            -f target_url="$RUN_URL" -f description="$description" >/dev/null
+          echo "prod-infra $state on \`$SHA\`." >> "$GITHUB_STEP_SUMMARY"

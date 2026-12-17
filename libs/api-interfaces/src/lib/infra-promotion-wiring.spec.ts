@@ -23,6 +23,7 @@ interface Step {
 }
 interface Job {
   if?: string;
+  concurrency?: unknown;
   needs?: string | string[];
   environment?: string;
   permissions?: Record<string, unknown>;
@@ -32,6 +33,7 @@ interface Job {
 }
 interface Workflow {
   on?: Record<string, unknown>;
+  concurrency?: unknown;
   jobs: Record<string, Job>;
 }
 
@@ -112,6 +114,26 @@ describe('infra-deploy-prod.yml: the promoted commit, behind INFRA_PROMOTION (#9
     expect(applies).toHaveLength(1);
   });
 
+  it('only empty prod state holds the commit; state that cannot be read is retried', () => {
+    const run = runOf("Refuse a greenfield prod (first apply is the operator's)")?.run ?? '';
+    const empty = run.indexOf('[ -z "$ADDRS" ]');
+    const marked = run.indexOf('echo "empty=true" >> "$GITHUB_OUTPUT"');
+    expect(empty).toBeGreaterThan(-1);
+    expect(marked).toBeGreaterThan(empty);
+    expect(run.split('empty=true')).toHaveLength(2);
+  });
+
+  it('one job-level concurrency group on the jobs that touch prod state, none on the workflow', () => {
+    // Every Agent promote run starts this workflow; a workflow-level group keeps
+    // one pending run, so a run whose jobs all skip would cancel a pending apply.
+    expect(WF.concurrency).toBeUndefined();
+    const group = { group: 'infra-deploy-prod-production', 'cancel-in-progress': false };
+    expect(JOBS['deploy-infra']?.concurrency).toEqual(group);
+    expect(promote?.concurrency).toEqual(group);
+    expect(resolve?.concurrency).toBeUndefined();
+    expect(JOBS['guard']?.concurrency).toBeUndefined();
+  });
+
   it('never authorizes a destroy: any delete, replace or forget holds the commit for the owner', () => {
     const guard = runOf('Destroy circuit-breaker (fail-closed, on the saved plan)');
     expect(guard?.id).toBe('guard');
@@ -137,8 +159,10 @@ describe('infra-deploy-prod.yml: the promoted commit, behind INFRA_PROMOTION (#9
     const record = runOf('Record prod-infra');
     expect(record?.if).toBe('always()');
     expect(record?.env?.['OUTCOME']).toBe('${{ job.status }}');
+    // Held only when a gate refused and the owner's issue was opened: an
+    // unreadable state or a failed issue is a failure, which the next run retries.
     expect(oneLine(record?.env?.['HELD'])).toBe(
-      "${{ steps.existing.outcome == 'failure' || steps.secrets.outcome == 'failure' || steps.guard.outcome == 'failure' }}"
+      "${{ (steps.existing.outputs.empty == 'true' || steps.secrets.outcome == 'failure' || steps.guard.outcome == 'failure') && steps.held_issue.outcome == 'success' }}"
     );
     expect(record?.run).toContain('state=error');
     expect(promote?.env?.['SHA']).toBe('${{ needs.resolve-promoted.outputs.sha }}');
@@ -150,9 +174,14 @@ describe('infra-deploy-prod.yml: the promoted commit, behind INFRA_PROMOTION (#9
 
   it('a held apply opens or updates one needs-owner issue', () => {
     const issue = runOf('Open or update the held prod apply issue');
+    expect(issue?.id).toBe('held_issue');
     expect(oneLine(issue?.if)).toBe(
-      "always() && (steps.existing.outcome == 'failure' || steps.secrets.outcome == 'failure' || steps.guard.outcome == 'failure')"
+      "always() && (steps.existing.outputs.empty == 'true' || steps.secrets.outcome == 'failure' || steps.guard.outcome == 'failure')"
     );
+    // The issue comes first, so a status of error always has its issue.
+    const issueAt = steps.findIndex(s => s.id === 'held_issue');
+    expect(issueAt).toBeGreaterThan(-1);
+    expect(issueAt).toBeLessThan(steps.findIndex(s => s.name === 'Record prod-infra'));
     expect(issue?.run).toContain('--label needs-owner');
     expect(promote?.permissions?.['issues']).toBe('write');
   });
