@@ -32,3 +32,50 @@ describe('ProblemMessage', () => {
     expect(screen.getByRole('alert').textContent).toBe('Network down.');
   });
 });
+
+describe('ProblemMessage: block and inline', () => {
+  const plain = { message: 'Something broke.', traceId: TRACE_ID };
+  const redirecting = {
+    message: 'Your session needs you to sign in again. Redirecting to Microsoft…',
+    redirecting: true as const,
+  };
+
+  it('block: a plain Problem is an alert of its own', () => {
+    const { container } = render(<ProblemMessage variant="block" problem={plain} />);
+
+    const alert = screen.getByRole('alert');
+    expect(alert.tagName).toBe('DIV');
+    expect(alert.className).toBe('problem');
+    expect(alert.textContent).toBe(`Something broke. Trace ID: ${TRACE_ID}`);
+    expect(container.textContent).toBe(alert.textContent);
+  });
+
+  it('inline: a plain Problem is a span in the row, adding no alert of its own', () => {
+    const { container } = render(<ProblemMessage variant="inline" problem={plain} />);
+
+    expect(screen.queryByRole('alert')).toBeNull();
+    const span = container.firstElementChild;
+    expect(span?.tagName).toBe('SPAN');
+    expect(span?.className).toBe('problem');
+    expect(span?.textContent).toBe(`Something broke. Trace ID: ${TRACE_ID}`);
+  });
+
+  it.each(['block', 'inline'] as const)(
+    '%s: a redirecting Problem is a quiet status, never the error text',
+    variant => {
+      const { container } = render(<ProblemMessage variant={variant} problem={redirecting} />);
+
+      const status = screen.getByRole('status');
+      expect(status.tagName).toBe(variant === 'block' ? 'P' : 'SPAN');
+      expect(status.className).toBe('muted');
+      expect(container.textContent).toBe('Signing you in again…');
+      expect(screen.queryByRole('alert')).toBeNull();
+    }
+  );
+
+  it('is block when no variant is given', () => {
+    render(<ProblemMessage problem={plain} />);
+
+    expect(screen.getByRole('alert').tagName).toBe('DIV');
+  });
+});

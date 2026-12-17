@@ -1,4 +1,5 @@
 import { InteractionRedirectError } from '../auth/token';
+import type { Refusal } from './outcome';
 
 /**
  * What the UI shows when a call fails. The API's error bodies are flat,
@@ -18,6 +19,8 @@ export interface ApiProblem {
   requestId?: string;
   /** The call stopped because the page is leaving for sign-in: not a failure to show. */
   redirecting?: true;
+  /** The API refused for a reason the UI acts on (./outcome classifies it). */
+  refusal?: Refusal;
 }
 
 /** Builds an ApiProblem from an openapi-fetch `error` body and its response. */

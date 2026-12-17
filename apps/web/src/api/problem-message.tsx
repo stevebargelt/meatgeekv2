@@ -1,30 +1,43 @@
 import type { ApiProblem } from './problem';
 
 /**
- * An error line with the server's message and, when known, the id a User can
- * quote (the trace id, else the body's request id); or,
- * while the page is leaving for sign-in, a quiet status instead of an error.
+ * The only way to show a Problem: an error with the server's message and,
+ * when known, the id a User can quote (the trace id, else the body's request
+ * id); or, while the page is leaving for sign-in, a quiet status instead of an
+ * error. `block` is an alert of its own. `inline` sits in a row beside a
+ * button, or inside a notice that is already the alert, so it adds no alert
+ * role of its own (a second alert inside one would be announced twice).
  */
-export function ProblemMessage({ problem }: { problem: ApiProblem }) {
+export function ProblemMessage({
+  problem,
+  variant = 'block',
+}: {
+  problem: ApiProblem;
+  variant?: 'block' | 'inline';
+}) {
   if (problem.redirecting) {
-    return (
+    return variant === 'inline' ? (
+      <span className="muted" role="status">
+        Signing you in again…
+      </span>
+    ) : (
       <p className="muted" role="status">
         Signing you in again…
       </p>
     );
   }
-  return (
+  return variant === 'inline' ? (
+    <span className="problem">
+      <ProblemText problem={problem} />
+    </span>
+  ) : (
     <div className="problem" role="alert">
       <ProblemText problem={problem} />
     </div>
   );
 }
 
-/**
- * The message and the id a User can quote alone, for inside a container that
- * is already an alert: the trace id, else the body's request id.
- */
-export function ProblemText({ problem }: { problem: ApiProblem }) {
+function ProblemText({ problem }: { problem: ApiProblem }) {
   return (
     <>
       <span>{problem.message}</span>

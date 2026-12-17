@@ -2,12 +2,21 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, useNavigate } from 'react-router-dom';
 import { ApiProvider } from '../api/api-context';
-import type { ApiClient, Cook, Cut, Device, Milestone } from '../api/client';
+import {
+  createApiClient,
+  type ApiClient,
+  type Cook,
+  type Cut,
+  type Device,
+  type Milestone,
+} from '../api/client';
+import { InteractionRedirectError } from '../auth/token';
 import { AppRoutes } from '../app/app';
 import { HubFactoryProvider } from '../live/hub-context';
 import {
   BRISKET_BOX,
   OFFSET,
+  TEST_CONFIG,
   apiPath,
   createFakeHubs,
   deferred,
@@ -78,6 +87,27 @@ function fakeApi(
       requestId: 'r',
     });
   });
+}
+
+/**
+ * The real client, whose token getter works until `expire()`; after it, every
+ * call stops as it does when MSAL must leave the page to sign in again.
+ */
+function redirectingClient() {
+  let expired = false;
+  const client = createApiClient({
+    baseUrl: TEST_CONFIG.apiBaseUrl,
+    getToken: async () => {
+      if (expired) throw new InteractionRedirectError();
+      return 'test-token';
+    },
+  });
+  return {
+    client,
+    expire: () => {
+      expired = true;
+    },
+  };
 }
 
 function field(label: string): string | null {
@@ -893,6 +923,22 @@ describe('cook detail: Change cuts and Acknowledge a Milestone (#624)', () => {
     await userEvent.click(within(region).getByRole('button', { name: 'Acknowledge wrap' }));
     await waitFor(() => expect(within(region).queryByText(/Failed to fetch/)).toBeNull());
   });
+
+  it('#1048: an expired session on Acknowledge shows "Signing you in again…", not an error', async () => {
+    const { requests } = withRoute(CUT_COOK, 'POST', ackPath, () => jsonResponse(200, CUT_COOK));
+    const session = redirectingClient();
+    renderPages('/cooks/cook-1', { client: session.client });
+    const region = await screen.findByRole('region', { name: 'Cuts' });
+    await within(region).findByRole('button', { name: 'Acknowledge wrap' });
+
+    session.expire();
+    await userEvent.click(within(region).getByRole('button', { name: 'Acknowledge wrap' }));
+
+    expect((await within(region).findByRole('status')).textContent).toBe('Signing you in again…');
+    expect(region.textContent).not.toContain('Redirecting to Microsoft');
+    expect(region.querySelector('.problem')).toBeNull();
+    expect(requests()).toHaveLength(0);
+  });
 });
 
 describe('cook detail: Alarms (#296)', () => {
@@ -947,6 +993,23 @@ describe('cook detail: Alarms (#296)', () => {
     );
     expect(requests.filter(r => apiPath(r) === ackPath)).toHaveLength(1);
     expect(screen.queryByRole('button', { name: 'Acknowledge' })).toBeNull();
+  });
+
+  it('#1048: an expired session on Acknowledge shows "Signing you in again…", not an error', async () => {
+    const { requests } = alarmApi({ ...COOK, alarms: [OPEN] }, () =>
+      jsonResponse(200, { ...COOK, alarms: [{ ...OPEN, acknowledgedAt: ACKNOWLEDGED_AT }] })
+    );
+    const session = redirectingClient();
+    renderPages('/cooks/cook-1', { client: session.client });
+    const alarm = await screen.findByRole('alert', { name: 'Alarm' });
+
+    session.expire();
+    await userEvent.click(within(alarm).getByRole('button', { name: 'Acknowledge' }));
+
+    expect((await within(alarm).findByRole('status')).textContent).toBe('Signing you in again…');
+    expect(alarm.textContent).not.toContain('Redirecting to Microsoft');
+    expect(alarm.querySelector('.problem')).toBeNull();
+    expect(requests.filter(r => apiPath(r) === ackPath)).toHaveLength(0);
   });
 
   it("still offers Acknowledge, naming no temperature, when the Device's unit cannot be read (#649)", async () => {
