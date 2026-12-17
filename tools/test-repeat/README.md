@@ -31,9 +31,12 @@ node tools/test-repeat/test-repeat.mjs run web-e2e --runs 1 --parallel 8 # 8 cop
 
 Every run executes for real: commands call jest, `go test -count=1`,
 playwright, node or bash directly, never an Nx target, so nothing is a cache
-hit. Preparation (generated OpenAPI types for `web`, `nx build web` for the
-Playwright suite, `terraform init`) runs once before the loop; `--skip-prepare`
-skips it.
+hit. Preparation (generated OpenAPI types for each Jest suite whose project
+imports `@meatgeekv2/api-specs`, directly or through another workspace library,
+`nx build web` for the Playwright suite, `terraform init`) runs once before the
+loop; `--skip-prepare` skips it. `libs/api-specs/src/generated/` is not
+committed, so `registry.test.mjs` fails a Jest suite that reaches api-specs
+without the `api-specs:generate-types` prepare step (#1021).
 
 The loop stops at the first failing run and prints:
 

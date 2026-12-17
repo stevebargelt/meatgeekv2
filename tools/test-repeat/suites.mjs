@@ -164,6 +164,10 @@ export const suites = [
     id: 'web-e2e',
     ...JEST_LOAD,
     command: jest('apps/web-e2e/jest.config.ts'),
+    // #1021: live/helpers.test.ts imports LIVE_WINDOW_INTERVALS, typed by the
+    // generated OpenAPI types. registry.test.mjs fails a Jest suite whose
+    // project reaches @meatgeekv2/api-specs without this.
+    prepare: [['npx', 'nx', 'run', 'api-specs:generate-types']],
     paths: ['apps/web-e2e/**', 'libs/api-specs/**', 'libs/live-proofs/**', ...JS_ROOT],
     needs: ['npm'],
     timeoutSec: 600,

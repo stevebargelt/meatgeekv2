@@ -122,6 +122,66 @@ const allowed = (s, name) =>
   Object.hasOwn(s.env ?? {}, name) ||
   Object.hasOwn(s.copyEnv?.(1) ?? {}, name);
 
+// --- #1021: the generated OpenAPI types a Jest suite needs ---------------------
+
+// libs/api-specs/src/generated/ is not committed, and a suite's command calls
+// Jest directly, so nothing generates it unless the suite's prepare does. The
+// workspace packages a project reaches: its own root, plus every
+// `@meatgeekv2/<name>` import (resolved through tsconfig.base.json's paths) in
+// it and, in turn, in each package it reaches.
+const GENERATE_TYPES = 'npx nx run api-specs:generate-types';
+const IMPORT = /['"](@meatgeekv2\/[a-z0-9-]+(?:\/[a-z0-9-]+)?)['"]/g;
+
+function packageRoots() {
+  const { paths } = JSON.parse(
+    readFileSync(path.join(REPO_ROOT, 'tsconfig.base.json'), 'utf8')
+  ).compilerOptions;
+  return new Map(
+    Object.entries(paths).map(([name, [target]]) => [name, target.split('/').slice(0, 2).join('/')])
+  );
+}
+
+function reachedRoots(root, roots = packageRoots(), seen = new Set()) {
+  if (seen.has(root)) return seen;
+  seen.add(root);
+  for (const file of sourceFiles(REPO_ROOT, root)) {
+    if (!/\.(m?js|cjs|tsx?)$/.test(file)) continue;
+    for (const [, name] of readFileSync(path.join(REPO_ROOT, file), 'utf8').matchAll(IMPORT)) {
+      const next = roots.get(name);
+      if (next) reachedRoots(next, roots, seen);
+    }
+  }
+  return seen;
+}
+
+const jestProjectRoot = s => {
+  const config = s.command.find(a => /(^|\/)jest(\..+)?\.config\.ts$/.test(a));
+  return config && path.posix.dirname(config);
+};
+
+test('the import scan sees web-e2e reach api-specs through its own imports', () => {
+  // The case #1021 broke on: helpers.test.ts imports @meatgeekv2/api-specs.
+  assert.ok(reachedRoots('apps/web-e2e').has('libs/api-specs'));
+  assert.ok(reachedRoots('apps/web-e2e').has('libs/live-proofs'));
+  assert.ok(reachedRoots('libs/api-specs').has('libs/api-specs'));
+});
+
+test('every Jest suite whose project reaches api-specs generates its types before the first run', () => {
+  const jestSuites = suites.filter(jestProjectRoot);
+  assert.ok(jestSuites.length >= 6, jestSuites.map(s => s.id).join(', '));
+  const roots = packageRoots();
+  for (const s of jestSuites) {
+    if (!reachedRoots(jestProjectRoot(s), roots).has('libs/api-specs')) continue;
+    assert.ok(
+      (s.prepare ?? []).some(argv => argv.join(' ') === GENERATE_TYPES),
+      `${s.id}: its project reaches @meatgeekv2/api-specs, whose src/generated/ is not committed; ` +
+        `add prepare: [[${GENERATE_TYPES.split(' ')
+          .map(a => `'${a}'`)
+          .join(', ')}]]`
+    );
+  }
+});
+
 test('every suite that runs Terraform turns off its checkpoint call, and so does terraform-tests.sh', () => {
   const tf = suites.filter(s => s.needs.includes('terraform'));
   assert.ok(tf.length >= 3, tf.map(s => s.id).join(', '));
