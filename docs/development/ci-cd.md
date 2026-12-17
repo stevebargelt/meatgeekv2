@@ -388,14 +388,34 @@ When it is switched on, the `prod` environment holds:
 - the secret `PROMOTE_SECRET`, dotenv lines `VERCEL_TOKEN=…`, `VERCEL_ORG_ID=…`, `VERCEL_PROJECT_ID=…` (the
   `vercel-production` values). The script reads only those three.
 
+#### Prod API by promotion (#917)
+
+With the repository variable `API_PROMOTION` set to `true` (and `PROD_DEPLOY_ENABLED`, which still switches prod
+deploys on at all, #221), `app-deploy-prod.yml` no longer deploys `main` after green CI: its `deploy-api` job skips.
+It also runs after every **Agent promote** run instead:
+
+- **Pick.** `resolve-promoted` (no environment, no Azure login) runs `tools/promotion/api-to-promote.sh`. Among
+  `main`'s 30 newest commits it takes the newest whose newest `prod-promoted` status is success (agent-promote.yml
+  records it once `PROMOTE_COMMAND` has moved prod web to that commit), refuses (fails) when that commit's newest
+  `dev-proven` is not success, and prints it unless its newest `prod-api` is already success. Most Agent promote runs
+  promote nothing, and the run ends here.
+- **Deploy.** `promote-api` (environment `production`, the same OIDC app-deployment identity as `deploy-api`)
+  checks out that commit, builds and verifies the Functions package, publishes it to the Function App named by prod's
+  Terraform output, and records `prod-api` (success, or failure so the next Agent promote run retries) on it.
+
+So the prod API runs the commit prod web serves, one dev proved. The promote job itself has no Azure login, which is
+why the API deploy is this workflow and not part of `PROMOTE_COMMAND`. Tests: `tools/promotion/api-to-promote.test.sh`
+(fake `gh`, no network), run by `ci.yml`'s `shellcheck` job; the wiring:
+`libs/api-interfaces/src/lib/api-promotion-wiring.spec.ts`.
+
 ### Prod
 
 Production deployment is **not** in `ci.yml`. It lives in two standalone workflows so infrastructure and the app can be deployed independently:
 
-| Workflow                | Triggers                                                                                                   | What it deploys                                                                                                                                                                                                                              |
-| ----------------------- | ---------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `infra-deploy-prod.yml` | `workflow_dispatch` only (manual / recovery)                                                               | Terraform infrastructure — **plan-only** (`terraform init` binding the prod remote backend + `terraform plan`, **no `apply`**); the prod apply is still the operator's out-of-band step until **MG-25** activates CI-run prod reconciliation |
-| `app-deploy-prod.yml`   | `workflow_run` — after the **CI/CD Pipeline** workflow completes (no push trigger, no `workflow_dispatch`) | Functions API only, via `nx deploy api --functionApp=<prod Function App name>`                                                                                                                                                               |
+| Workflow                | Triggers                                                                                                                                                                                                         | What it deploys                                                                                                                                                                                                                              |
+| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `infra-deploy-prod.yml` | `workflow_dispatch` only (manual / recovery)                                                                                                                                                                     | Terraform infrastructure — **plan-only** (`terraform init` binding the prod remote backend + `terraform plan`, **no `apply`**); the prod apply is still the operator's out-of-band step until **MG-25** activates CI-run prod reconciliation |
+| `app-deploy-prod.yml`   | `workflow_run` — after the **CI/CD Pipeline** workflow completes, or with `API_PROMOTION` after **Agent promote** ([Prod API by promotion](#prod-api-by-promotion-917)); no push trigger, no `workflow_dispatch` | Functions API only, via `nx deploy api --functionApp=<prod Function App name>`                                                                                                                                                               |
 
 Prod is **API-only** on Azure. The web app's one production is Vercel's, deployed by `web-deploy-prod.yml` (see [Web deploy](#web-deploy)). The old `nx deploy web` target (`az staticwebapp deploy`) is gone; there is no Static Web App.
 

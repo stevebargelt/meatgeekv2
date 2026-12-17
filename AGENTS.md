@@ -214,7 +214,8 @@ with a check in the same change.
 4. `app-deploy-dev.yml`, after the apply: publishes the API to the dev Function App, then runs `api:acceptance` and
    the live browser proof against it.
 5. `app-deploy-prod.yml`, after green CI: deploys the API to prod only when the repository variable
-   `PROD_DEPLOY_ENABLED` is `true`. It is not set, so the job skips.
+   `PROD_DEPLOY_ENABLED` is `true`. It is not set, so the job skips. With `API_PROMOTION` also `true` it deploys
+   instead after each Agent promote run, and only the commit promoted to prod (#917; [CI/CD](docs/development/ci-cd.md)).
 6. `web-deploy-prod.yml`, once CI on that push is green: builds `apps/web` on the runner and deploys it to Vercel
    production, <https://meatgeekv2-web.vercel.app>, only when the web build's inputs (`tools/vercel/web-inputs.txt`)
    changed since the commit production serves (`/version.json`); otherwise it skips. Vercel's Git deployments are off
