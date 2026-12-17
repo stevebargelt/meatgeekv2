@@ -1431,6 +1431,10 @@ fails the job if one holds:
   type (HAR-139). Each simulated device now holds its own key.
 - a JSON `claimCode` member with a string value, whatever the value's shape
   (HAR-139).
+- the Vercel Deployment Protection bypass (`VERCEL_AUTOMATION_BYPASS_SECRET`),
+  which the proof sends to the staging host with `WEB_PROMOTION` (#917).
+  Without it (the production proof, the iOS job) the check says it had none to
+  look for.
 
 It prints one line per file and check (`leak check: proof log: password:
 none`, and so on) and, on a hit, line numbers only, never the text it found.

@@ -793,7 +793,8 @@ jobs:
 
       # Leak check over the raw proof output (before GitHub's masking) and every
       # sign-in diagnostic: connection-string keys, password, TOTP secret and
-      # codes, claim codes, PEM keys. Prints line numbers only, and deletes any
+      # codes, claim codes, PEM keys, and with WEB_PROMOTION the Vercel bypass
+      # secret (#917). Prints line numbers only, and deletes any
       # diagnostic with a finding before the upload. Exit 0 clean, 1 finding
       # (handled), 2 could not finish; the upload needs `checked`.
       - name: Check the proof's output and sign-in diagnostics for leaked secrets
@@ -802,6 +803,7 @@ jobs:
         env:
           ACCEPTANCE_USER_PASSWORD: ${{ secrets.ACCEPTANCE_USER_PASSWORD }}
           ACCEPTANCE_USER_TOTP_SECRET: ${{ secrets.ACCEPTANCE_USER_TOTP_SECRET }}
+          VERCEL_AUTOMATION_BYPASS_SECRET: ${{ env.WEB_PROMOTION == 'true' && secrets.VERCEL_AUTOMATION_BYPASS_SECRET || '' }}
         run: |
           set -euo pipefail
           rc=0
