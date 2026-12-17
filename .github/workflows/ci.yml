@@ -723,6 +723,11 @@ jobs:
         # it points the staging host at (#917). Fake gh and vercel, no network.
         run: bash tools/vercel/stage-alias.test.sh
 
+      - name: API promotion
+        # tools/promotion/api-to-promote.sh: with API_PROMOTION the prod API
+        # deploys only the commit Agent promote promoted (#917). Fake gh, no network.
+        run: bash tools/promotion/api-to-promote.test.sh
+
   workflow-lint:
     runs-on: ubuntu-latest
     timeout-minutes: 5

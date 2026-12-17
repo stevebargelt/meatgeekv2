@@ -5,19 +5,22 @@ name: Deploy Prod App
 # there is no prod web app on Azure. ci.yml's build job says the same; keep
 # them in step.
 #
-# Runs only after a green CI/CD Pipeline run of a push to main, and only when
-# vars.PROD_DEPLOY_ENABLED is 'true'. No push trigger, no dispatch. Stale-SHA
-# guards stop it from deploying a commit main has moved past.
+# Deploys only when vars.PROD_DEPLOY_ENABLED is 'true'. No push trigger, no
+# dispatch. Which commit depends on vars.API_PROMOTION (#917, prod by promotion):
+# - unset: deploy-api, after a green CI/CD Pipeline run of a push to main, deploys
+#   that commit. Stale-SHA guards stop it from deploying a commit main has moved past.
+# - 'true': deploy-api skips; promote-api, after each Agent promote run, deploys
+#   the commit agent-promote.yml last promoted (newest prod-promoted success,
+#   which needs dev-proven success), the commit prod web then serves, and records
+#   the status prod-api on it (tools/promotion/api-to-promote.sh).
 on:
   workflow_run:
-    workflows: ['CI/CD Pipeline']
+    workflows: ['CI/CD Pipeline', 'Agent promote']
     types: [completed]
 
-# OIDC through the production environment's federated credential, never a
-# stored secret.
-permissions:
-  id-token: write
-  contents: read
+# Each job declares what it needs. The deploy jobs sign in by OIDC through the
+# production environment's federated credential, never a stored secret.
+permissions: {}
 
 env:
   NODE_VERSION: '24'
@@ -25,9 +28,10 @@ env:
   COREPACK_ENABLE_DOWNLOAD_PROMPT: '0'
   FUNC_CORE_TOOLS_VERSION: '4.12.1'
 
-concurrency:
-  group: app-deploy-prod-production
-  cancel-in-progress: false
+# No workflow-level concurrency: a group keeps one pending run, and every Agent
+# promote run (hourly, and on each issue comment) starts this workflow, so a
+# run whose jobs all skip would cancel a pending CI run's deploy. The two deploy
+# jobs share a job-level group instead; a skipped job never enters it.
 
 jobs:
   deploy-api:
@@ -36,12 +40,20 @@ jobs:
     # Contributor on the prod Function App) must exist. This repo does not create
     # it; without it the login below fails closed rather than deploying.
     if: >-
+      github.event.workflow_run.name == 'CI/CD Pipeline' &&
+      vars.API_PROMOTION != 'true' &&
       github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.event == 'push' &&
       github.event.workflow_run.head_branch == 'main' &&
       vars.PROD_DEPLOY_ENABLED == 'true'
     runs-on: ubuntu-latest
     environment: production
+    concurrency:
+      group: app-deploy-prod-production
+      cancel-in-progress: false
+    permissions:
+      id-token: write
+      contents: read
     env:
       # From the environment's variables, never a literal; Terraform reads it to
       # resolve the function_app_name output.
@@ -162,3 +174,130 @@ jobs:
         env:
           FUNCTION_APP: ${{ steps.tfout.outputs.function_app_name }}
         run: npx nx deploy api --functionApp="$FUNCTION_APP"
+
+  # #917, prod by promotion: with API_PROMOTION, which commit to deploy. No
+  # environment and no Azure login: most Agent promote runs promote nothing, and
+  # this job then ends the run.
+  resolve-promoted:
+    if: >-
+      github.event.workflow_run.name == 'Agent promote' &&
+      vars.API_PROMOTION == 'true' &&
+      vars.PROD_DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      statuses: read
+    outputs:
+      sha: ${{ steps.pick.outputs.sha }}
+    steps:
+      - name: Checkout the promotion script (default branch)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          sparse-checkout: tools/promotion
+
+      - name: Pick the commit Agent promote promoted
+        id: pick
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          sha="$(bash tools/promotion/api-to-promote.sh)"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          if [ -n "$sha" ]; then
+            echo "Prod API will deploy the promoted commit \`$sha\`." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Prod API already runs the newest promoted commit, or none is promoted: nothing to deploy." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  promote-api:
+    needs: resolve-promoted
+    if: needs.resolve-promoted.outputs.sha != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: production
+    concurrency:
+      group: app-deploy-prod-production
+      cancel-in-progress: false
+    permissions:
+      id-token: write
+      contents: read
+      statuses: write # prod-api, read by tools/promotion/api-to-promote.sh
+    env:
+      ARM_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      SHA: ${{ needs.resolve-promoted.outputs.sha }}
+    steps:
+      # The promoted commit itself, the one dev proved and prod web serves.
+      - name: Checkout the promoted commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.resolve-promoted.outputs.sha }}
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+
+      - name: Enable corepack (use packageManager-pinned npm)
+        run: corepack enable
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build api
+        run: npx nx build api
+
+      - name: Verify Functions package
+        run: node apps/api/tools/verify-func-package.js dist/apps/api
+
+      - name: Pin Azure Functions Core Tools
+        run: npm i -g azure-functions-core-tools@${{ env.FUNC_CORE_TOOLS_VERSION }}
+
+      - name: Azure login (OIDC — app deployment identity)
+        uses: azure/login@7184910d9eb2b1c5e48f7073824a90609bb9b6d6 # v2.3.1
+        with:
+          client-id: ${{ vars.AZURE_APP_DEPLOY_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3.1.2
+        with:
+          terraform_version: '~1.9'
+
+      - name: Resolve Function App name (Terraform output)
+        id: tfout
+        run: |
+          cd apps/infrastructure
+          STATE_ACCOUNT="$(scripts/state-account-name.sh "$ARM_SUBSCRIPTION_ID")"
+          terraform init -reconfigure \
+            -backend-config=environments/backend-prod.hcl \
+            -backend-config="storage_account_name=$STATE_ACCOUNT"
+          NAME=$(terraform output -raw function_app_name)
+          if [ -z "$NAME" ]; then
+            echo "function_app_name Terraform output was empty — aborting deploy." >&2
+            exit 1
+          fi
+          echo "function_app_name=$NAME" >> "$GITHUB_OUTPUT"
+
+      - name: Deploy the promoted commit to Production
+        env:
+          FUNCTION_APP: ${{ steps.tfout.outputs.function_app_name }}
+        run: npx nx deploy api --functionApp="$FUNCTION_APP"
+
+      # tools/promotion/api-to-promote.sh reads the newest prod-api: success
+      # stops the next run from deploying this commit again; failure lets it retry.
+      - name: Record prod-api
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OUTCOME: ${{ job.status }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          state=failure; [ "$OUTCOME" = success ] && state=success
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$SHA" -f state="$state" -f context=prod-api \
+            -f target_url="$RUN_URL" -f description="Prod API deploy of the promoted commit" >/dev/null
+          echo "prod-api $state on \`$SHA\`." >> "$GITHUB_STEP_SUMMARY"
