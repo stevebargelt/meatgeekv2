@@ -46,9 +46,19 @@ export interface LiveEnv {
   /**
    * #917: headers for requests to the web app's own origin only. With
    * VERCEL_AUTOMATION_BYPASS_SECRET set, Vercel's Deployment Protection bypass,
-   * which the staging host needs; never sent to the API or Microsoft.
+   * which the staging host needs; never sent to the API or Microsoft. For
+   * Node's fetch: it has no cookie jar, so it never asks for the bypass cookie.
    */
   readonly webHeaders: Readonly<Record<string, string>>;
+  /**
+   * #1054: {@link webHeaders} for the browser's own requests to the web app,
+   * plus a request for Vercel's bypass cookie. page.route never sees a
+   * followed redirect, such as the return from Microsoft's sign-in, so that
+   * request reaches the staging host carrying only the cookie the first routed
+   * request set; samesitenone so a cross-site return (GET or form POST)
+   * carries it.
+   */
+  readonly browserWebHeaders: Readonly<Record<string, string>>;
   /**
    * #917: WEB_STAGED_BUILD=true, the web origin is the staging host, which
    * tools/vercel/stage-alias.sh pointed at this very commit's staged build, so
@@ -104,6 +114,10 @@ export function readLiveEnv(
     throw new LiveEnvError(`The live browser proof has bad inputs: ${problems.join('; ')}.`);
   }
 
+  const bypass = value('VERCEL_AUTOMATION_BYPASS_SECRET');
+  const webHeaders: Readonly<Record<string, string>> = bypass
+    ? { 'x-vercel-protection-bypass': bypass }
+    : {};
   return {
     webBaseUrl,
     expectedSha,
@@ -119,8 +133,9 @@ export function readLiveEnv(
     },
     simdeviceBin: value('ACCEPTANCE_SIMDEVICE_BIN'),
     runId: value('GITHUB_RUN_ID') || now.toISOString().replace(/[-:]/g, '').replace(/\..*$/, 'Z'),
-    webHeaders: value('VERCEL_AUTOMATION_BYPASS_SECRET')
-      ? { 'x-vercel-protection-bypass': value('VERCEL_AUTOMATION_BYPASS_SECRET') }
+    webHeaders,
+    browserWebHeaders: bypass
+      ? { ...webHeaders, 'x-vercel-set-bypass-cookie': 'samesitenone' }
       : {},
     stagedBuild: value('WEB_STAGED_BUILD') === 'true',
   };

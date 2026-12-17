@@ -95,6 +95,7 @@ describe('readLiveEnv', () => {
       simdeviceBin: '/opt/simdevice',
       runId: '20261120T101112Z',
       webHeaders: {},
+      browserWebHeaders: {},
       stagedBuild: false,
     });
   });
@@ -113,6 +114,20 @@ describe('readLiveEnv', () => {
     expect(readLiveEnv({ ...FULL_ENV, VERCEL_AUTOMATION_BYPASS_SECRET: ' ' }).webHeaders).toEqual(
       {}
     );
+  });
+
+  // #1054: the return from Microsoft is a followed redirect, which page.route
+  // never sees, so the browser asks for the bypass cookie on its first routed
+  // request. Node's fetch keeps only the header: it has no cookie jar, and
+  // Vercel's 307 that sets the cookie would loop it.
+  it('has the browser also ask Vercel for a cross-site bypass cookie, and fetch never', () => {
+    const env = readLiveEnv({ ...FULL_ENV, VERCEL_AUTOMATION_BYPASS_SECRET: 'bypass-value' });
+    expect(env.browserWebHeaders).toEqual({
+      'x-vercel-protection-bypass': 'bypass-value',
+      'x-vercel-set-bypass-cookie': 'samesitenone',
+    });
+    expect(env.webHeaders).not.toHaveProperty('x-vercel-set-bypass-cookie');
+    expect(readLiveEnv(FULL_ENV).browserWebHeaders).toEqual({});
   });
 
   it('takes WEB_BASE_URL without its trailing slash, and the GitHub run id', () => {
