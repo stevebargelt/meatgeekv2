@@ -4,19 +4,20 @@
 # checks). Without a refresh patch ($RUNNER_TEMP/refresh/refresh.patch, from update-refresh.sh) it
 # is `gh pr update-branch`. With one, it merges in a fresh clone the commit the refresh ran
 # against, takes the patch only when it is exactly the merge of both sides (generated-merge.py,
-# read from the default branch), and pushes both at once; otherwise it pushes the merge plain, so
+# from the default branch, or the Kit's with GENERATED_MERGE_FROM=kit), and pushes both at once; else it pushes the merge plain, so
 # the pull request goes red, and comments why. Comments go out with COMMENT_TOKEN (the built-in
 # token, whose comments start no workflow), in its own words.
 #
 #   .github/agent-runner/update-merge.sh
 #
-# Environment: GH_TOKEN, COMMENT_TOKEN, REPO, PR, DEFAULT_BRANCH, RUN_URL, RUNNER_TEMP,
+# Environment: GH_TOKEN, COMMENT_TOKEN, REPO, PR, DEFAULT_BRANCH, RUN_URL, RUNNER_TEMP, GENERATED_MERGE_FROM,
 # GITHUB_SERVER_URL, GITHUB_STEP_SUMMARY. Exits 0 when updated, left alone (no token, not open) or
 # merged without the refresh; 1 when GitHub refuses the update or the merge conflicts.
 # Installed by the Kit's runners/github-actions/bin/install-agent-action; change it there.
 
 set -euo pipefail
 
+here="$(cd "$(dirname "$0")" && pwd)"
 if [[ -z "${GH_TOKEN:-}" ]]; then
   echo "::warning::the WORKFLOW_INSTALL_TOKEN secret is not set, so #$PR is left behind: an update made with the built-in token would start none of its checks"
   exit 0
@@ -60,7 +61,8 @@ if ! git merge -q --no-edit "$onto"; then
   echo "::error::#$PR no longer merges cleanly with $DEFAULT_BRANCH; the next push to the default branch sends it to the agent"
   exit 1
 fi
-git show "origin/$DEFAULT_BRANCH:.github/agent-runner/generated-merge.py" > "$RUNNER_TEMP/generated-merge.py"
+if [[ "${GENERATED_MERGE_FROM:-}" == kit ]]; then cp "$here/generated-merge.py" "$RUNNER_TEMP/generated-merge.py"
+else git show "origin/$DEFAULT_BRANCH:.github/agent-runner/generated-merge.py" > "$RUNNER_TEMP/generated-merge.py"; fi
 # Apply first, then judge what git staged, never the patch's text: the patch comes from a
 # runner that ran the pull request's code (generated-merge.py --help).
 if [[ "$take" == yes ]] && git apply --index "$patch" && why=$(python3 "$RUNNER_TEMP/generated-merge.py" "$base" "$head" 2>&1); then

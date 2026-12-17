@@ -24,11 +24,8 @@ rules:
       # DESIGN: issue_comment and review triggers start the agent, and
       # claude-code-action runs only for users with write access.
       - agent-mention.yml
-      # DESIGN: agent-checks.yml runs main's copy after the dev deploy (workflow_run) and
+      # DESIGN: agent-promote.yml runs main's copy after the dev deploy (workflow_run) and
       # acts on issue comments only from the repository owner (install-agent-action).
-      - agent-checks.yml
-      # DESIGN: agent-checks.yml and agent-promote.yml run main's copy after the dev deploy (workflow_run) and
-      # act on issue comments only from the repository owner (install-agent-action).
       - agent-promote.yml
 
   adhoc-packages:
@@ -60,6 +57,12 @@ rules:
       # DEBT: no top-level permissions block, so jobs without their own take
       # the repository default.
       - ci.yml
+
+  obfuscation:
+    ignore:
+      # DEBT: the Kit's agent-review.yml template renders its plan job's condition as
+      # '<TF_ROOTS>' != '', a constant (stevieb-kit #263, on #233). Remove with the Kit's fix.
+      - agent-review.yml
 
   artipacked:
     ignore:

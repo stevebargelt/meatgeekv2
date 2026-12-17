@@ -39,7 +39,7 @@ runs=$(gh api "repos/$repo/actions/workflows/agent-review.yml/runs?branch=$branc
 for id in $runs; do
   pick=""
   for _ in 1 2 3; do
-    pick=$(gh api "repos/$repo/actions/runs/$id/jobs" | jq -r '[.jobs[] | select(.name == "pick")][0] | if . == null then "none" else .conclusion // "running" end')
+    pick=$(gh api "repos/$repo/actions/runs/$id/jobs" | jq -r '[.jobs[] | select(.name | split(" / ") | last == "pick")][0] | if . == null then "none" else .conclusion // "running" end')
     [[ "$pick" == none ]] || break
     sleep "$poll"
   done

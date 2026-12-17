@@ -7,10 +7,6 @@ deploy; agent-promote.yml runs it. Change the template in the Kit, not the copy 
   promote.py decide [--now ISO]   read the state (JSON, below) on stdin, print the decision
   promote.py state                read main's newest commits from GitHub (gh), print the state
   promote.py next [--now ISO]     state, then decide: what agent-promote.yml runs
-  promote.py record <sha> <suite outcome> <items.jsonl> <run url>
-                                  post dev-proven on a deployed commit: the standing suite's outcome
-                                  and the [dev] items (owner-checks.py list) of its pull requests;
-                                  pending while one of those items is still open
   promote.py tell '<decision>'    file what a decision needs, once per commit: a ready-for-human
                                   issue for wait, a ready-for-agent issue for freeze, a revert pull
                                   request for revert (onto BRANCH, default main), its body naming
@@ -21,7 +17,7 @@ deploy; agent-promote.yml runs it. Change the template in the Kit, not the copy 
 The state is main's commits, newest first, each:
   {"sha": "...", "proven": "success" | "failure" | null, "proven_at": ISO or null,
    "promoted": true when prod runs it (status prod-promoted), "one_way": true when its pull
-   request says Door: one-way or carries the one-way-door label, "approved": true when the owner
+   request carries the one-way-door label, "approved": true when the owner
    approved its promotion (status promotion-approved), "pr": its pull request number or null}
 
 The decision is one JSON object with an "action":
@@ -85,24 +81,6 @@ def decide(commits, now):
     return {"action": "promote", "sha": newest["sha"], "pr": newest.get("pr")}
 
 
-def proof(suite, items, prs):
-    """The dev-proven status of a deployed commit: the standing suite's outcome ("success",
-    "failure" or "skipped") and the [dev] items (owner-checks.py list) of its pull requests.
-    ADR 0006 rule 4 wants those proofs passed, so an item still open leaves the commit pending:
-    not promotable, and judged again on the next deploy. A waiting item needs something dev
-    cannot give (prod, a third party), so it does not hold the commit."""
-    mine = [i for i in items if i.get("kind") == "dev" and i.get("pr") in prs]
-    failed = [i for i in mine if i.get("state") == "failed"]
-    unproven = [i for i in mine if i.get("state") == "open"]
-    if suite not in ("success", "skipped"):
-        return "failure", "The standing suite failed against dev"
-    if failed:
-        return "failure", ("[dev] check failed: " + ", ".join(i["id"] for i in failed))[:140]
-    if unproven:
-        return "pending", ("[dev] check not proven yet: " + ", ".join(i["id"] for i in unproven))[:140]
-    return "success", "Standing suite and [dev] checks passed on dev"
-
-
 def tell_plan(d, issues, prs):
     """What to file for a decision, as (kind, title, body, labels); None when it is already filed.
     issues are the promotion issues ({"number", "body", "state"}, open or closed) and prs the head branches
@@ -127,7 +105,7 @@ def tell_plan(d, issues, prs):
             return None
         pr = f"#{d['pr']}" if d.get("pr") else sha[:7]
         return ("issue", f"Promotion waits for the owner: {pr} is a one-way door",
-                f"{marker}\nProd is held before {sha} ({pr}): its pull request says `Door: one-way`, so promotion "
+                f"{marker}\nProd is held before {sha} ({pr}): its pull request carries `one-way-door`, so promotion "
                 f"waits for you. Read the pull request, then comment `approve` here to promote it and the green "
                 f"commits after it. Until then prod stays on its last promoted commit.",
                 ["promotion-hold", "ready-for-human"])
@@ -144,9 +122,6 @@ def tell_plan(d, issues, prs):
                 f"Promotion is frozen: prod stays on its last promoted commit until dev is green again. If dev is "
                 f"still red 4 hours after the failure, a revert pull request of {pr} opens.\n\n"
                 f"Last green commit: {d.get('last_green') or 'none in reach'}. Commits since:\n{since}\n\n"
-                f"A failed `[dev]` check of {pr} fails every later commit's proof until a fix forward marks it "
-                f"covered by its own check (`owner-checks.py set <id> covered --note \"<new id>\"`); merging the "
-                f"revert lifts it by itself.\n\n"
                 f"## Done when\n\n- [ ] dev's newest commit is `dev-proven` success again (fix forward, or merge the revert).\n",
                 ["promotion-frozen", "ready-for-agent"])
     if a == "revert":
@@ -160,8 +135,7 @@ def tell_plan(d, issues, prs):
         part = f"#{frozen}" if frozen else "the frozen promotion"
         return ("revert", f"revert: {pr}, red on dev for 4 hours",
                 f"Part of {part}. Dev has failed its proof since {d.get('red_since')}, starting at "
-                f"{sha} ({pr}), so this reverts it; it goes through review and CI like any other pull request.\n\n"
-                f"## Merge Danger\n\n**Door:** two-way\n\n**Blast Radius:** what {pr} added leaves dev, then prod.\n",
+                f"{sha} ({pr}), so this reverts it; it goes through review and CI like any other pull request.\n",
                 ["agent-review"])
     return None
 
@@ -190,27 +164,6 @@ def gh(*args):
 
 def run(*args):
     return subprocess.run(args, check=True, capture_output=True, text=True).stdout
-
-
-def record(repo, sha, suite, items_path, url):
-    """Post dev-proven on sha, judging the [dev] items of every pull request merged since the
-    newest commit proven green: sha carries them all (ADR 0006 rule 4), so a failed item holds
-    every later commit until a fix forward marks it covered. A pull request whose merge a later
-    commit in that range reverts (git revert's "This reverts commit <sha>") is not carried."""
-    prs, reverted = {}, set()
-    for c in gh(f"repos/{repo}/commits?sha={sha}&per_page={DEPTH}"):
-        if c["sha"] != sha:
-            mine = [s for s in gh(f"repos/{repo}/commits/{c['sha']}/statuses?per_page=100") if s["context"] == STATUS_PROVEN]
-            if mine and mine[0]["state"] == "success":  # newest first
-                break
-        reverted |= set(re.findall(r"This reverts commit ([0-9a-f]{7,40})", (c.get("commit") or {}).get("message", "")))
-        prs[c["sha"]] = {p["number"] for p in gh(f"repos/{repo}/commits/{c['sha']}/pulls") if p.get("merged_at")}
-    prs = set().union(*(n for s, n in prs.items() if not any(s.startswith(r) for r in reverted)))
-    items = [json.loads(l) for l in open(items_path) if l.strip()]
-    state_, desc = proof(suite, items, prs)
-    run("gh", "api", f"repos/{repo}/statuses/{sha}", "-f", f"state={state_}", "-f", f"context={STATUS_PROVEN}",
-        "-f", f"description={desc}", "-f", f"target_url={url}")
-    print(f"{STATUS_PROVEN} {state_}: {desc}")
 
 
 def promotion_issues(repo):
@@ -263,7 +216,6 @@ def state(repo, branch):
         proven = proven if proven and proven["state"] in ("success", "failure") else None
         prs = [p for p in gh(f"repos/{repo}/commits/{sha}/pulls") if p.get("merged_at")]
         pr = prs[0] if prs else None
-        body = (pr or {}).get("body") or ""
         labels = {l["name"] for l in (pr or {}).get("labels", [])}
         commits.append({
             "sha": sha,
@@ -272,7 +224,7 @@ def state(repo, branch):
             "url": proven.get("target_url") if proven else None,
             "description": proven.get("description") if proven else None,
             "promoted": statuses.get(STATUS_PROMOTED, {}).get("state") == "success",
-            "one_way": bool(re.search(r"Door:\**\s*`?one-way", body)) or "one-way-door" in labels,
+            "one_way": "one-way-door" in labels,
             "approved": statuses.get(STATUS_APPROVED, {}).get("state") == "success",
             "pr": pr["number"] if pr else None,
         })
@@ -289,8 +241,6 @@ def main(argv):
     cmd = argv[0]
     if cmd == "decide":
         print(json.dumps(decide(json.load(sys.stdin), now)))
-    elif cmd == "record":
-        record(os.environ["GITHUB_REPOSITORY"], *argv[1:5])
     elif cmd == "tell":
         return tell(os.environ["GITHUB_REPOSITORY"], json.loads(argv[1]))
     elif cmd == "thaw":
