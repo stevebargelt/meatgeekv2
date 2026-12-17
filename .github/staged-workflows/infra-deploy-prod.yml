@@ -1,0 +1,353 @@
+name: Deploy Prod Infrastructure
+
+# Prod infrastructure. Two paths, never both on one run:
+#
+# - Dispatched by hand: plan-only (guard, deploy-infra), as before. An operator
+#   reads the plan and applies by hand. Prod's first apply is always this path:
+#   prod state is greenfield, and an unattended first apply would create the
+#   whole stack.
+# - After each Agent promote run, with the repository variable INFRA_PROMOTION
+#   (#917, prod by promotion): resolve-promoted names the commit Agent promote
+#   last promoted to prod (dev-proven, and the commit prod web serves;
+#   tools/promotion/api-to-promote.sh with DEPLOYED_CONTEXT=prod-infra), and
+#   promote-infra plans that commit against prod, runs the secret gate and the
+#   destroy guard on the saved plan, applies exactly that plan, then runs the
+#   post-apply gates and records the status prod-infra on the commit. It never
+#   applies a plan that deletes, replaces or forgets anything (the guard runs
+#   with no authorization), and never applies to empty prod state: either holds
+#   the commit for the owner (prod-infra `error`, which the script never
+#   retries) and opens one needs-owner issue. The prod API waits for prod-infra
+#   success on the commit before it deploys it (app-deploy-prod.yml).
+#
+# Bootstrap, resource-group creation, subscription-scoped settings and disaster
+# recovery stay operator actions in every environment. The live host-storage
+# gate (scripts/assert-live-host-storage.sh) runs after every promoted apply; it
+# only asserts here: its remediation needs management-plane write on the prod
+# app, which is the owner's. See
+# docs/adr/0004-azapi-is-the-only-writer-of-the-function-app.md and
+# docs/infrastructure/mg58-host-storage-verification.md.
+on:
+  workflow_dispatch:
+  # workflow_run, so the default-branch copy of this file runs.
+  workflow_run:
+    workflows: ['Agent promote']
+    types: [completed]
+
+# Each job declares what it needs. OIDC through the production environment's
+# federated credential, never a secret. Its subject uses the repo's customized
+# prefix, which bootstrap reads from GitHub. The dev identities federate other
+# environments and cannot sign in here. See
+# docs/adr/0016-one-azure-identity-per-github-environment.md.
+permissions: {}
+
+# No workflow-level concurrency: a group keeps one pending run, and every Agent
+# promote run (hourly, and on each issue comment) starts this workflow, so a
+# run whose jobs all skip would cancel a pending run's plan or apply. The two
+# jobs that touch prod state share a job-level group instead; a skipped job
+# never enters it.
+
+jobs:
+  guard:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    environment: production
+    permissions: {}
+    outputs:
+      has_creds: ${{ steps.check.outputs.has_creds }}
+    steps:
+      - name: Check for Azure OIDC configuration
+        id: check
+        # OIDC needs the per-environment client/tenant/subscription IDs published
+        # as GitHub Environment variables (not the retired AZURE_CREDENTIALS_PROD
+        # SP secret). If any is unset the workflow no-ops instead of failing.
+        env:
+          CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+          TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+          SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+        run: |
+          if [ -n "$CLIENT_ID" ] && [ -n "$TENANT_ID" ] && [ -n "$SUBSCRIPTION_ID" ]; then
+            echo "has_creds=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_creds=false" >> "$GITHUB_OUTPUT"
+            echo "Azure OIDC vars (AZURE_CLIENT_ID/AZURE_TENANT_ID/AZURE_SUBSCRIPTION_ID) not set — skipping (not a failure)."
+          fi
+
+  deploy-infra:
+    needs: guard
+    if: needs.guard.outputs.has_creds == 'true'
+    runs-on: ubuntu-latest
+    environment: production
+    concurrency:
+      group: infra-deploy-prod-production
+      cancel-in-progress: false
+    permissions:
+      id-token: write
+      contents: read
+    env:
+      # ARM_SUBSCRIPTION_ID comes from the authenticated OIDC context — never a
+      # hardcoded literal. Terraform's azurerm provider reads it from the env.
+      ARM_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Azure login (OIDC)
+        uses: azure/login@7184910d9eb2b1c5e48f7073824a90609bb9b6d6 # v2.3.1
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3.1.2
+        with:
+          terraform_version: '~1.9'
+
+      - name: Plan Infrastructure (plan-only)
+        # Plan only: this path's apply is an operator step after reviewing this
+        # plan. Init binds prod's own state key (meatgeek-v2/prod.tfstate); the
+        # state-account name comes from scripts/state-account-name.sh.
+        run: |
+          cd apps/infrastructure
+          STATE_ACCOUNT="$(scripts/state-account-name.sh "$ARM_SUBSCRIPTION_ID")"
+          terraform init -reconfigure \
+            -backend-config=environments/backend-prod.hcl \
+            -backend-config="storage_account_name=$STATE_ACCOUNT"
+          terraform plan -var-file=environments/prod.tfvars -out=tfplan
+
+  # #917, prod by promotion: which commit to apply. No environment and no Azure
+  # login: most Agent promote runs promote nothing, and this job then ends the run.
+  resolve-promoted:
+    if: >-
+      github.event_name == 'workflow_run' &&
+      github.event.workflow_run.name == 'Agent promote' &&
+      vars.INFRA_PROMOTION == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      statuses: read
+    outputs:
+      sha: ${{ steps.pick.outputs.sha }}
+    steps:
+      - name: Checkout the promotion script (default branch)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          sparse-checkout: tools/promotion
+
+      - name: Pick the commit Agent promote promoted
+        id: pick
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ github.event.repository.default_branch }}
+          DEPLOYED_CONTEXT: prod-infra
+        run: |
+          sha="$(bash tools/promotion/api-to-promote.sh)"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          if [ -n "$sha" ]; then
+            echo "Prod infrastructure will apply the promoted commit \`$sha\`." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Prod infrastructure already runs the newest promoted commit, it is held for the owner, or none is promoted: nothing to apply." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  promote-infra:
+    needs: resolve-promoted
+    if: needs.resolve-promoted.outputs.sha != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    # Before INFRA_PROMOTION is set: the prod infra-apply identity
+    # (vars.AZURE_INFRA_APPLY_CLIENT_ID in the production environment, federated
+    # on the production subject, bounded by the prod resource group as ADR 0017
+    # bounds dev's) must exist. This repo does not create it; without it the
+    # login below fails closed rather than applying.
+    environment: production
+    concurrency:
+      group: infra-deploy-prod-production
+      cancel-in-progress: false
+    permissions:
+      id-token: write
+      contents: read
+      statuses: write # prod-infra, read by tools/promotion/api-to-promote.sh
+      issues: write # the held-apply issue
+    env:
+      SHA: ${{ needs.resolve-promoted.outputs.sha }}
+      ARM_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      ARM_USE_OIDC: 'true'
+      ARM_CLIENT_ID: ${{ vars.AZURE_INFRA_APPLY_CLIENT_ID }}
+      ARM_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+      TF_IN_AUTOMATION: 'true'
+      TF_INPUT: '0'
+      TF_VAR_apns_key_id: ${{ secrets.APNS_KEY_ID }}
+      TF_VAR_apns_team_id: ${{ secrets.APNS_TEAM_ID }}
+    steps:
+      # The promoted commit itself, the one dev proved and prod web serves.
+      - name: Checkout the promoted commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.resolve-promoted.outputs.sha }}
+          persist-credentials: false
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3.1.2
+        with:
+          terraform_version: '~1.9'
+          terraform_wrapper: false
+
+      - name: Azure login (OIDC — prod infra-apply identity)
+        uses: azure/login@7184910d9eb2b1c5e48f7073824a90609bb9b6d6 # v2.3.1
+        with:
+          client-id: ${{ vars.AZURE_INFRA_APPLY_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Terraform init (prod backend — meatgeek-v2/prod.tfstate)
+        run: |
+          cd apps/infrastructure
+          STATE_ACCOUNT="$(scripts/state-account-name.sh "$ARM_SUBSCRIPTION_ID")"
+          terraform init -input=false -reconfigure -lockfile=readonly \
+            -backend-config=environments/backend-prod.hcl \
+            -backend-config="storage_account_name=$STATE_ACCOUNT"
+
+      # Empty prod state means prod was never applied: the first apply creates
+      # the whole stack, and is the operator's (the dispatch path above). Only
+      # empty state holds the commit (outputs.empty); state that cannot be read
+      # fails the run without holding it, so the next promote run retries.
+      - name: Refuse a greenfield prod (first apply is the operator's)
+        id: existing
+        run: |
+          cd apps/infrastructure
+          ERR="$(mktemp)"
+          if ! ADDRS="$(terraform state list 2>"$ERR")"; then
+            echo "Could not read prod state — failing closed; the next promote run retries." >&2
+            cat "$ERR" >&2
+            exit 1
+          fi
+          if [ -z "$ADDRS" ]; then
+            echo "empty=true" >> "$GITHUB_OUTPUT"
+            echo "Prod state holds no resources: the first prod apply is the operator's, never a promotion's." >&2
+            exit 1
+          fi
+
+      # Both gates and the apply use this exact plan.
+      - name: Terraform plan (save the exact plan that will be applied)
+        run: |
+          cd apps/infrastructure
+          terraform plan -input=false -lock-timeout=5m -var-file=environments/prod.tfvars -out=tfplan.bin
+
+      - name: Pre-apply secret gate (fail-closed, on the saved plan)
+        id: secrets
+        run: |
+          cd apps/infrastructure
+          scripts/tf-plan-secret-inspection.sh tfplan.bin
+
+      # No authorization, on purpose: any delete, replace, deposed object or
+      # forget stops the promotion and waits for the owner (Kit #108). The owner
+      # reviews the plan (the dispatch path) and applies it by hand.
+      - name: Destroy circuit-breaker (fail-closed, on the saved plan)
+        id: guard
+        env:
+          TF_DESTROY_GUARD_AUTHORIZED_CHANGES: ''
+          TF_DESTROY_GUARD_AUTHORIZED_CHANGES_FILE: ''
+        run: |
+          cd apps/infrastructure
+          scripts/tf-plan-destroy-guard.sh tfplan.bin
+
+      # APPLY THAT EXACT SAVED PLAN, never a bare `terraform apply`, which would
+      # compute a new change set after both gates had passed.
+      - name: Terraform apply (the exact saved, gated plan)
+        run: |
+          cd apps/infrastructure
+          terraform apply -input=false -lock-timeout=5m -auto-approve tfplan.bin
+
+      # Values computed at apply time become visible in state. always(): a failed
+      # apply has still written state. State JSON goes only to the gate's stdin.
+      - name: Post-apply state secret gate (fail-closed, on live state)
+        if: always() && steps.existing.outcome == 'success'
+        run: |
+          cd apps/infrastructure
+          terraform show -json | scripts/tf-plan-secret-inspection.sh -
+
+      - name: Final drift plan (FAILS the run on any drift)
+        run: |
+          cd apps/infrastructure
+          set +e
+          terraform plan -input=false -lock-timeout=5m -detailed-exitcode -var-file=environments/prod.tfvars
+          code=$?
+          set -e
+          case "$code" in
+            0) echo "CONVERGED — post-apply plan reports no changes." ;;
+            2) echo "DRIFT — the post-apply prod plan still reports changes." >&2; exit 1 ;;
+            *) echo "Final drift plan errored (exit $code) — treating as a failure." >&2; exit 1 ;;
+          esac
+
+      # Asserts only: the scalar AzureWebJobsStorage setting is absent and the
+      # identity form names prod's account. The settings document goes only to
+      # the gate's stdin; the gate prints setting names, never values.
+      - name: Live host-storage gate (fail-closed, on the DEPLOYED site)
+        if: always() && steps.existing.outcome == 'success'
+        run: |
+          set -eu
+          cd apps/infrastructure
+          ADDRS="$(terraform state list)"
+          if ! printf '%s\n' "$ADDRS" | grep -qE '(azurerm_function_app|azapi_resource\.function_app$)'; then
+            echo "No Function App in prod state. Nothing to assert."
+            exit 0
+          fi
+          RG="$(terraform output -raw resource_group_name)"
+          APP="$(terraform output -raw function_app_name)"
+          SA="$(terraform output -raw storage_account_name)"
+          [ -n "$RG" ] && [ -n "$APP" ] && [ -n "$SA" ] ||
+            { echo "Could not resolve the Function App from terraform output — failing closed." >&2; exit 1; }
+          az functionapp config appsettings list --resource-group "$RG" --name "$APP" \
+              --only-show-errors --output json \
+            | scripts/assert-live-host-storage.sh --account-name "$SA"
+
+      # Before the status: if the issue cannot be opened, no error status holds
+      # the commit silently; the next promote run plans it again and retries.
+      - name: Open or update the held prod apply issue
+        id: held_issue
+        if: always() && (steps.existing.outputs.empty == 'true' || steps.secrets.outcome == 'failure' || steps.guard.outcome == 'failure')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="Prod infrastructure promotion held: a gate refused the prod plan"
+          body="Promoting ${SHA:0:8} to prod infrastructure stopped before the apply: run $RUN_URL. The prod API does not deploy that commit, and no later promote run retries it (its prod-infra status is error); the next promoted commit plans again.
+
+          1. Read the failed step of the run: the greenfield check (prod state is empty), the secret gate, or the destroy circuit-breaker (its paste-ready token list).
+          2. If the change is intended: Actions → Deploy Prod Infrastructure → Run workflow on main for the plan, review it, and apply it by hand. Then set prod-infra success on the commit: gh api repos/$REPO/statuses/$SHA -f state=success -f context=prod-infra -f description='Applied by the owner'
+          3. If not: revert or fix the change that caused it.
+
+          Close this issue once a promoted apply succeeds."
+          n=$(gh issue list --repo "$REPO" --state open --search "\"$title\" in:title" --json number --jq '.[0].number // empty')
+          if [[ -n "$n" ]]; then
+            gh issue comment "$n" --repo "$REPO" --body "Held again for ${SHA:0:8}: $RUN_URL"
+          else
+            gh issue create --repo "$REPO" --title "$title" --body "$body" --label needs-owner
+          fi
+
+      # The newest prod-infra on the commit, read by tools/promotion/api-to-promote.sh:
+      # success stops a re-apply and lets the prod API deploy the commit; error
+      # (a gate refused, and the owner's issue says so) holds it for the owner;
+      # failure lets the next run retry.
+      - name: Record prod-infra
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OUTCOME: ${{ job.status }}
+          HELD: ${{ (steps.existing.outputs.empty == 'true' || steps.secrets.outcome == 'failure' || steps.guard.outcome == 'failure') && steps.held_issue.outcome == 'success' }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          state=failure description="Prod infrastructure apply failed; the next promote run retries"
+          if [ "$OUTCOME" = success ]; then
+            state=success description="Prod infrastructure runs the promoted commit"
+          elif [ "$HELD" = true ]; then
+            state=error description="Held for the owner: a gate refused the prod plan"
+          fi
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$SHA" -f state="$state" -f context=prod-infra \
+            -f target_url="$RUN_URL" -f description="$description" >/dev/null
+          echo "prod-infra $state on \`$SHA\`." >> "$GITHUB_STEP_SUMMARY"

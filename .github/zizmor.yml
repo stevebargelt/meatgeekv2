@@ -18,6 +18,9 @@ rules:
       - app-deploy-prod.yml
       - infra-apply-dev.yml
       - web-deploy-prod.yml
+      # DESIGN: infra-deploy-prod.yml runs main's copy after Agent promote (#917),
+      # with INFRA_PROMOTION only, and plans the commit Agent promote promoted.
+      - infra-deploy-prod.yml
       # DESIGN: issue_comment and review triggers start the agent, and
       # claude-code-action runs only for users with write access.
       - agent-mention.yml

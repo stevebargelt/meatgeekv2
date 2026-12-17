@@ -85,7 +85,7 @@ grep -qF "gh api repos/o/r/commits/$B/statuses?per_page=100" "$WORK/calls" ||
 reset "$A" "$B"
 statuses "$B" prod-api=success prod-promoted=success dev-proven=success
 run
-check "nothing when prod API already runs it" 0 "" "prod API already runs $B"
+check "nothing when prod API already runs it" 0 "" "prod-api already runs $B"
 
 # 3. An older commit deployed does not stop a newer promoted one.
 reset "$A" "$B"
@@ -98,7 +98,7 @@ check "a newer promotion deploys" 0 "$A" "$A is the newest promoted commit"
 reset "$A"
 statuses "$A" prod-api=failure prod-promoted=success dev-proven=success
 run
-check "retries a failed deploy" 0 "$A" "prod API does not run it yet"
+check "retries a failed deploy" 0 "$A" "prod-api does not run it yet"
 
 # 5. The newest prod-api wins: success after an older failure is deployed.
 reset "$A"
@@ -153,6 +153,43 @@ grep -qF "gh api repos/o/r/commits?sha=trunk&per_page=5" "$WORK/calls" ||
 reset "notasha"
 run
 check "refuses a malformed sha" 1 "" "unexpected commit sha: notasha"
+
+# 13. DEPLOYED_CONTEXT: prod infrastructure records prod-infra, not prod-api.
+reset "$A"
+statuses "$A" prod-api=success prod-promoted=success dev-proven=success
+run DEPLOYED_CONTEXT=prod-infra
+check "DEPLOYED_CONTEXT=prod-infra ignores prod-api" 0 "$A" "prod-infra does not run it yet"
+reset "$A"
+statuses "$A" prod-infra=success prod-promoted=success dev-proven=success
+run DEPLOYED_CONTEXT=prod-infra
+check "DEPLOYED_CONTEXT=prod-infra already done" 0 "" "prod-infra already runs $A"
+
+# 14. A deploy held for the owner (newest status error) is not retried.
+reset "$A"
+statuses "$A" prod-infra=error prod-promoted=success dev-proven=success
+run DEPLOYED_CONTEXT=prod-infra
+check "a held deploy waits for the owner" 0 "" "prod-infra is held for the owner on $A"
+
+# 15. REQUIRE_CONTEXT: the API waits until prod infrastructure runs the commit.
+reset "$A"
+statuses "$A" prod-promoted=success dev-proven=success
+run REQUIRE_CONTEXT=prod-infra
+check "waits for the required context" 0 "" "waits for prod-infra on $A (missing)"
+reset "$A"
+statuses "$A" prod-infra=error prod-promoted=success dev-proven=success
+run REQUIRE_CONTEXT=prod-infra
+check "waits while the required context is held" 0 "" "waits for prod-infra on $A (error)"
+reset "$A"
+statuses "$A" prod-infra=success prod-promoted=success dev-proven=success
+run REQUIRE_CONTEXT=prod-infra
+check "deploys once the required context succeeded" 0 "$A" "prod-api does not run it yet"
+
+# 16. Contexts are names, not jq: anything else is refused.
+reset "$A"
+run DEPLOYED_CONTEXT='x"'
+check "refuses a malformed DEPLOYED_CONTEXT" 1 "" "DEPLOYED_CONTEXT must be"
+run REQUIRE_CONTEXT='a b'
+check "refuses a malformed REQUIRE_CONTEXT" 1 "" "REQUIRE_CONTEXT must be"
 
 if [ "$failures" -gt 0 ]; then
   echo "$failures api-to-promote test(s) failed"
