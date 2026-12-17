@@ -37,9 +37,9 @@ async function must(ctx, cmd, args, what, fix, opts = {}) {
   return r.stdout;
 }
 
-/** The tools and sign-ins. Returns the DPS ID scope simdevice connects with. */
-export async function checkTools(ctx) {
-  for (const [tool, args, fix] of TOOLS) {
+/** The tools (all but those in `skip`) and the az and gh sign-ins. */
+async function checkSignIns(ctx, skip = []) {
+  for (const [tool, args, fix] of TOOLS.filter(([t]) => !skip.includes(t))) {
     const r = await ctx.exec(tool, args);
     if (r.code !== 0) throw new SetupError(`\`${tool}\` is not installed (or does not run).`, fix);
   }
@@ -49,6 +49,11 @@ export async function checkTools(ctx) {
   if ((await ctx.exec('gh', ['auth', 'status'])).code !== 0) {
     throw new SetupError('The GitHub CLI is not signed in.', 'gh auth login');
   }
+}
+
+/** The tools and sign-ins. Returns the DPS ID scope simdevice connects with. */
+export async function checkTools(ctx) {
+  await checkSignIns(ctx);
   if (
     (await ctx.exec('az', ['extension', 'show', '--name', 'azure-iot', '-o', 'none'])).code !== 0
   ) {
@@ -201,6 +206,38 @@ export async function stopCooks(ctx, api, also = []) {
     ctx.out(`Stopped cook ${id}.`);
   }
   return [...ids];
+}
+
+/**
+ * The setup of a check on the owner's real Device (`device: 'pi'`): only the
+ * API token (az), recording (gh, python3). It needs no simdevice and no Go.
+ */
+export async function setUpForPi(ctx) {
+  ctx.out('Setting up…');
+  await checkSignIns(ctx, ['go']);
+  ctx.out('Set up.');
+}
+
+/**
+ * The owner's real Device: every Device of theirs but the simulated one. With
+ * one, it is that one; with several, the owner picks it by number.
+ */
+export async function pickDevice(ctx, api) {
+  const devices = (await api.listDevices()).filter(d => d.id !== ctx.deviceId);
+  if (!devices.length) {
+    throw new SetupError(
+      `GET /devices lists no Device of yours besides the simulated ${ctx.deviceId}.`,
+      'onboard the Pi (apps/data-pusher/deploy/onboard-pi.sh pi@<its LAN IP>) and claim it with the code it prints'
+    );
+  }
+  if (devices.length === 1) return devices[0].id;
+  ctx.out('Your Devices:');
+  devices.forEach((d, i) => ctx.out(`  ${i + 1}) ${d.name} (${d.id})`));
+  for (;;) {
+    const a = await ctx.ask('Which one is the Pi in front of you? ', { signal: ctx.signal });
+    const n = Number(a?.trim());
+    if (Number.isInteger(n) && n >= 1 && n <= devices.length) return devices[n - 1].id;
+  }
 }
 
 /** All of the setup, in order. */

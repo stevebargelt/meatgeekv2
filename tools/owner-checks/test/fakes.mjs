@@ -7,11 +7,22 @@ import { createApi } from '../lib/api.mjs';
  * when not the caller's), POST /devices/claim, GET /cooks (deviceId, status,
  * limit, continuationToken), POST /cooks (409 COOK_ALREADY_ACTIVE with
  * activeCookId) and POST /cooks/{cookId}/stop (200 also when already stopped),
- * as libs/api-specs/spec/paths/ describes them.
+ * as libs/api-specs/spec/paths/ describes them. `devices` are the owner's other
+ * Devices (a real Pi): GET /devices lists them after owner-sim-1, and GET and
+ * PATCH /devices/{id} read and change them. Each status in `patchFail` answers
+ * one PATCH, in order, before the PATCHes that succeed.
  */
-export function fakeApi({ owned = false, claimStatus = 201, tokens = ['t1', 't2'] } = {}) {
+export function fakeApi({
+  owned = false,
+  claimStatus = 201,
+  tokens = ['t1', 't2'],
+  devices = [],
+} = {}) {
   const state = {
     owned,
+    devices: new Map(devices.map(d => [d.id, structuredClone(d)])),
+    patches: [],
+    patchFail: [],
     cooks: new Map(),
     calls: [],
     tokensIssued: 0,
@@ -32,6 +43,34 @@ export function fakeApi({ owned = false, claimStatus = 201, tokens = ['t1', 't2'
       return reply(401, { error: 'expired' });
     if (init.method === 'GET' && p === '/devices/owner-sim-1')
       return state.owned ? reply(200, { id: 'owner-sim-1' }) : reply(404, {});
+    if (init.method === 'GET' && p === '/devices') {
+      const sim = state.owned ? [{ id: 'owner-sim-1', name: 'Sim smoker' }] : [];
+      return reply(200, { devices: [...sim, ...state.devices.values()] });
+    }
+    const device = /^\/devices\/([^/]+)$/.exec(p);
+    if (device && state.devices.has(decodeURIComponent(device[1]))) {
+      const d = state.devices.get(decodeURIComponent(device[1]));
+      if (init.method === 'GET') return reply(200, d);
+      if (init.method === 'PATCH') {
+        state.patches.push({ id: d.id, body });
+        // As update-device.ts: an unknown unit is a 400 (device-requests.ts),
+        // and the patch merges over the stored configuration, filling the rest
+        // from DEFAULT_DEVICE_CONFIGURATION (devices-repository.ts).
+        const u = body?.configuration?.temperatureUnit;
+        if (u !== undefined && u !== 'fahrenheit' && u !== 'celsius')
+          return reply(400, {
+            error: 'configuration.temperatureUnit must be fahrenheit or celsius',
+          });
+        if (state.patchFail.length) return reply(state.patchFail.shift(), { error: 'x' });
+        d.configuration = {
+          temperatureUnit: 'fahrenheit',
+          pollingInterval: 30,
+          ...d.configuration,
+          ...body.configuration,
+        };
+        return reply(200, d);
+      }
+    }
     if (init.method === 'POST' && p === '/devices/claim') {
       state.claims = [...(state.claims ?? []), body];
       if (state.claimStatus === 201) state.owned = true;

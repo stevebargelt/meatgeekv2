@@ -68,7 +68,10 @@ let interrupted = false;
 // terminal). It aborts the step: the abort signal kills a running simdevice,
 // and runScenario's finally stops the Cook before the process exits.
 const onInterrupt = () => {
-  if (interrupted) return console.log('\nStill cleaning up: the Cook is being stopped…');
+  if (interrupted)
+    return console.log(
+      "\nStill cleaning up: the Cook is being stopped, or the Device's unit put back…"
+    );
   interrupted = true;
   console.log('\nInterrupted: cleaning up…');
   aborter.abort();

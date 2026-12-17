@@ -38,6 +38,13 @@ export function createApi({ baseUrl, getToken, fetch }) {
   const id = s => encodeURIComponent(s);
   return {
     getDevice: deviceId => call('GET', `/devices/${id(deviceId)}`),
+    /** GET /devices: the owner's Devices, as { devices: [...] }. */
+    async listDevices() {
+      const r = await call('GET', '/devices');
+      if (r.status !== 200) throw new ApiError('list your Devices', r);
+      return r.body.devices;
+    },
+    updateDevice: (deviceId, req) => call('PATCH', `/devices/${id(deviceId)}`, req),
     claimDevice: req => call('POST', '/devices/claim', req),
     startCook: req => call('POST', '/cooks', req),
     getCook: cookId => call('GET', `/cooks/${id(cookId)}`),
