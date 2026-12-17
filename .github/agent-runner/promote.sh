@@ -8,8 +8,8 @@
 #                      when it skips (any job counts when none is named so). Writes sha= to
 #                      GITHUB_OUTPUT, or nothing when no deploy deployed or that commit's dev-proven
 #                      is already success or failure (proving it again would move its red_since)
-#   promote.sh record  records dev-proven on SHA from SUITE (the suite's outcome) and the [dev]
-#                      items, linking RUN_URL: promote.py record, from the checkout of that commit
+#   promote.sh record  records dev-proven on SHA from SUITE, the standing suite's outcome, linking
+#                      RUN_URL
 #   promote.sh approve the owner's approve on issue ISSUE (body BODY): records promotion-approved
 #                      on the commit its <!-- promotion-hold: <sha> --> names and closes the issue;
 #                      fails when it names none
@@ -17,7 +17,7 @@
 #                      fails when there is none
 #   promote.sh promoted records prod-promoted on SHA, linking RUN_URL
 #   promote.sh suite   the standing suite against dev: runs DEV_PROOF_COMMAND (DEV_PROOF_SECRET is
-#                      in its environment). With no command, warns that only the [dev] items prove
+#                      in its environment). With no command, warns that the deploy alone proves
 #                      the commit, and passes
 #   promote.sh next    writes promote.py state to $RUNNER_TEMP/state.json, decides from it, prints
 #                      the decision and writes action=, sha= (the commit to promote, or the
@@ -48,8 +48,11 @@ dev() {
 }
 
 record() {
-  python3 .github/agent-runner/owner-checks.py list --kind dev > "$RUNNER_TEMP/items.jsonl"
-  python3 .github/agent-runner/promote.py record "$SHA" "$SUITE" "$RUNNER_TEMP/items.jsonl" "$RUN_URL"
+  local state=failure desc="The standing suite failed against dev"
+  if [[ "$SUITE" == success ]]; then state=success; desc="The standing suite passed on dev"; fi
+  gh api "repos/$GITHUB_REPOSITORY/statuses/$SHA" -f state="$state" -f context=dev-proven \
+    -f description="$desc" -f target_url="$RUN_URL" >/dev/null
+  echo "dev-proven $state: $desc"
 }
 
 approve() {
@@ -72,7 +75,7 @@ promoted() {
 }
 
 suite() {
-  if [[ -z "$DEV_PROOF_COMMAND" ]]; then echo "::warning::no DEV_PROOF_COMMAND variable: only the [dev] items prove this commit"; exit 0; fi
+  if [[ -z "$DEV_PROOF_COMMAND" ]]; then echo "::warning::no DEV_PROOF_COMMAND variable: the deploy alone proves this commit"; exit 0; fi
   bash -c "$DEV_PROOF_COMMAND"
 }
 

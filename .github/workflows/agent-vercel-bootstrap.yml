@@ -1,5 +1,5 @@
 # Fills the GitHub environment `vercel-preview`, which agent-vercel-preview.yml reads, from the
-# environment where the app's Vercel deploy already keeps its token (Vercel-production), so no
+# environment where the app's Vercel deploy already keeps its token (development), so no
 # one types the token or looks up the IDs. GitHub never lets anyone read a secret back, and a
 # prod deploy's environment usually allows only main, so a pull request's preview cannot use it:
 # this job, on main in that environment, copies what vercel-preview lacks into it.
@@ -7,9 +7,9 @@
 #          the secret VERCEL_TOKEN and the variables VERCEL_ORG_ID and VERCEL_PROJECT_ID, and the
 #          repository the secret VERCEL_AUTOMATION_BYPASS_SECRET. When all are there, or the read
 #          is refused (it fails, naming the scopes), the run ends here: nothing
-#          waits on Vercel-production's rules, and no deployment is made there. Not named
+#          waits on development's rules, and no deployment is made there. Not named
 #          `check`: apps require that context of their own CI (the Kit's #155).
-#   fill   in Vercel-production: creates vercel-preview if missing, sets the secret VERCEL_TOKEN
+#   fill   in development: creates vercel-preview if missing, sets the secret VERCEL_TOKEN
 #          from that environment's, and VERCEL_ORG_ID and VERCEL_PROJECT_ID as variables (they
 #          are not secret; any session reads them with `gh variable list --env vercel-preview`).
 #          It sets only what is missing, so a token the owner put there is never replaced.
@@ -18,14 +18,21 @@
 #          the project has none, and stores it as that repository secret (the Kit's #159). Vercel
 #          Deployment Protection puts each preview behind Vercel's login; the bypass lets a request
 #          past it to view a deployment, never deploy, so the agent jobs hold it and send it.
-#          Vercel-production is vercel-preview itself when no other environment holds the token.
+#          development is vercel-preview itself when no other environment holds the token.
+#   preview on every run that read vercel-preview (after fill, unless fill failed), in
+#          vercel-preview: proves the bypass secret opens a preview. It finds the
+#          project's newest READY preview deployment through Vercel's API and requests it with
+#          the header x-vercel-protection-bypass: 200 and HTML pass, printing
+#          `preview <host>: 200`; a 302 to Vercel's login (vercel.com/sso-api) fails the job; no
+#          preview yet passes, saying so. It prints only the status and the host.
 # It runs on each push to main and by hand (`gh workflow run agent-vercel-bootstrap.yml`). No
 # checkout and no action: only gh, and curl and jq for Vercel's API, and nothing it reads is echoed (GitHub
 # masks secrets anyway, and the bypass step masks the secret it reads from Vercel).
 # Each job runs .github/agent-runner/vercel-bootstrap.sh as the default branch holds it, read with
 # the read-only token.
-# Once vercel-preview is complete and the repository holds VERCEL_AUTOMATION_BYPASS_SECRET, the
-# next install-agent-action drops this workflow.
+# It stays once vercel-preview is complete and the repository holds VERCEL_AUTOMATION_BYPASS_SECRET:
+# fill then skips, and each run still proves the secret opens a preview. install-agent-action drops
+# it only when the app has no vercel.json.
 #
 # WORKFLOW_INSTALL_TOKEN, the owner's fine-grained token, needs Read and write for "Secrets" (the
 # repository's, and the environment's) and "Environments", and for "Administration" when
@@ -68,7 +75,7 @@ jobs:
           GH_TOKEN: ${{ secrets.WORKFLOW_INSTALL_TOKEN }}
           REPO: ${{ github.repository }}
         # Only a missing environment or a missing name reads as incomplete. A read that fails (no
-        # token, a missing scope) fails here, so fill never enters Vercel-production (a
+        # token, a missing scope) fails here, so fill never enters development (a
         # deployment there, a reviewer asked) on each push only to be refused.
         run: bash "$RUNNER_TEMP/vercel-bootstrap.sh" read
 
@@ -77,7 +84,7 @@ jobs:
     if: needs.vercel-bootstrap-read.outputs.complete != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    environment: "Vercel-production"
+    environment: "development"
     permissions:
       contents: read
     steps:
@@ -89,11 +96,11 @@ jobs:
         run: >-
           gh api "repos/$GITHUB_REPOSITORY/contents/.github/agent-runner/vercel-bootstrap.sh?ref=$BRANCH"
           -H 'Accept: application/vnd.github.raw' > "$RUNNER_TEMP/vercel-bootstrap.sh"
-      - name: Fill vercel-preview from Vercel-production
+      - name: Fill vercel-preview from development
         env:
           GH_TOKEN: ${{ secrets.WORKFLOW_INSTALL_TOKEN }}
           REPO: ${{ github.repository }}
-          SOURCE: "Vercel-production"
+          SOURCE: "development"
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
           VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID || vars.VERCEL_ORG_ID }}
           VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID || vars.VERCEL_PROJECT_ID }}
@@ -103,8 +110,35 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.WORKFLOW_INSTALL_TOKEN }}
           REPO: ${{ github.repository }}
-          SOURCE: "Vercel-production"
+          SOURCE: "development"
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
           VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID || vars.VERCEL_ORG_ID }}
           VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID || vars.VERCEL_PROJECT_ID }}
         run: bash "$RUNNER_TEMP/vercel-bootstrap.sh" bypass
+
+  preview:
+    needs: [vercel-bootstrap-read, fill]
+    if: ${{ !cancelled() && needs.vercel-bootstrap-read.result == 'success' && needs.fill.result != 'failure' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: vercel-preview
+    permissions:
+      contents: read
+    steps:
+      # vercel-bootstrap.sh as the default branch holds it.
+      - name: Read vercel-bootstrap.sh from the default branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ github.event.repository.default_branch }}
+        run: >-
+          gh api "repos/$GITHUB_REPOSITORY/contents/.github/agent-runner/vercel-bootstrap.sh?ref=$BRANCH"
+          -H 'Accept: application/vnd.github.raw' > "$RUNNER_TEMP/vercel-bootstrap.sh"
+      - name: Open the newest preview with the bypass secret
+        env:
+          REPO: ${{ github.repository }}
+          SOURCE: vercel-preview
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ vars.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ vars.VERCEL_PROJECT_ID }}
+          VERCEL_AUTOMATION_BYPASS_SECRET: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
+        run: bash "$RUNNER_TEMP/vercel-bootstrap.sh" preview
