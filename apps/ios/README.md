@@ -261,11 +261,12 @@ out of time replaces it (`finishTasksAndInvalidate` on the old session, so
 other requests on it are not cancelled), and the resend and every later request
 open a new connection. Requests stuck on the same stale session replace it once.
 The web client's resend (#920, `apps/web/src/api/request-policy.ts`) has the
-same flaw and no fix: `fetch` gives page script no hold on the browser's
-connection pool (no option opens a new connection or closes one), and aborting
-the attempt resets only its HTTP/2 stream, so the resend may ride the same
-connection until the browser drops it itself (the server's GOAWAY, a reset, or
-its own idle limit).
+same flaw and no fix here: `fetch` has no standard option that opens a new
+connection or closes one, and aborting the attempt resets only its HTTP/2
+stream, so the resend may ride the same connection until the browser drops it
+itself (the server's GOAWAY, a reset, or its own idle limit). Browser-specific
+ways round it (a different `credentials` mode, which Chromium pools apart, or a
+second host name for the API) are tracked in #1043.
 
 **Trace id and metrics (#597).** A third middleware, `TraceIDMiddleware`,
 puts an error answer's `X-Request-ID` (the request's trace id) in its JSON
