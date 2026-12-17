@@ -29,6 +29,9 @@
  *       and every subsequent (deploy) step is gated on its `fresh` output.
  *     - there is NO credential-guard job; `environment: production` appears ONLY
  *       on the deploy jobs (deploy-api, promote-api), nowhere else.
+ *     - those two jobs share the job-level concurrency group
+ *       app-deploy-prod-production (cancel-in-progress false); the workflow has
+ *       none, so a run whose jobs all skip never cancels a pending deploy (#917).
  *     - Azure Functions Core Tools is pinned to an explicit version (never @latest).
  *   infra-deploy-prod.yml — manual/recovery, plan-only:
  *     - has `workflow_dispatch`, NO `push` trigger, and NO live `terraform apply`
@@ -395,8 +398,18 @@ describe('MG-21: prod deploy split (corrective / Option A)', () => {
       );
     });
 
-    it('never cancels an in-flight app deploy', () => {
-      expect(wf.concurrency?.['cancel-in-progress']).toBe(false);
+    it('never cancels an in-flight app deploy, and a run whose jobs skip never cancels a pending one', () => {
+      // #917: Agent promote starts this workflow hourly and on every issue comment. A
+      // workflow-level group keeps one pending run, so such a run (all jobs skipped)
+      // would replace a pending CI run and drop its deploy. Only the deploy jobs queue.
+      expect(wf.concurrency).toBeUndefined();
+      for (const name of ['deploy-api', 'promote-api']) {
+        expect(jobs[name]?.concurrency).toEqual({
+          group: 'app-deploy-prod-production',
+          'cancel-in-progress': false,
+        });
+      }
+      expect(jobs['resolve-promoted']?.concurrency).toBeUndefined();
     });
 
     it('func-publish authenticates via the OIDC APP-DEPLOYMENT identity (AZURE_APP_DEPLOY_CLIENT_ID), not the plan/Reader identity', () => {

@@ -28,9 +28,10 @@ env:
   COREPACK_ENABLE_DOWNLOAD_PROMPT: '0'
   FUNC_CORE_TOOLS_VERSION: '4.12.1'
 
-concurrency:
-  group: app-deploy-prod-production
-  cancel-in-progress: false
+# No workflow-level concurrency: a group keeps one pending run, and every Agent
+# promote run (hourly, and on each issue comment) starts this workflow, so a
+# run whose jobs all skip would cancel a pending CI run's deploy. The two deploy
+# jobs share a job-level group instead; a skipped job never enters it.
 
 jobs:
   deploy-api:
@@ -47,6 +48,9 @@ jobs:
       vars.PROD_DEPLOY_ENABLED == 'true'
     runs-on: ubuntu-latest
     environment: production
+    concurrency:
+      group: app-deploy-prod-production
+      cancel-in-progress: false
     permissions:
       id-token: write
       contents: read
@@ -213,6 +217,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     environment: production
+    concurrency:
+      group: app-deploy-prod-production
+      cancel-in-progress: false
     permissions:
       id-token: write
       contents: read
