@@ -8,7 +8,7 @@ status; a Cook's own page shows its details, Cuts and temperature chart.
 - `history-list` lists the User's Cooks with name, Device, start, end and status.
 - `history-filter` narrows the list by Device and by status (All, Active, Completed). The filters live in the URL (`/cooks?deviceId=<id>&status=completed`), so a recipe can open a filtered list directly. The list also reads `Loading cooks…`, `You have no cooks yet.` or `No cooks match these filters.` (The contract has a `cancelled` status, but nothing in the API writes it: Stop writes `completed`.)
 - `history-more` loads older Cooks with **Load more**.
-- `history-detail` opens a finished Cook: Status `completed`, Device, Started, Ended, Smoker target and range, Notes (an empty field reads `—`), Cuts with their Milestones' states (`Pending`, `Reached <time>`, `Acknowledged <time>`), and `region "Temperature chart"`. Read-only: no **Stop cook**, **Change cuts**, **Acknowledge** or Alarms.
+- `history-detail` opens a finished Cook: Status `completed`, Device, Started, Ended, Smoker target and range, Notes (an empty field reads `—`), Cuts with their Milestones' states (`Pending`, `Reached <time>`, `Acknowledged <time>`), and `region "Temperature chart"`. Read-only: no **Stop cook**, **Edit targets**, **Acknowledge** or Alarms.
 - `history-not-found` an unknown id of 1–128 characters (`GET /cooks/<id>` answers 404) shows `heading "This cook was not found"` and `link "Back to cooks"`. Any other refusal shows its message and `link "Back to cooks"` with no heading.
 
 ## How to get to it (user POV)

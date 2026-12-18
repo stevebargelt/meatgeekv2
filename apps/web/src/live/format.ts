@@ -51,8 +51,21 @@ export function formatTemperatureSpread(
   unit: TemperatureUnit | undefined
 ): string {
   if (unit === undefined) return '—';
-  const value = toOneDecimal(unit === 'celsius' ? (fahrenheit * 5) / 9 : fahrenheit);
-  return `± ${value} ${unitSymbol(unit)}`;
+  return `± ${toDisplaySpread(fahrenheit, unit)} ${unitSymbol(unit)}`;
+}
+
+/** A temperature difference in °F as a number in the device's unit: scaled by 5/9 for celsius, one decimal. */
+export function toDisplaySpread(fahrenheit: number, unit: TemperatureUnit): number {
+  return toOneDecimal(unit === 'celsius' ? (fahrenheit * 5) / 9 : fahrenheit);
+}
+
+/**
+ * A temperature difference typed in the device's unit, as °F for the API: a
+ * celsius device's is scaled by 9/5 and rounded to one decimal; a fahrenheit
+ * one is sent as typed.
+ */
+export function spreadToFahrenheit(value: number, unit: TemperatureUnit): number {
+  return unit === 'celsius' ? toOneDecimal((value * 9) / 5) : value;
 }
 
 /** Rounded to one decimal, never -0. */

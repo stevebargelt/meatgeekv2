@@ -75,6 +75,12 @@ describe('callApi: refusals come from the error code', () => {
     [404, 'RECIPE_NOT_FOUND', 'notFound', API_SAYS],
     [409, 'COOK_ACTIVE', 'cookActive', 'Stop the active cook on this device before releasing it.'],
     [
+      409,
+      'COOK_NOT_ACTIVE',
+      'cookNotActive',
+      'This cook has ended, so it can no longer be changed.',
+    ],
+    [
       403,
       'CLAIM_REFUSED',
       'claimRefused',

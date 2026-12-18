@@ -9,6 +9,8 @@ import {
   validateCookTargets,
   type ValidCookTargets,
 } from '../../../api/src/functions/cooks/cook-requests';
+// eslint-disable-next-line @nx/enforce-module-boundaries
+import { invalidSmokerRange } from '../../../api/src/functions/cooks/active-cook/smoker-rule';
 import { FROZEN_NOW_MS, frozenIso } from './clock';
 import { corsHeaders, fulfillPreflight } from './http';
 
@@ -195,6 +197,17 @@ export class FakeApi {
       if (!cook) return reply(404, notFound('NOT_FOUND'));
       if (cook.status !== 'active') return reply(409, cookNotActive());
       return reply(200, this.updateTargets(cook, validated.value));
+    }
+    if (method === 'PUT' && (params = match(/^\/cooks\/([^/]+)\/smoker-range$/))) {
+      // As update-cook-smoker.ts: the body's rules first (the route's own
+      // invalidSmokerRange), then 404, then 409.
+      const range = smokerRangeOf(recorded.body);
+      if (!range.ok) return reply(400, validationError(range.message));
+      const cook = this.cooks.get(params[0]);
+      if (!cook) return reply(404, notFound('NOT_FOUND'));
+      if (cook.status !== 'active') return reply(409, cookNotActive());
+      cook.smokerRange = range.value;
+      return reply(200, cook);
     }
     if (
       method === 'POST' &&
@@ -451,6 +464,24 @@ function cookActive(): Json<'deleteDevice', 409> {
 
 function validationError(message: string): Json<'updateCookTargets', 400> {
   return { error: 'VALIDATION_ERROR', message, requestId: randomUUID() };
+}
+
+/** As update-cook-smoker.ts `valueOf` for the range: the range, or the 400 message. */
+function smokerRangeOf(
+  body: unknown
+): { ok: true; value: number } | { ok: false; message: string } {
+  if (typeof body !== 'object' || body === null || Array.isArray(body)) {
+    return { ok: false, message: 'Request body must be a JSON object' };
+  }
+  const extra = Object.keys(body).find(key => key !== 'smokerRange');
+  if (extra !== undefined) return { ok: false, message: `${extra} is not a field of this request` };
+  const value: unknown = 'smokerRange' in body ? body.smokerRange : undefined;
+  if (value === undefined) return { ok: false, message: 'smokerRange is required' };
+  const invalid = invalidSmokerRange(value);
+  if (invalid !== undefined || typeof value !== 'number') {
+    return { ok: false, message: `smokerRange: ${invalid ?? 'must be a number'}` };
+  }
+  return { ok: true, value };
 }
 
 function cookNotActive(): Json<'updateCookTargets', 409> {
