@@ -15,7 +15,6 @@ const TOOLS = [
   ['az', ['version', '-o', 'none'], 'brew install azure-cli'],
   ['gh', ['--version'], 'brew install gh'],
   ['go', ['version'], 'brew install go'],
-  ['python3', ['--version'], 'xcode-select --install'],
 ];
 
 export const CLAIM_NAME = 'Sim smoker';
@@ -210,7 +209,7 @@ export async function stopCooks(ctx, api, also = []) {
 
 /**
  * The setup of a check on the owner's real Device (`device: 'pi'`): only the
- * API token (az), recording (gh, python3). It needs no simdevice and no Go.
+ * API token (az) and filing a failure's bug (gh). It needs no simdevice and no Go.
  */
 export async function setUpForPi(ctx) {
   ctx.out('Setting up…');

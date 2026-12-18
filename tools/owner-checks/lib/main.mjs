@@ -1,22 +1,22 @@
 // `run <id>` and `run --sitting <kind>`: one setup, then each scenario and its record.
-import { openChecks, record } from './record.mjs';
+import { record } from './record.mjs';
 import { runScenario } from './runner.mjs';
 import { setUp, setUpForPi } from './setup.mjs';
 
 export const USAGE = `usage: tools/owner-checks/run <check id>          e.g. tools/owner-checks/run 823.5
-       tools/owner-checks/run --sitting phone     every open phone check with a scenario, in a row
-       tools/owner-checks/run --sitting device    every open check on the real Pi with a scenario`;
+       tools/owner-checks/run --sitting phone     every phone check with a scenario, in a row
+       tools/owner-checks/run --sitting device    every check on the real Pi with a scenario`;
+
+/** The sitting a scenario belongs to: `device` on the owner's real Pi, else `phone`. */
+const sittingOf = scenario => (scenario.device === 'pi' ? 'device' : 'phone');
 
 /** Returns the exit code. */
 export async function main(argv, ctx, api, scenarios) {
   let ids;
   if (argv[0] === '--sitting' && argv[1]) {
-    const open = await openChecks(ctx, argv[1]);
-    ids = open.map(c => c.id).filter(id => scenarios[id]);
-    for (const c of open.filter(c => !scenarios[c.id]))
-      ctx.out(`No scenario yet for ${c.id}; do it by hand from the Owner checks issue.`);
+    ids = Object.keys(scenarios).filter(id => sittingOf(scenarios[id]) === argv[1]);
     if (!ids.length) {
-      ctx.out(`No open ${argv[1]} check has a scenario.`);
+      ctx.out(`No ${argv[1]} check has a scenario.`);
       return 0;
     }
   } else if (argv.length === 1 && scenarios[argv[0]]) {
@@ -37,7 +37,7 @@ export async function main(argv, ctx, api, scenarios) {
   let leftBehind = false;
   for (const id of ids) {
     const result = await runScenario(ctx, api, scenarios[id]);
-    // The owner's answers still count, so they are recorded; the exit code says
+    // The owner's answers still count, so they are reported; the exit code says
     // a Cook is left running, or a Device's unit is not put back.
     const rec = await record(ctx, scenarios[id], result);
     if (!result.cleanedUp) leftBehind = true;

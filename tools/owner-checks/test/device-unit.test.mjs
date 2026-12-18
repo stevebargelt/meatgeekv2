@@ -8,7 +8,6 @@ import { NoAnswer, runScenario } from '../lib/runner.mjs';
 import { SCENARIOS } from '../scenarios/index.mjs';
 import { fakeApi, fakeCtx, fakeShell } from './fakes.mjs';
 
-const SCRIPT = '/repo/.github/agent-runner/owner-checks.py';
 const S = SCENARIOS['1009.3'];
 const PI = {
   id: 'meatgeek-proto-1',
@@ -64,7 +63,7 @@ test('1009.3: a Device with no unit stored is put back on fahrenheit, the defaul
   assert.equal(unit(w), 'fahrenheit');
 });
 
-test('1009.3: n still restores the unit, files the bug about the Device and marks it failed', async () => {
+test('1009.3: n still restores the unit, files the bug about the Device, and it is failed', async () => {
   const w = world({ answers: ['n'] });
   assert.equal(await main(['1009.3'], w.ctx, w.f.api, SCENARIOS), 0);
   assert.equal(unit(w), 'fahrenheit');
@@ -74,10 +73,10 @@ test('1009.3: n still restores the unit, files the bug about the Device and mark
   assert.match(gh, /\*\*Owner's answer:\*\* no/);
   assert.match(gh, /the Device `meatgeek-proto-1` in dev/);
   assert.doesNotMatch(gh, /Cook:/);
-  assert.ok(w.shell.calls.includes(`python3 ${SCRIPT} set 1009.3 failed --note #999`));
+  assert.equal(w.out.at(-1), '\nDone. 1009.3: failed (bug #999)');
 });
 
-test('1009.3 run end to end: only the az, gh and python3 setup, then done with the answer', async () => {
+test('1009.3 run end to end: only the az and gh setup, then done with the answer', async () => {
   const w = world({ answers: ['y'] });
   assert.equal(await main(['1009.3'], w.ctx, w.f.api, SCENARIOS), 0);
   assert.ok(
@@ -86,10 +85,8 @@ test('1009.3 run end to end: only the az, gh and python3 setup, then done with t
   );
   assert.ok(w.shell.calls.includes('az account show -o none'));
   assert.ok(w.shell.calls.includes('gh auth status'));
-  assert.equal(
-    w.shell.calls.find(c => c.startsWith('python3 /')),
-    `python3 ${SCRIPT} set 1009.3 done --note owner-checks runner: y at 2026-12-02 18:30 UTC`
-  );
+  assert.ok(!w.shell.calls.some(c => c.startsWith('python3')));
+  assert.ok(w.out.includes('1009.3 is done: owner-checks runner: y at 2026-12-02 18:30 UTC'));
   assert.equal(w.out.at(-1), '\nDone. 1009.3: done');
 });
 
@@ -127,7 +124,7 @@ test('1009.3: Ctrl-C at the question still restores the unit, and records nothin
   };
   await assert.rejects(main(['1009.3'], w.ctx, w.f.api, SCENARIOS), { name: 'AbortError' });
   assert.equal(unit(w), 'fahrenheit');
-  assert.ok(!w.shell.calls.some(c => c.startsWith('python3 /') || c.startsWith('gh issue')));
+  assert.ok(!w.shell.calls.some(c => c.startsWith('python3') || c.startsWith('gh issue')));
 });
 
 test('1009.3: a restore refused once (409) is retried', async () => {
@@ -165,20 +162,14 @@ test('1009.3: a unit that cannot be restored: the answer is recorded, the fix is
   );
   assert.ok(w.out.some(l => l.includes('before running this check again')));
   assert.ok(w.out.some(l => l.includes('a rerun would note celsius')));
-  assert.ok(w.shell.calls.some(c => c.includes('set 1009.3 done')));
   assert.match(w.out.at(-1), /1009\.3: done \(the Device's unit is not restored\)/);
 });
 
-test('--sitting device runs the open Pi check with only the Pi setup', async () => {
+test('--sitting device runs the Pi check, and no phone check, with only the Pi setup', async () => {
   const w = world({ answers: ['y'] });
-  const exec = w.ctx.exec;
-  w.ctx.exec = async (cmd, args, o) =>
-    args[1] === 'list'
-      ? { code: 0, stdout: '{"id":"1009.3","kind":"device"}\n', stderr: '' }
-      : exec(cmd, args, o);
   assert.equal(await main(['--sitting', 'device'], w.ctx, w.f.api, SCENARIOS), 0);
   assert.ok(!w.shell.calls.some(c => /^(go|bash) /.test(c) || c.startsWith('az iot')));
-  assert.ok(w.shell.calls.some(c => c.includes('set 1009.3 done')));
+  assert.equal(w.out.at(-1), '\nDone. 1009.3: done');
   assert.equal(unit(w), 'fahrenheit');
 });
 
