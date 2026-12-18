@@ -21,8 +21,9 @@ These are errors in every TypeScript project (`api`, `web`, `web-e2e`, `api-inte
 - No `any`, no `!`, and no `as` except `as const`: each switches the type checker off. Enforced by
   `@typescript-eslint/no-explicit-any`, `@typescript-eslint/no-non-null-assertion` and
   `@typescript-eslint/consistent-type-assertions`.
-- `crypto` and `node:crypto` are imported only by the modules that own hashes and random ids (Global APIs have one
-  owner, [docs/agents/coding-standards.md](docs/agents/coding-standards.md)). Enforced by
+- Global APIs have one owner: `process.env`, `fetch`, the clock (`Date`, timers), randomness and the console are read
+  in one module per app, and everything else takes what it needs from there. So `crypto` and `node:crypto` are
+  imported only by the modules that own hashes and random ids. Enforced by
   `@typescript-eslint/no-restricted-imports`, and `require()` or `import()` of them by `no-restricted-syntax`; the owners are listed, file by file, in an override at the end of
   `apps/api/.eslintrc.json` and `apps/web-e2e/.eslintrc.json`. A new owner is added there, in the same pull request.
 

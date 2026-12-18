@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { LIVE_WINDOW_INTERVALS } from '@meatgeekv2/api-specs';
 import type { components } from '@meatgeekv2/api-specs/types';
 import { useApi } from '../api/api-context';
+import { callApi } from '../api/outcome';
 import type { Device } from '../api/client';
 import { PROBE_LINES } from '../cooks/chart-series';
 import { formatDateTime, useNow } from '../cooks/time';
@@ -130,16 +131,15 @@ function useDevice(deviceId: string, readAt: number): DeviceAnswer {
           ? previous
           : { status: 'failed', deviceId }
       );
-    api
-      .GET('/devices/{id}', { params: { path: { id: deviceId } } })
-      .then(({ data }) => {
+    // callApi never rejects: a throw comes back as a Problem, which the panel
+    // shows as the Device not being read.
+    void callApi(() => api.GET('/devices/{id}', { params: { path: { id: deviceId } } })).then(
+      outcome => {
         if (!current) return;
-        if (data) setDevice({ status: 'loaded', device: data, deviceId });
+        if (outcome.ok) setDevice({ status: 'loaded', device: outcome.data, deviceId });
         else failed();
-      })
-      .catch(() => {
-        if (current) failed();
-      });
+      }
+    );
     return () => {
       current = false;
     };

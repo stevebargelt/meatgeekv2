@@ -1,13 +1,10 @@
 name: Agent promote
 
 # Prod receives only commits proven on dev (the Kit's ADR 0006, rules 4 and 5).
-# - prove: after the dev deploy and the agent's proof of the [dev] items that follow it (the
-#   "Agent checks" run the deploy started), run the app's standing suite against dev, and record
-#   the result as the commit status `dev-proven` on the commit dev runs: the head of the newest
-#   run of Deploy Dev App that deployed (not main's head, which may not have reached dev). Success
-#   when the suite passes and every [dev] item of the pull requests since the last green proof
-#   (less any a later commit reverts) is proven; pending while one is still open; failure when
-#   the suite or one of them failed, so a failed item fails every later commit until it is covered.
+# - prove: after each run of the dev deploy (Deploy Dev App), run the app's standing suite against
+#   dev, and record the result as the commit status `dev-proven` on the commit dev runs: the head
+#   of the newest run of Deploy Dev App that deployed (not main's head, which may not have reached
+#   dev). Success when the suite passes, failure when it fails.
 # - decide: .github/agent-runner/promote.py state, then decide, reads main's newest commits and says what to do:
 #   promote the newest dev-proven commit; wait, with a ready-for-human issue, for the owner on a
 #   one-way door; or, when dev's newest proof failed, freeze (prod stays put) with a
@@ -23,7 +20,7 @@ name: Agent promote
 # Installed by the Kit's runners/github-actions/bin/install-agent-action; change the template there.
 on:
   workflow_run:
-    workflows: ['Agent checks']
+    workflows: ['Deploy Dev App']
     types: [completed]
   schedule:
     - cron: '17 * * * *'
@@ -38,16 +35,13 @@ permissions: {}
 
 jobs:
   prove:
-    # Only the Agent checks run a dev deploy started, once it has settled the [dev] items.
-    if: github.event_name == 'workflow_run' && github.event.workflow_run.event == 'workflow_run'
+    if: github.event_name == 'workflow_run'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     environment: dev
     permissions:
       actions: read
       contents: read
-      issues: read
-      pull-requests: read
       statuses: write
     concurrency:
       group: agent-promote-prove
@@ -63,7 +57,7 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/contents/.github/agent-runner/promote.sh?ref=$BRANCH"
           -H 'Accept: application/vnd.github.raw' > "$RUNNER_TEMP/promote.sh"
       # The commit dev runs: the newest successful deploy whose acceptance (or verify, smoke, test)
-      # job ran, the test agent-checks.yml uses, as a deploy also ends "success" when it skips. A
+      # job ran, as a deploy also ends "success" when it skips. A
       # commit whose proof is already decided is not proved again: that would move its red_since.
       - name: The commit dev runs
         id: dev
@@ -289,25 +283,6 @@ jobs:
           { echo "VERIFY_TOKEN_COMMAND=$RUNNER_TEMP/bin/agent-verify-token"; echo "AGENT_VERIFY_KIT_DIR=$d/kit"; } >> "$GITHUB_ENV"
           "$RUNNER_TEMP/bin/agent-verify-token" >/dev/null && echo "agent verify identity: token OK"
 
-      # The Protection Bypass for Automation of the Vercel preview (#159 in the Kit): it lets a
-      # request past the Vercel login to view a preview, never deploy. In mode-600 files under
-      # RUNNER_TEMP.
-      - name: Vercel preview bypass
-        continue-on-error: true
-        env:
-          SECRET: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
-        run: |
-          set -euo pipefail
-          # A secret set with a trailing newline would break the header and the transcript scrub.
-          SECRET="$(printf '%s' "$SECRET" | tr -d '\r\n')"
-          [[ -n "$SECRET" ]] || { echo "::warning::VERCEL_AUTOMATION_BYPASS_SECRET is not set, so Vercel previews behind Deployment Protection cannot be opened (agent-vercel-bootstrap.yml sets it)"; exit 0; }
-          d="$RUNNER_TEMP/vercel-bypass"; mkdir -p "$d" "$RUNNER_TEMP/bin"; chmod 700 "$d"
-          (umask 077; printf '%s' "$SECRET" > "$d/secret"; printf 'x-vercel-protection-bypass: %s' "$SECRET" > "$d/header")
-          printf '#!/usr/bin/env bash\nVERCEL_AUTOMATION_BYPASS_SECRET="$(cat %q)"\nexport VERCEL_AUTOMATION_BYPASS_SECRET\nexec "$@"\n' "$d/secret" > "$RUNNER_TEMP/bin/with-vercel-bypass"
-          chmod +x "$RUNNER_TEMP/bin/with-vercel-bypass"
-          { echo "VERCEL_BYPASS_HEADER=$d/header"; echo "VERCEL_BYPASS_COMMAND=$RUNNER_TEMP/bin/with-vercel-bypass"; } >> "$GITHUB_ENV"
-          echo "Vercel preview bypass: curl -H @$d/header <url>, or $RUNNER_TEMP/bin/with-vercel-bypass <command>"
-
       - name: Standing suite against dev
         id: suite
         if: steps.dev.outputs.sha != ''
@@ -325,7 +300,6 @@ jobs:
           SHA: ${{ steps.dev.outputs.sha }}
           SUITE: ${{ steps.suite.outcome }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        # From the checkout of the commit dev runs: its owner checks and promote.py.
         run: bash "$RUNNER_TEMP/promote.sh" record
 
   approve:

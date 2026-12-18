@@ -2,7 +2,7 @@
 # under .github/workflows/, so an agent stages the whole file at .github/staged-workflows/<name>.yml
 # instead. agent-review.yml reads each staged workflow against main's copy with the staged-workflow
 # policy (holds.py staged-workflow): one that passes merges itself after review, and one that fails,
-# or any agent workflow, is held for the owner, whose merge is then the approval. The agent may not write under .claude/ either, so it stages a
+# or any agent workflow, is held (needs-owner), whose merge is then the approval. The agent may not write under .claude/ either, so it stages a
 # skill as the whole folder at .github/staged-skills/<name>/ (agent-verify-upkeep.yml does, for
 # the app's verify skill). A staged skill is not held: the agent proved each change by driving the
 # app and agent-review reviews it, so it merges like any agent pull request.

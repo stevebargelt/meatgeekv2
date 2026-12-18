@@ -12,7 +12,7 @@ and Milestones), watches it live, and stops it.
 - `alarms` open Alarms on an Active Cook (alarms.md).
 - `stop` **Stop cook** → `group "Confirm stop"` (`Stop <name>? The cook is marked completed and the device is told to stop.`, with Cancel) → **Yes, stop cook** (`Stopping…`); status becomes `completed`.
 - `twin-retry` a 503 means the Cook was saved or stopped but its Device was not told. Start: alert `The cook was saved, but the device was not told about it. Retry to tell the device.` with `link "Open the cook"` and `button "Retry"`. Stop: `The cook was stopped, but the device was not told. Retry to tell the device.` with **Retry**. The web app never times out or resends by itself; a network failure shows the browser's fetch error. After a Stop's 503 the Cook reads `completed`, but the Device's twin still names it (`activeCookId`), so the Device's next Readings carry a stopped Cook, until a retried stop answers 200. Seen on dev 2026-12-07 at 02:46 UTC; the retry at 02:48 cleared it. Journeys stop through `scripts/cook.mjs`, which retries.
-- `one-active` a Device with an Active Cook cannot start another: its row shows `link "Cooking: <name>"` instead of **Start cook**; a 409 shows `This device already has an active cook.` with `link "Open the active cook"` (reachable only from a form opened before another client started a Cook); the Cooks page says `Every Device has an Active Cook` when all have one.
+- `one-active` a Device with an Active Cook cannot start another: its row shows `link "Cooking: <name>"` instead of **Start cook**; a 409 shows `This device already has an active cook.` with `link "Open the active cook"` (reachable only from a form opened before another client started a Cook); the Cooks page says `Every Device has an Active Cook` when all have one. Both pages read the Active Cooks through one `GET /cooks?status=active&limit=100` (`useActiveCooks`, #1051): when it answers `hasMore: true` (over 100 Devices cooking) the list is incomplete, every row offers **Start cook**, no row shows `Cooking:`, and the Devices page shows `status` `You have more active cooks than MeatGeek reads at once, so any device may be busy. Starting a cook on a busy device says so.`; Start Cook offers every Device. Dev cannot reach 100 Active Cooks, so that branch is proven by `start-cook.spec.tsx` and `start-cook-entry.spec.tsx` only.
 
 ## How to get to it (user POV)
 
@@ -41,6 +41,11 @@ Preconditions:
   Cook through the API if anything fails between start and stop. PASS on dev 2026-12-07 at
   154def76 and again at 9e716c32 (#758), where the live panel read `Live · last Reading 0 s ago`
   and `Reading at 12/6/2026, 7:27:42 PM (0 s ago)` (`dist/.verify/20261207T014805Z-17005`).
+- **The two pages agree proven by** `journeys/active-cooks-agree.mjs` (#1051): starts a Cook on
+  the Verification Device through the API, then the Devices page row shows `Cooking: <name>` with no
+  **Start cook** and no may-be-busy note, and the Cooks page's Start a cook does not offer that Device
+  (`Every Device has an Active Cook` when it is the only one); stops the Cook whatever happens.
+  PASS on dev 2026-12-17 (pipeline agent run).
 - **Leaving Live proven by** `journeys/live-panel-leaves-live.mjs` (#956): the same start, 5
   Readings 2 s apart, `data-state="live"`, then once simdevice stops, `online` or `offline` with
   the badge `<Online|Offline> · last Reading <age> ago` within the Live window plus 60 s, then

@@ -29,7 +29,7 @@ doctor_wf=agent-verify-doctor.yml
 # AGENT_AUTOMERGE. "Ever passed" asks for successes alone, so no number of later runs hides one.
 read_runs() {
   local out
-  out=$(gh run list --repo "$REPO" --workflow "$doctor_wf" --branch "$BASE" "$@" \
+  out=$(gh run list --repo "$REPO" --workflow "$doctor_wf" --branch "$BASE" --event workflow_dispatch "$@" \
     --json status,conclusion,createdAt 2>/dev/null) && jq -e 'type == "array"' >/dev/null 2>&1 <<<"$out" && printf '%s' "$out"
 }
 if ! passed=$(read_runs --status success --limit 1) || ! runs=$(read_runs --limit 50); then

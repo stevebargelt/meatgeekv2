@@ -157,7 +157,8 @@ export class FakeApi {
     if (method === 'GET' && (params = match(/^\/devices\/([^/]+)$/))) {
       return this.owns(params[0])
         ? reply(200, this.getDevice())
-        : reply(404, notFound('DEVICE_NOT_FOUND'));
+        : // As get-device.ts (deviceNotFound): NOT_FOUND, unlike DELETE's DEVICE_NOT_FOUND.
+          reply(404, notFound('NOT_FOUND'));
     }
     if (method === 'DELETE' && (params = match(/^\/devices\/([^/]+)$/))) {
       if (!this.owns(params[0])) return reply(404, notFound('DEVICE_NOT_FOUND'));

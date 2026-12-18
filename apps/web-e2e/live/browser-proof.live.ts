@@ -226,10 +226,12 @@ test('live: sign in with TOTP, claim the device, start a cook, see a pushed read
 
     await test.step('2. sign in on the real Microsoft pages', async () => {
       // #917: the staging host's Deployment Protection bypass, on the web
-      // app's own requests only (not the API's nor Microsoft's).
-      if (Object.keys(env.webHeaders).length > 0) {
+      // app's own requests only (not the API's nor Microsoft's). Playwright
+      // routes no followed redirect, so the return from Microsoft relies on
+      // the bypass cookie these headers ask Vercel to set (#1054).
+      if (Object.keys(env.browserWebHeaders).length > 0) {
         await page.route(`${appOrigin}/**`, route =>
-          route.continue({ headers: { ...route.request().headers(), ...env.webHeaders } })
+          route.continue({ headers: { ...route.request().headers(), ...env.browserWebHeaders } })
         );
       }
       await page.goto(appOrigin);

@@ -2,7 +2,8 @@ import { useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { useApi } from '../api/api-context';
 import type { Cook, Device } from '../api/client';
-import { problemFromError, problemFromResponse, type ApiProblem } from '../api/problem';
+import { callApi } from '../api/outcome';
+import type { ApiProblem } from '../api/problem';
 import { ProblemMessage } from '../api/problem-message';
 import { StartCookForm } from '../cooks/start-cook-form';
 import { connectionText } from './connection';
@@ -26,12 +27,6 @@ interface DeviceRowProps {
 /** Columns in the device table; the start-cook and release rows span them all. */
 const DEVICE_COLUMNS = 6;
 
-/** What a refused DELETE /devices/{id} says, by status. */
-export const RELEASE_MESSAGES = {
-  cookActive: 'Stop the active cook on this device before releasing it.',
-  busy: 'The device service is busy — try again.',
-} as const;
-
 export function DeviceRow({
   device,
   now,
@@ -46,7 +41,8 @@ export function DeviceRow({
   const [name, setName] = useState(device.name);
   const [problem, setProblem] = useState<ApiProblem | null>(null);
   const [saving, setSaving] = useState(false);
-  const [release, setRelease] = useState<'idle' | 'confirming' | 'releasing'>('idle');
+  // `retrying`: Retry after a twin failure resends the release, with no confirm step.
+  const [release, setRelease] = useState<'idle' | 'confirming' | 'releasing' | 'retrying'>('idle');
   const [releaseProblem, setReleaseProblem] = useState<ApiProblem | null>(null);
 
   function startEditing() {
@@ -64,29 +60,21 @@ export function DeviceRow({
     }
     setProblem(null);
     setSaving(true);
-    try {
-      const { error, response } = await api.PATCH('/devices/{id}', {
+    const outcome = await callApi(() =>
+      api.PATCH('/devices/{id}', {
         params: { path: { id: device.id } },
         body: { name: name.trim() },
-      });
-      if (response.status === 404) {
-        setEditing(false);
-        onNotFound({
-          ...problemFromResponse(error, response),
-          message: `Device ${device.id} was not found. The list has been refreshed.`,
-        });
-        return;
-      }
-      if (error !== undefined || !response.ok) {
-        setProblem(problemFromResponse(error, response));
-        return;
-      }
+      })
+    );
+    setSaving(false);
+    if (outcome.ok) {
       setEditing(false);
       onChanged();
-    } catch (err) {
-      setProblem(problemFromError(err));
-    } finally {
-      setSaving(false);
+    } else if (outcome.problem.refusal?.kind === 'notFound') {
+      setEditing(false);
+      onNotFound(deviceGone(outcome.problem));
+    } else {
+      setProblem(outcome.problem);
     }
   }
 
@@ -95,37 +83,34 @@ export function DeviceRow({
     setRelease('confirming');
   }
 
-  async function releaseDevice() {
-    setRelease('releasing');
-    try {
-      const { error, response } = await api.DELETE('/devices/{id}', {
-        params: { path: { id: device.id } },
-      });
-      if (response.status === 204) {
-        onReleased(device.id);
-        return;
-      }
-      const problem = problemFromResponse(error, response);
-      if (response.status === 404) {
-        onNotFound({
-          ...problem,
-          message: `Device ${device.id} was not found. The list has been refreshed.`,
-        });
-        return;
-      }
-      setRelease('idle');
-      setReleaseProblem(
-        response.status === 409 && problem.code === 'COOK_ACTIVE'
-          ? { ...problem, message: RELEASE_MESSAGES.cookActive }
-          : response.status === 503
-            ? { ...problem, message: RELEASE_MESSAGES.busy }
-            : problem
-      );
-    } catch (err) {
-      setRelease('idle');
-      setReleaseProblem(problemFromError(err));
+  /** DELETE /devices/{id}; safe to resend (ADR-0011, HAR-136), so a twin failure offers Retry. */
+  async function releaseDevice(step: 'releasing' | 'retrying') {
+    setRelease(step);
+    const outcome = await callApi(
+      () => api.DELETE('/devices/{id}', { params: { path: { id: device.id } } }),
+      { action: 'releaseDevice' }
+    );
+    if (outcome.ok) {
+      onReleased(device.id);
+      return;
     }
+    if (outcome.problem.refusal?.kind === 'notFound') {
+      onNotFound(deviceGone(outcome.problem));
+      return;
+    }
+    setRelease('idle');
+    setReleaseProblem(outcome.problem);
   }
+
+  /** A Device the API no longer has for this User: the page re-reads its list. */
+  function deviceGone(problem: ApiProblem): ApiProblem {
+    return {
+      ...problem,
+      message: `Device ${device.id} was not found. The list has been refreshed.`,
+    };
+  }
+
+  const twinFailed = releaseProblem?.refusal?.kind === 'deviceTwinFailed';
 
   return (
     <>
@@ -160,7 +145,21 @@ export function DeviceRow({
             </>
           )}
           {problem && <ProblemMessage problem={problem} />}
-          {releaseProblem && <ProblemMessage problem={releaseProblem} />}
+          {releaseProblem && twinFailed && (
+            <div className="notice" role="alert">
+              <p>
+                <ProblemMessage variant="inline" problem={releaseProblem} />
+              </p>
+              <button
+                type="button"
+                disabled={release === 'retrying'}
+                onClick={() => void releaseDevice('retrying')}
+              >
+                {release === 'retrying' ? 'Retrying…' : 'Retry'}
+              </button>
+            </div>
+          )}
+          {releaseProblem && !twinFailed && <ProblemMessage problem={releaseProblem} />}
         </td>
         <td>
           <code>{device.id}</code>
@@ -196,7 +195,7 @@ export function DeviceRow({
           </td>
         </tr>
       )}
-      {release !== 'idle' && (
+      {(release === 'confirming' || release === 'releasing') && (
         <tr className="form-row">
           <td colSpan={DEVICE_COLUMNS}>
             <div
@@ -211,7 +210,7 @@ export function DeviceRow({
                 <button
                   type="button"
                   disabled={release === 'releasing'}
-                  onClick={() => void releaseDevice()}
+                  onClick={() => void releaseDevice('releasing')}
                 >
                   {release === 'releasing' ? 'Releasing…' : 'Yes, release'}
                 </button>

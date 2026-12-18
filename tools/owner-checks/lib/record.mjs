@@ -1,8 +1,6 @@
-// Records a check's result on the Owner checks issue through
-// .github/agent-runner/owner-checks.py, and files a bug for a failure.
-import path from 'node:path';
-
-export const SCRIPT = '.github/agent-runner/owner-checks.py';
+// Reports a check's result, and files a bug for a failure. Owner checks are no
+// longer items on an issue (the Kit made them the owner-check label on a pull
+// request), so a pass is only printed.
 
 function answersNote(result, ctx) {
   const at = ctx.now().toISOString().slice(0, 16).replace('T', ' ');
@@ -31,9 +29,8 @@ async function run(ctx, cmd, args) {
   return r.stdout;
 }
 
-/** Returns what it recorded, for the summary. */
+/** Returns the result, for the summary. */
 export async function record(ctx, scenario, result) {
-  const script = path.join(ctx.root, SCRIPT);
   const id = scenario.id;
   let bug;
   if (!result.passed) {
@@ -53,24 +50,6 @@ export async function record(ctx, scenario, result) {
     ctx.out(`Filed ${url}`);
   }
   const state = result.passed ? 'done' : 'failed';
-  await run(ctx, 'python3', [
-    script,
-    'set',
-    id,
-    state,
-    '--note',
-    result.passed ? answersNote(result, ctx) : bug,
-  ]);
-  ctx.out(`${id} is ${state} on the Owner checks issue.`);
+  ctx.out(`${id} is ${state}: ${result.passed ? answersNote(result, ctx) : `bug ${bug}`}`);
   return { state, bug };
-}
-
-/** The open checks of a sitting, from the Owner checks issue: [{ id, text }]. */
-export async function openChecks(ctx, kind) {
-  const script = path.join(ctx.root, SCRIPT);
-  const out = await run(ctx, 'python3', [script, 'list', '--kind', kind, '--state', 'open']);
-  return out
-    .split('\n')
-    .filter(Boolean)
-    .map(l => JSON.parse(l));
 }

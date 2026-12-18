@@ -28,8 +28,8 @@ fi
 state=$(gh api "repos/$REPO/issues/$ISSUE" --jq .state)
 if [[ "$state" == closed ]]; then echo "#$ISSUE: closed during the run" | tee -a "$GITHUB_STEP_SUMMARY"; exit "$status"; fi
 # Not --search: the search index lags the pull request the agent just opened.
-pr=$(gh pr list --repo "$REPO" --state open --limit 200 --json url,body \
-  --jq "[.[] | select(.body // \"\" | test(\"(?i)\\\\b(close[sd]?|fix(e[sd])?|resolve[sd]?) #$ISSUE\\\\b\"))][0].url // empty")
+pr=$(gh pr list --repo "$REPO" --state open --limit 200 --json url,closingIssuesReferences \
+  --jq "[.[] | select(any(.closingIssuesReferences[]; .number == $ISSUE))][0].url // empty")
 if [[ -n "$pr" ]]; then echo "#$ISSUE: $pr" | tee -a "$GITHUB_STEP_SUMMARY"; exit "$status"; fi
 # A pull request that does only part of the issue says "Part of #N" (AGENTS.md), so it is
 # a pull request too, not a run that ended without one. It counts open, or merged since this

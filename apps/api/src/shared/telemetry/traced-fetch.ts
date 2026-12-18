@@ -74,7 +74,7 @@ export function tracedFetch(inner: typeof fetch, options: TracedFetchOptions = {
 
 /**
  * The API's one reader of Node's global `fetch` ("Global APIs have one owner",
- * docs/agents/coding-standards.md): the global fetch, traced. Every production
+ * CODING_STANDARDS.md): the global fetch, traced. Every production
  * client builds its fetch from this; tests pass their own through each seam.
  */
 export function tracedGlobalFetch(options: TracedFetchOptions = {}): typeof fetch {

@@ -24,11 +24,8 @@ rules:
       # DESIGN: issue_comment and review triggers start the agent, and
       # claude-code-action runs only for users with write access.
       - agent-mention.yml
-      # DESIGN: agent-checks.yml runs main's copy after the dev deploy (workflow_run) and
+      # DESIGN: agent-promote.yml runs main's copy after the dev deploy (workflow_run) and
       # acts on issue comments only from the repository owner (install-agent-action).
-      - agent-checks.yml
-      # DESIGN: agent-checks.yml and agent-promote.yml run main's copy after the dev deploy (workflow_run) and
-      # act on issue comments only from the repository owner (install-agent-action).
       - agent-promote.yml
 
   adhoc-packages:
@@ -60,6 +57,40 @@ rules:
       # DEBT: no top-level permissions block, so jobs without their own take
       # the repository default.
       - ci.yml
+
+  obfuscation:
+    ignore:
+      # DEBT: the Kit's agent-review.yml template renders its plan job's condition as
+      # '<TF_ROOTS>' != '', a constant (stevieb-kit #263, on #233). Remove with the Kit's fix.
+      - agent-review.yml
+
+  unpinned-uses:
+    config:
+      policies:
+        # DESIGN: each agent workflow is one job that calls the Kit's
+        # called-<name>.yml at its `stable` branch (stevebargelt/stevieb-kit#180):
+        # the app follows the Kit's stable branch by design, so a ref is
+        # enough there. Every other action stays hash-pinned (zizmor's default).
+        'stevebargelt/stevieb-kit/*': ref-pin
+
+  secrets-inherit:
+    ignore:
+      # DESIGN: each agent workflow calls the Kit's called-<name>.yml with
+      # `secrets: inherit` (stevebargelt/stevieb-kit#180). The called workflow
+      # is the Kit's, at its stable branch, and needs the app's secrets.
+      - agent.yml
+      - agent-architecture.yml
+      - agent-docs.yml
+      - agent-install-workflows.yml
+      - agent-mention.yml
+      - agent-promote.yml
+      - agent-review.yml
+      - agent-settings-check.yml
+      - agent-update-branch.yml
+      - agent-vercel-bootstrap.yml
+      - agent-vercel-preview.yml
+      - agent-verify-doctor.yml
+      - agent-verify-upkeep.yml
 
   artipacked:
     ignore:

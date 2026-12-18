@@ -210,7 +210,11 @@ The page reads active cooks with one `GET /cooks?status=active&limit=100` (not
 one call per device) when it opens. A device with an active cook shows
 "Cooking: <name>" linking to it instead of **Start cook**. If that lookup fails
 the page says so and still offers **Start cook**; the API's 409 catches a
-device that is already cooking.
+device that is already cooking. If its answer says there are more pages
+(`hasMore`), the list is incomplete (`callList` in `src/api/outcome.ts`): no row
+shows "Cooking:", every row offers **Start cook**, and a status note says any
+device may be busy. The Devices page and Start a cook read the active cooks
+through one hook (`useActiveCooks`), so they agree.
 
 ### Start a cook (Cooks page)
 

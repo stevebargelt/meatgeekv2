@@ -4,6 +4,7 @@ import {
   BRISKET_BOX,
   TEST_CLAIM_CODE,
   apiPath,
+  deferred,
   errorResponse,
   installFetch,
   jsonResponse,
@@ -11,18 +12,17 @@ import {
 } from '../test/fakes';
 import { accessibleDescription } from '../test/a11y';
 import { renderPages } from '../test/render';
-import { CLAIM_MESSAGES } from './claim-device-page';
 
 /**
  * A fake API: `claim` answers each POST /devices/claim; a successful claim
  * puts BRISKET_BOX in the list GET /devices returns.
  */
-function fakeApi(claim: (req: RecordedRequest) => Response) {
+function fakeApi(claim: (req: RecordedRequest) => Response | Promise<Response>) {
   let devices: unknown[] = [];
-  return installFetch(req => {
+  return installFetch(async req => {
     const path = apiPath(req);
     if (req.method === 'POST' && path === '/devices/claim') {
-      const answer = claim(req);
+      const answer = await claim(req);
       if (answer.ok) devices = [BRISKET_BOX];
       return answer;
     }
@@ -137,16 +137,17 @@ describe('the claim page', () => {
     ]);
   });
 
+  // One wiring case per refusal the page acts on; the words are the API outcome's (#1049).
   it.each([
     [
       403,
       errorResponse(403, 'CLAIM_REFUSED', 'Device could not be claimed with that code'),
-      CLAIM_MESSAGES.refused,
+      "That code doesn't match this device",
     ],
     [
       409,
       errorResponse(409, 'DEVICE_CONFLICT', 'You already have a device with this name.'),
-      CLAIM_MESSAGES.conflict,
+      'You already have a device with that name.',
     ],
     [
       400,
@@ -156,11 +157,6 @@ describe('the claim page', () => {
         'claimCode must be the 12-symbol code the device shows'
       ),
       'claimCode must be the 12-symbol code the device shows',
-    ],
-    [
-      503,
-      errorResponse(503, 'DEVICE_TWIN_UPDATE_FAILED', 'The device twin could not be read.'),
-      CLAIM_MESSAGES.busy,
     ],
   ])('on %i says so, keeps the form and its request id', async (status, answer, message) => {
     const { requests } = fakeApi(() => answer);
@@ -173,6 +169,51 @@ describe('the claim page', () => {
     expect(alert.textContent).toContain(`req-${status}`);
     expect(location()).toBe('/devices/claim?deviceId=meatgeek3');
     expect(claims(requests)).toHaveLength(1);
+  });
+
+  it('on a 503 with no code shows the server message, not "busy" (#1049)', async () => {
+    fakeApi(() => jsonResponse(503, { message: 'Service Unavailable', requestId: 'req-gw' }));
+    renderPages('/devices/claim?deviceId=meatgeek3');
+
+    await fillAndClaim({ 'Claim code': TEST_CLAIM_CODE, Name: 'Box' });
+
+    const alert = await within(form()).findByRole('alert');
+    expect(alert.textContent).toContain('Service Unavailable');
+    expect(alert.textContent).toContain('req-gw');
+    expect(alert.textContent).not.toMatch(/busy/);
+    expect(within(form()).queryByRole('button', { name: 'Retry' })).toBeNull();
+  });
+
+  it('on 503 DEVICE_TWIN_UPDATE_FAILED offers Retry, which resends the same claim (#1049)', async () => {
+    let answers = 0;
+    const retried = deferred<Response>();
+    const { requests } = fakeApi(() =>
+      answers++ === 0
+        ? errorResponse(503, 'DEVICE_TWIN_UPDATE_FAILED', 'The device twin could not be read.')
+        : retried.promise
+    );
+    renderPages(`/devices/claim?deviceId=${BRISKET_BOX.id}`);
+
+    await fillAndClaim({ 'Claim code': TEST_CLAIM_CODE, Name: 'Box' });
+
+    const alert = await within(form()).findByRole('alert');
+    expect(alert.textContent).toContain(
+      'MeatGeek could not reach the device to finish claiming it.'
+    );
+    expect(alert.textContent).toContain('req-503');
+    await userEvent.click(within(alert).getByRole('button', { name: 'Retry' }));
+    // While the retry is in flight its button says so and cannot be pressed again.
+    expect(within(alert).getByRole('button', { name: 'Retrying…' }).hasAttribute('disabled')).toBe(
+      true
+    );
+    retried.resolve(jsonResponse(201, BRISKET_BOX));
+
+    expect(await screen.findByRole('table')).toBeTruthy();
+    expect(location()).toBe('/');
+    const sent = claims(requests).map(r => r.body);
+    expect(sent).toHaveLength(2);
+    expect(sent[1]).toEqual(sent[0]);
+    expect(sent[0]).toEqual({ deviceId: BRISKET_BOX.id, claimCode: TEST_CLAIM_CODE, name: 'Box' });
   });
 
   it('checks the fields before posting', async () => {
