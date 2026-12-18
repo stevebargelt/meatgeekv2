@@ -3,13 +3,13 @@ public import MeatGeekAPI
 import Observation
 import OpenAPIRuntime
 
-/// Client-side checks for the Smoker Range a running cook changes
-/// (`UpdateSmokerRangeRequest`) and for the Owner's `defaultSmokerRange`.
+/// Client-side checks for the Smoker Target and Smoker Range a running cook
+/// changes in its device's unit (`UpdateCookTargetsRequest`,
+/// `UpdateSmokerRangeRequest`) and for the Owner's `defaultSmokerRange`.
 /// The server stays authoritative.
 public enum SmokerValidation {
     /// The contract's bounds, °F (`invalidSmokerTarget`, `invalidSmokerRange`
-    /// in apps/api/src/functions/cooks/smoker-rule.ts); the UI test stub
-    /// checks the Smoker Target against `targetMax`.
+    /// in apps/api/src/functions/cooks/smoker-rule.ts).
     public static let targetMax = 1000.0
     public static let rangeMax = 200.0
     public static let rangeMessage = rangeMessage(in: .fahrenheit)
@@ -20,6 +20,32 @@ public enum SmokerValidation {
     public static func rangeMessage(in unit: TemperatureUnit) -> String {
         let symbol = LiveText.symbol(unit)
         return "Smoker range must be a number above 0 \(symbol) and at most \(CookText.number(SmokerText.difference(rangeMax, unit: unit))) \(symbol)."
+    }
+
+    /// The bounds of a running cook's Smoker Target in `unit`, as the field is
+    /// typed; in °F the start form's message.
+    public static func targetMessage(in unit: TemperatureUnit) -> String {
+        guard unit == .celsius else { return CookValidation.smokerTargetMessage }
+        return "Smoker target must be a number from \(LiveText.temperature(0, unit: unit)) to \(LiveText.temperature(targetMax, unit: unit))."
+    }
+
+    /// A running cook's Smoker Target typed in `unit` (#1068), as °F for
+    /// `PUT /cooks/{cookId}/targets`: blank is nil (clears it), else from
+    /// 0 °F to 1000 °F as the field shows them, so 537.8 °C is 1000 °F. In °F
+    /// it checks what the start form checks.
+    public static func target(_ value: String, unit: TemperatureUnit) -> Result<Double?, Message> {
+        switch CookValidation.parse(value) {
+        case .blank:
+            return .success(nil)
+        case .invalid:
+            return .failure(Message(text: targetMessage(in: unit)))
+        case .number(let number):
+            guard number >= LiveText.displayValue(0, unit: unit), number <= LiveText.displayValue(targetMax, unit: unit) else {
+                return .failure(Message(text: targetMessage(in: unit)))
+            }
+            let fahrenheit = unit == .celsius ? number * 9 / 5 + 32 : number
+            return .success(min(max(fahrenheit, 0), targetMax))
+        }
     }
 
     /// The Smoker Range typed in `unit`, as ± °F (a difference: no 32°

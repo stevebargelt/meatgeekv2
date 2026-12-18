@@ -42,6 +42,32 @@ struct SmokerTextTests {
     }
 
     @Test(
+        "a running cook's Smoker Target in °F: blank clears it, else from 0 to 1000, as the start form checks it",
+        arguments: [("", true), ("0", true), ("225", true), ("1000", true), ("1000.1", false), ("-1", false), ("hot", false)]
+    )
+    func target(value: String, valid: Bool) {
+        switch SmokerValidation.target(value, unit: .fahrenheit) {
+        case .success(let fahrenheit):
+            #expect(valid)
+            #expect(fahrenheit == CookValidation.smokerTarget(value))
+        case .failure(let message):
+            #expect(!valid)
+            #expect(message.text == CookValidation.smokerTargetMessage)
+            #expect(CookValidation.validateSmokerTarget(value) == CookValidation.smokerTargetMessage)
+        }
+    }
+
+    @Test(
+        "a running cook's Smoker Target in °C: the bounds as shown, sent in °F within 0 to 1000",
+        arguments: [("-17.8", 0.0), ("100", 212.0), ("537.8", 1000.0)]
+    )
+    func celsiusTarget(value: String, fahrenheit: Double) {
+        #expect(SmokerValidation.target(value, unit: .celsius) == .success(fahrenheit))
+        #expect(SmokerValidation.target("537.9", unit: .celsius) == .failure(.init(text: SmokerValidation.targetMessage(in: .celsius))))
+        #expect(SmokerValidation.target("-17.9", unit: .celsius) == .failure(.init(text: SmokerValidation.targetMessage(in: .celsius))))
+    }
+
+    @Test(
         "the Smoker Range is above 0 and at most 200; blank is wrong",
         arguments: [("", false), ("0", false), ("1", true), ("200", true), ("200.5", false), ("wide", false)]
     )
@@ -298,14 +324,17 @@ struct EditTargetsRangeTests {
 
         #expect(await edit.save() == nil)
         #expect(edit.problem?.status == 500)
+        #expect(targets.all == [Self.targets(275)])
         #expect(ranges.all.isEmpty)
         #expect(model.cook?.smokerTarget == 225)
 
         refuse.value = false
-        _ = try #require(await edit.save())
+        let saved = try #require(await edit.save())
 
         #expect(targets.all == [Self.targets(275), Self.targets(275)])
         #expect(ranges.all == [RangeBody(smokerRange: 30)])
+        #expect(saved.smokerRange == 30)
+        #expect(model.cook == saved)
         #expect(edit.problem == nil)
     }
 
@@ -326,15 +355,29 @@ struct EditTargetsRangeTests {
         #expect(!edit.saving)
     }
 
-    @Test("on a celsius device: the range filled, checked and labelled in °C, sent in °F; unchanged as shown sends nothing")
+    @Test("on a celsius device: the target and range filled, checked and labelled in °C, sent in °F; unchanged as shown sends nothing")
     func celsius() async throws {
+        let targets = Recorder<TargetsBody>()
         let ranges = Recorder<RangeBody>()
-        let (session, _, _, model) = await CookDetailModelTests.detail(Self.api(ranges: ranges))
+        let (session, _, _, model) = await CookDetailModelTests.detail(Self.api(targets: targets, ranges: ranges))
         let cook = try #require(model.cook)
         let edit = EditTargetsModel(cook: cook, unit: .celsius, session: session, onSaved: { _ in }, onNotActive: {})
+        #expect(edit.smokerTarget == "107.2")
         #expect(edit.smokerRange == "13.9")
 
         #expect(await edit.save() == cook)
+        #expect(targets.all.isEmpty)
+        #expect(ranges.all.isEmpty)
+
+        edit.smokerTarget = "540"
+        #expect(await edit.save() == nil)
+        #expect(edit.fieldError == "Smoker target must be a number from -17.8 °C to 537.8 °C.")
+        #expect(targets.all.isEmpty)
+
+        edit.smokerTarget = "100"
+        _ = await edit.save()
+        #expect(edit.fieldError == nil)
+        #expect(targets.all == [Self.targets(212)])
         #expect(ranges.all.isEmpty)
 
         edit.smokerRange = "112"

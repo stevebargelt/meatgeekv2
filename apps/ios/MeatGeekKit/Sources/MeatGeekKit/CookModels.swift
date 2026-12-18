@@ -258,9 +258,10 @@ public final class StartCookModel {
 
 /// Changing a running cook's Smoker Target (#240), its Cuts and Milestones
 /// (#357) and its Smoker Range (#371, #1068): one sheet, filled from the cook.
-/// The Smoker Target and the Cuts are checked as the start form checks them
-/// and go to `PUT /cooks/{cookId}/targets`; the Smoker Range is typed and
-/// checked in the device's unit and goes to `PUT /cooks/{cookId}/smoker-range`.
+/// The Smoker Target and the Smoker Range are typed and checked in the
+/// device's unit; the Cuts are checked as the start form checks them. The
+/// Smoker Target and the Cuts go to `PUT /cooks/{cookId}/targets`, the Smoker
+/// Range to `PUT /cooks/{cookId}/smoker-range`.
 /// Each is sent only when it changed, the targets first. A blank Smoker Target
 /// clears it. Cuts can be added, removed and moved to another Food Port; the
 /// server makes a Milestone pending again when its temperature or its Cut's
@@ -271,10 +272,10 @@ public final class EditTargetsModel {
     public nonisolated static let notActiveMessage = "This cook has ended, so its targets can no longer be changed."
 
     public let cookID: String
-    /// The device's unit: the Smoker Range is typed, checked and shown in
-    /// it, and sent in °F.
+    /// The device's unit: the Smoker Target and the Smoker Range are typed,
+    /// checked and shown in it, and sent in °F.
     public let unit: TemperatureUnit
-    /// The Smoker Target as typed, filled with the cook's in °F.
+    /// The Smoker Target as typed, filled with the cook's in `unit`.
     public var smokerTarget: String
     /// The Cuts as edited, filled with the cook's.
     public var cuts: [CutDraft]
@@ -300,7 +301,7 @@ public final class EditTargetsModel {
 
     init(
         cook: Cook,
-        unit: TemperatureUnit = .fahrenheit,
+        unit: TemperatureUnit,
         session: SessionModel,
         onSaved: @escaping (Cook) -> Void,
         onNotActive: @escaping () async -> Void
@@ -308,11 +309,13 @@ public final class EditTargetsModel {
         self.cookID = cook.id
         self.unit = unit
         self.cook = cook
-        let smokerTarget = cook.smokerTarget.map(CookText.number) ?? ""
         let cuts = CutValidation.drafts(cook.cuts)
-        self.smokerTarget = smokerTarget
+        self.smokerTarget = cook.smokerTarget.map { CookText.number(LiveText.displayValue($0, unit: unit)) } ?? ""
         self.cuts = cuts
-        self.savedTargets = Self.targetsBody(smokerTarget: smokerTarget, cuts: cuts)
+        self.savedTargets = Components.Schemas.UpdateCookTargetsRequest(
+            smokerTarget: cook.smokerTarget,
+            cuts: CutValidation.inputs(cuts)
+        )
         let range = SmokerText.difference(cook.smokerRange ?? SmokerValidation.defaultRange, unit: unit)
         self.savedRange = range
         self.smokerRange = CookText.number(range)
@@ -327,17 +330,25 @@ public final class EditTargetsModel {
     /// failed stay saved and shown, and a retry sends only the range.
     public func save() async -> Cook? {
         guard !saving else { return nil }
-        fieldError = CookValidation.validateSmokerTarget(smokerTarget)
+        let target = SmokerValidation.target(smokerTarget, unit: unit)
+        fieldError = nil
+        if case .failure(let message) = target { fieldError = message.text }
         cutErrors = CutValidation.validate(cuts)
         let range = SmokerValidation.range(smokerRange, unit: unit)
         rangeError = nil
         if case .failure(let message) = range { rangeError = message.text }
-        guard fieldError == nil, cutErrors.isEmpty, case .success(let newRange) = range else { return nil }
+        guard case .success(let typedTarget) = target, cutErrors.isEmpty, case .success(let newRange) = range else { return nil }
         saving = true
         defer { saving = false }
         problem = nil
         let id = cookID
-        let targets = Self.targetsBody(smokerTarget: smokerTarget, cuts: cuts)
+        // Changed means changed as shown: 107.2 °C left as filled is the
+        // cook's 225 °F, not 224.96 °F.
+        let shown = { (fahrenheit: Double?) in fahrenheit.map { LiveText.displayValue($0, unit: self.unit) } }
+        let targets = Components.Schemas.UpdateCookTargetsRequest(
+            smokerTarget: shown(typedTarget) == shown(savedTargets.smokerTarget) ? savedTargets.smokerTarget : typedTarget,
+            cuts: CutValidation.inputs(cuts)
+        )
         if targets != savedTargets {
             guard await send({ api in
                 Self.answer(try await api.updateCookTargets(path: .init(cookId: id), body: .json(targets)))
@@ -356,13 +367,6 @@ public final class EditTargetsModel {
             savedRange = shownRange
         }
         return cook
-    }
-
-    private static func targetsBody(smokerTarget: String, cuts: [CutDraft]) -> Components.Schemas.UpdateCookTargetsRequest {
-        Components.Schemas.UpdateCookTargetsRequest(
-            smokerTarget: CookValidation.smokerTarget(smokerTarget),
-            cuts: CutValidation.inputs(cuts)
-        )
     }
 
     /// One answer of either route, reduced to what the form does with it.
@@ -387,7 +391,7 @@ public final class EditTargetsModel {
         switch answer {
         case .saved(let saved):
             guard let saved else {
-                problem = APIProblem(message: "The targets were saved, but the answer could not be read.")
+                problem = APIProblem(message: "The change was saved, but the answer could not be read.")
                 return false
             }
             cook = saved

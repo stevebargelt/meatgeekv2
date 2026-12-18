@@ -385,9 +385,9 @@ struct AlertsOffSection: View {
     }
 }
 
-/// A running cook's Smoker Target and its Cuts and Milestones, as on the
-/// start form, and its Smoker Range in the device's unit. A sheet; Save closes it once the cook screen shows the saved
-/// cook.
+/// A running cook's Smoker Target and Smoker Range, in the device's unit,
+/// and its Cuts and Milestones, as on the start form. A sheet; Save closes it
+/// once the cook screen shows the saved cook.
 struct EditTargetsView: View {
     @State var model: EditTargetsModel
     @Environment(\.dismiss) private var dismiss
@@ -401,7 +401,7 @@ struct EditTargetsView: View {
                         .accessibilityIdentifier(AccessibilityID.editTarget("grill"))
                     FieldError(message: model.fieldError)
                 } header: {
-                    Text("Smoker target (°F, optional)")
+                    Text("Smoker target (\(LiveText.symbol(model.unit)), optional)")
                 } footer: {
                     Text("Leave it blank to clear it. A changed target can notify again.")
                 }

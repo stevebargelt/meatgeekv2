@@ -766,9 +766,11 @@ SignalR (HAR-167). It ports the web app's `apps/web/src/live`: `hub.ts`,
 - **Changing targets** (#240, #357, #371, #1068): a running cook's screen has
   one button for it, "Edit targets": a sheet with the Smoker target, the
   Smoker range and the Cuts, filled from the cook (`EditTargetsModel`). The
-  Smoker target (°F) and the Cuts are checked as the start form checks them;
-  the Smoker range is typed and checked in the device's unit (± °F or ± °C,
-  above 0 and at most ± 200 °F; a cook with none is filled with ± 25 °F).
+  Cuts are checked as the start form checks them. The Smoker target and the
+  Smoker range are typed and checked in the device's unit (°F or °C): the
+  target from 0 to 1000 °F, blank to clear it; the range above 0 and at most
+  ± 200 °F, and a cook with none is filled with ± 25 °F. A value left as
+  filled is unchanged (107.2 °C stays the cook's 225 °F).
   Cuts and Milestones can be added, edited and removed, and a Cut moved to
   another Food Port; the server makes a Milestone pending again when its
   temperature or its Cut's port changes. Save sends only what changed: the

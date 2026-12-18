@@ -880,7 +880,7 @@ final class MeatGeekUITests: XCTestCase {
     /// #547: the Owner sets a device to Celsius on its detail screen; the
     /// choice is saved (it is still Celsius when the screen opens again), and
     /// a cook started on it reads in °C, its Edit targets sheet's Smoker
-    /// Range too.
+    /// Target and Smoker Range too.
     @MainActor
     func testDeviceTemperatureUnitChangesToCelsius() throws {
         let app = launchInTestMode()
@@ -922,6 +922,10 @@ final class MeatGeekUITests: XCTestCase {
         XCTAssertTrue(
             app.staticTexts.containing(NSPredicate(format: "label CONTAINS[c] %@", "± °C")).firstMatch.exists,
             "the Smoker Range on the edit targets form is not in °C"
+        )
+        XCTAssertTrue(
+            app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH[c] %@", "Smoker target (°C")).firstMatch.exists,
+            "the Smoker target on the edit targets form is not in °C"
         )
     }
 
