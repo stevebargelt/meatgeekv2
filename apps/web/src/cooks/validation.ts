@@ -374,13 +374,16 @@ export interface TargetsChange {
   range: boolean;
 }
 
-/** Which of Edit targets' two writes `input` needs, against the form as it opened. */
+/**
+ * Which of Edit targets' two writes `input` needs, against the form as it
+ * opened (toTargetsInput's, which has no spaces to trim).
+ */
 export function targetsChange(input: TargetsInput, initial: TargetsInput): TargetsChange {
   return {
     targets:
-      input.smokerTarget.trim() !== initial.smokerTarget.trim() ||
+      input.smokerTarget.trim() !== initial.smokerTarget ||
       JSON.stringify(input.cuts) !== JSON.stringify(initial.cuts),
-    range: input.smokerRange.trim() !== initial.smokerRange.trim(),
+    range: input.smokerRange.trim() !== initial.smokerRange,
   };
 }
 
@@ -398,7 +401,7 @@ export function toEditTargetsRequest(
 ): UpdateCookTargetsRequest {
   const typed = parseNumber(input.smokerTarget);
   const smokerTarget =
-    input.smokerTarget.trim() === initial.smokerTarget.trim()
+    input.smokerTarget.trim() === initial.smokerTarget
       ? latest.smokerTarget
       : typeof typed === 'number'
         ? toFahrenheit(typed, unit)

@@ -169,12 +169,8 @@ function EditTargetsForm({
     const found = validateTargets(input, initial, unit);
     setErrors(found);
     if (Object.keys(found).length > 0) return;
-    const change = targetsChange(input, initial);
-    if (!change.targets && !change.range) {
-      onClose();
-      return;
-    }
-    void save(change);
+    // Nothing changed sends nothing: save only closes the form.
+    void save(targetsChange(input, initial));
   }
 
   const number = (field: 'smokerTarget' | 'smokerRange', label: string) => (

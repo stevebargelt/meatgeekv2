@@ -802,19 +802,65 @@ describe('cook detail: Edit targets (#1069) and Acknowledge a Milestone (#624)',
     }
   );
 
-  it("shows the API's VALIDATION_ERROR about the range next to it", async () => {
-    withRoute(CUT_COOK, 'PUT', rangePath, () =>
-      jsonResponse(400, {
-        error: 'VALIDATION_ERROR',
-        message: 'smokerRange: too wide',
-        requestId: 'r',
-      })
+  /** The error a field's control is described by. */
+  function errorOf(form: HTMLElement, label: string): string | null | undefined {
+    const id = within(form).getByLabelText(label).getAttribute('aria-describedby') ?? '';
+    return document.getElementById(id)?.textContent;
+  }
+
+  it.each([
+    ['Smoker range (± °F)', '30', rangePath, 'smokerRange: too wide'],
+    ['Smoker target (°F)', '300', targetsPath, 'smokerTarget: too hot'],
+  ])(
+    "shows the API's VALIDATION_ERROR about the %s next to it, not as the problem",
+    async (label, value, path, message) => {
+      withRoute(CUT_COOK, 'PUT', path, () =>
+        jsonResponse(400, { error: 'VALIDATION_ERROR', message, requestId: 'r' })
+      );
+      const { form } = await openEditor();
+      await retype(form, label, value);
+      await save(form);
+
+      await waitFor(() => expect(errorOf(form, label)).toBe(message));
+      expect(within(form).queryByRole('alert')).toBeNull();
+    }
+  );
+
+  it('a targets save that fails sends no range', async () => {
+    const { all } = withRoute(CUT_COOK, 'PUT', targetsPath, () =>
+      jsonResponse(500, { error: 'INTERNAL_SERVER_ERROR', message: 'boom', requestId: 'r' })
     );
     const { form } = await openEditor();
-    await retype(form, 'Smoker range (± °F)', '30');
+    await retype(form, 'Smoker target (°F)', '240');
+    await retype(form, 'Smoker range (± °F)', '20');
     await save(form);
 
-    expect(await within(form).findByText('smokerRange: too wide')).toBeTruthy();
+    expect((await within(form).findByRole('alert')).textContent).toMatch(/boom/);
+    expect(all().filter(r => apiPath(r) === rangePath)).toHaveLength(0);
+  });
+
+  it('409 COOK_NOT_ACTIVE closes the form and says the cook has ended even when reading it again fails', async () => {
+    let stopped = false;
+    withRoute(CUT_COOK, 'GET', '/cooks/cook-1', () =>
+      stopped
+        ? jsonResponse(503, { error: 'SERVICE_UNAVAILABLE', message: 'down', requestId: 'r' })
+        : jsonResponse(200, CUT_COOK)
+    );
+    alsoRoute('PUT', targetsPath, () => {
+      stopped = true;
+      return jsonResponse(409, {
+        error: 'COOK_NOT_ACTIVE',
+        message: 'not running',
+        requestId: 'r',
+      });
+    });
+    const { form } = await openEditor();
+    await renameCut(form);
+    await save(form);
+
+    expect(await screen.findByText(/This cook has ended/)).toBeTruthy();
+    expect(screen.queryByRole('form', { name: 'Edit targets' })).toBeNull();
+    expect(field('Status')).toBe('active');
   });
 
   it('409 COOK_NOT_ACTIVE says the cook has ended and reads it again: no Edit targets', async () => {
