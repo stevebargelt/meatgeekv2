@@ -36,6 +36,11 @@ export const suites = [
     prepare: [['node', '-e', 'process.exit(4)']],
   },
   {
+    // #1064: a prepare command spawn cannot find (npx on Windows).
+    ...suite('fixture-prepare-missing', 'pass'),
+    prepare: [['test-repeat-no-such-command']],
+  },
+  {
     ...suite(
       'fixture-env-dropped',
       'expect-env',

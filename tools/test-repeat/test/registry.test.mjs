@@ -111,6 +111,24 @@ test('no suite reaches the live cloud or goes through Nx', () => {
   }
 });
 
+// #1064: the harness spawns each argv with no shell. On Windows npm's
+// commands are .cmd shims, which such a spawn cannot find (ENOENT), so a
+// suite that runs there (api-emulator, on windows-2025) failed its prepare
+// step every night. Every command and prepare step starts a real executable.
+const SHIMS = /^(npx|npm|pnpm|yarn|nx)(\.cmd)?$/i;
+
+test('no command or prepare step starts with an npm shim, which a shell-less spawn on Windows cannot find', () => {
+  for (const s of suites) {
+    for (const argv of [s.command, ...(s.prepare ?? [])]) {
+      assert.doesNotMatch(
+        argv[0],
+        SHIMS,
+        `${s.id}: \`${argv.join(' ')}\`: run the package's entry point with node instead`
+      );
+    }
+  }
+});
+
 // --- HAR-119: the environment a run gets --------------------------------------
 
 const allowed = (s, name) =>
@@ -129,7 +147,7 @@ const allowed = (s, name) =>
 // workspace packages a project reaches: its own root, plus every
 // `@meatgeekv2/<name>` import (resolved through tsconfig.base.json's paths) in
 // it and, in turn, in each package it reaches.
-const GENERATE_TYPES = 'npx nx run api-specs:generate-types';
+const GENERATE_TYPES = 'node node_modules/nx/bin/nx.js run api-specs:generate-types';
 const IMPORT = /['"](@meatgeekv2\/[a-z0-9-]+(?:\/[a-z0-9-]+)?)['"]/g;
 
 function packageRoots() {

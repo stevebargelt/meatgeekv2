@@ -212,6 +212,22 @@ test('a failing prepare step exits 2 and writes a failed result', () => {
   }
 });
 
+test('a prepare command that cannot start says so, with the reason, and exits 2', () => {
+  // #1064: a shell-less spawn of `npx` on Windows found nothing, and the log
+  // said only "exited 127".
+  const r = harness(['run', 'fixture-prepare-missing', '--runs', '1']);
+  try {
+    assert.equal(r.status, 2, r.stdout + r.stderr);
+    assert.match(
+      r.stderr,
+      /prepare step `test-repeat-no-such-command` could not start test-repeat-no-such-command: .*ENOENT/
+    );
+    assert.equal(r.json.ok, false);
+  } finally {
+    r.cleanup();
+  }
+});
+
 test('an unknown suite is a usage error', () => {
   const r = harness(['run', 'no-such-suite']);
   try {

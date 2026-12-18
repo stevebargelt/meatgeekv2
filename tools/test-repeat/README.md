@@ -38,6 +38,14 @@ loop; `--skip-prepare` skips it. `libs/api-specs/src/generated/` is not
 committed, so `registry.test.mjs` fails a Jest suite that reaches api-specs
 without the `api-specs:generate-types` prepare step (#1021).
 
+The harness starts every command and prepare step with no shell, so each one
+starts a real executable: an Nx prepare step is
+`node node_modules/nx/bin/nx.js ...`, never `npx nx ...`. On Windows (the
+`api-emulator` suite runs on `windows-2025`) `npx` is a `.cmd` shim such a
+spawn cannot find, and `registry.test.mjs` fails a suite that starts with one
+(#1064). A prepare command that cannot start fails with the reason
+(`could not start npx: spawn npx ENOENT`), not only an exit code.
+
 The loop stops at the first failing run and prints:
 
 ```
