@@ -64,6 +64,34 @@ rules:
       # '<TF_ROOTS>' != '', a constant (stevieb-kit #263, on #233). Remove with the Kit's fix.
       - agent-review.yml
 
+  unpinned-uses:
+    config:
+      policies:
+        # DESIGN: each agent workflow is one job that calls the Kit's
+        # called-<name>.yml at its `stable` branch (stevebargelt/stevieb-kit#180):
+        # the app follows the Kit's stable branch by design, so a ref is
+        # enough there. Every other action stays hash-pinned (zizmor's default).
+        'stevebargelt/stevieb-kit/*': ref-pin
+
+  secrets-inherit:
+    ignore:
+      # DESIGN: each agent workflow calls the Kit's called-<name>.yml with
+      # `secrets: inherit` (stevebargelt/stevieb-kit#180). The called workflow
+      # is the Kit's, at its stable branch, and needs the app's secrets.
+      - agent.yml
+      - agent-architecture.yml
+      - agent-docs.yml
+      - agent-install-workflows.yml
+      - agent-mention.yml
+      - agent-promote.yml
+      - agent-review.yml
+      - agent-settings-check.yml
+      - agent-update-branch.yml
+      - agent-vercel-bootstrap.yml
+      - agent-vercel-preview.yml
+      - agent-verify-doctor.yml
+      - agent-verify-upkeep.yml
+
   artipacked:
     ignore:
       # DEBT: checkouts keep the token in .git/config (no persist-credentials:

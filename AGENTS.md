@@ -178,8 +178,8 @@ Review rules (stored shapes, clear-then-set, claims, fakes, units): [CODING_STAN
   `ios` also waits for its `live-proof` job, which runs that proof on the branch against dev and
   can take over an hour while it queues; `wait-checks.sh` gives up at 45 minutes (exit 2), so wait again
   (`libs/api-interfaces/src/lib/ios-live-proof-check.spec.ts`; #907). A newer push cancels the older run. A pull
-  request that touches those paths waits on both checks: `.github/agent-runner/wait-checks.sh <pr> --check check
---check ios` (the script cannot read branch protection with the runner's token, so without `--check` it waits on
+  request that touches those paths waits on both checks: `wait-checks.sh <pr> --check check --check ios` (the agent
+  runner's script, which comes from the Kit; an agent run's instructions give its path. The script cannot read branch protection with the runner's token, so without `--check` it waits on
   `check` alone). `mutation.yml`'s `mutation pull request` runs on every pull request and fails when a changed line
   in `apps/api/src`, `apps/web/src`, or a `.go` file of `apps/data-pusher` or `apps/device-controller` has a
   surviving or uncovered mutant with no suppression that gives its reason (#975); a pull request with nothing to
