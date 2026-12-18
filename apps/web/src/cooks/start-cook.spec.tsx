@@ -642,36 +642,41 @@ describe('Cuts on the start form (#623)', () => {
   });
 
   it.each([
-    ['cuts: a Cut name must be at most 100 characters', 'Cut 1', 'Name'],
-    ['cuts: Each Milestone needs an action', 'Milestone 1', 'Action'],
-    ['cuts: Food Port 1 has more than one Cut', 'Cut 1', 'Food Port'],
-  ])('shows the 400 "%s" next to its field', async (message, group, label) => {
-    fakeApi({
-      startCook: () =>
-        jsonResponse(400, { error: 'VALIDATION_ERROR', message, requestId: 'req-400' }),
-    });
-    renderPages('/');
+    [400, 'cuts: a Cut name must be at most 100 characters', 'Cut 1', 'Name'],
+    [400, 'cuts: Each Milestone needs an action', 'Milestone 1', 'Action'],
+    [400, 'cuts: Food Port 1 has more than one Cut', 'Cut 1', 'Food Port'],
+    // The error code decides, not the status (#904): a 422 VALIDATION_ERROR goes to its field too.
+    [422, 'cuts: Each Milestone needs an action', 'Milestone 1', 'Action'],
+  ])(
+    'shows the %i VALIDATION_ERROR "%s" next to its field',
+    async (status, message, group, label) => {
+      fakeApi({
+        startCook: () =>
+          jsonResponse(status, { error: 'VALIDATION_ERROR', message, requestId: 'req-400' }),
+      });
+      renderPages('/');
 
-    const form = await openStartForm();
-    await fill(form, { Name: 'Ribs' });
-    const cut = await addCut(form, { Name: 'Brisket', 'Kind of meat': 'beef' });
-    await addMilestone(cut, { 'Temperature \\(°F\\)': '165', Action: 'Wrap' });
-    await userEvent.click(within(form).getByRole('button', { name: 'Start' }));
+      const form = await openStartForm();
+      await fill(form, { Name: 'Ribs' });
+      const cut = await addCut(form, { Name: 'Brisket', 'Kind of meat': 'beef' });
+      await addMilestone(cut, { 'Temperature \\(°F\\)': '165', Action: 'Wrap' });
+      await userEvent.click(within(form).getByRole('button', { name: 'Start' }));
 
-    const field = within(within(form).getByRole('group', { name: group })).getByLabelText(
-      new RegExp(`^${label}`)
-    );
-    await waitFor(() => expect(field.getAttribute('aria-invalid')).toBe('true'));
-    // The message describes the field and stays out of its name (#814).
-    expect(accessibleDescription(field)).toBe(message);
-    expect(
-      within(within(form).getByRole('group', { name: group })).getByRole(
-        field.tagName === 'SELECT' ? 'combobox' : 'textbox',
-        { name: label }
-      )
-    ).toBe(field);
-    expect(within(form).queryByRole('alert')).toBeNull();
-  });
+      const field = within(within(form).getByRole('group', { name: group })).getByLabelText(
+        new RegExp(`^${label}`)
+      );
+      await waitFor(() => expect(field.getAttribute('aria-invalid')).toBe('true'));
+      // The message describes the field and stays out of its name (#814).
+      expect(accessibleDescription(field)).toBe(message);
+      expect(
+        within(within(form).getByRole('group', { name: group })).getByRole(
+          field.tagName === 'SELECT' ? 'combobox' : 'textbox',
+          { name: label }
+        )
+      ).toBe(field);
+      expect(within(form).queryByRole('alert')).toBeNull();
+    }
+  );
 
   it("takes and shows a celsius device's temperatures in °C, and sends °F", async () => {
     const celsius = { ...BRISKET_BOX, configuration: { temperatureUnit: 'celsius' as const } };

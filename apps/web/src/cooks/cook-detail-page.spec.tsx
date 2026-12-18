@@ -656,22 +656,26 @@ describe('cook detail: Change cuts and Acknowledge a Milestone (#624)', () => {
     expect(requests()).toHaveLength(0);
   });
 
-  it("shows the API's 400 about a Cut next to its field", async () => {
-    withRoute(CUT_COOK, 'PUT', targetsPath, () =>
-      jsonResponse(400, {
-        error: 'VALIDATION_ERROR',
-        message: 'cuts: Each Milestone needs an action',
-        requestId: 'r',
-      })
-    );
-    const region = await openPage();
-    await userEvent.click(within(region).getByRole('button', { name: 'Change cuts' }));
-    await userEvent.click(within(region).getByRole('button', { name: 'Save cuts' }));
+  // The error code decides, not the status (#904): a 422 VALIDATION_ERROR goes to its field too.
+  it.each([400, 422])(
+    "shows the API's %i VALIDATION_ERROR about a Cut next to its field",
+    async status => {
+      withRoute(CUT_COOK, 'PUT', targetsPath, () =>
+        jsonResponse(status, {
+          error: 'VALIDATION_ERROR',
+          message: 'cuts: Each Milestone needs an action',
+          requestId: 'r',
+        })
+      );
+      const region = await openPage();
+      await userEvent.click(within(region).getByRole('button', { name: 'Change cuts' }));
+      await userEvent.click(within(region).getByRole('button', { name: 'Save cuts' }));
 
-    const first = within(region).getByRole('group', { name: 'Milestone 1' });
-    expect(await within(first).findByText('cuts: Each Milestone needs an action')).toBeTruthy();
-    expect(within(region).getByRole('form', { name: 'Change cuts' })).toBeTruthy();
-  });
+      const first = within(region).getByRole('group', { name: 'Milestone 1' });
+      expect(await within(first).findByText('cuts: Each Milestone needs an action')).toBeTruthy();
+      expect(within(region).getByRole('form', { name: 'Change cuts' })).toBeTruthy();
+    }
+  );
 
   it('shows another failure as the problem, keeping the form, and disables Save while saving', async () => {
     const late = deferred<Response>();
