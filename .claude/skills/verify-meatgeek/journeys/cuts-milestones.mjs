@@ -79,8 +79,9 @@ export default async function ({ page, shot, step, api, evidenceDir }) {
     await page.getByRole('button', { name: 'Edit targets' }).click();
     const edit = page.getByRole('form', { name: 'Edit targets' });
     const newName = `${cutName} ${stamp.slice(11)}`;
-    await edit.getByLabel('Smoker target (°F)').fill('240');
-    await edit.getByLabel('Smoker range (± °F)').fill('18');
+    // exact: a Milestone's optional Smoker target is labelled "Smoker target (°F) (optional)".
+    await edit.getByLabel('Smoker target (°F)', { exact: true }).fill('240');
+    await edit.getByLabel('Smoker range (± °F)', { exact: true }).fill('18');
     await edit
       .getByRole('group', { name: 'Cut 1' })
       .getByLabel('Name', { exact: true })
