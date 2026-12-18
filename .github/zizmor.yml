@@ -64,15 +64,6 @@ rules:
       # '<TF_ROOTS>' != '', a constant (stevieb-kit #263, on #233). Remove with the Kit's fix.
       - agent-review.yml
 
-  unpinned-uses:
-    config:
-      policies:
-        # DESIGN: each agent workflow is one job that calls the Kit's
-        # called-<name>.yml at its `stable` branch (stevebargelt/stevieb-kit#180):
-        # the app follows the Kit's stable branch by design, so a ref is
-        # enough there. Every other action stays hash-pinned (zizmor's default).
-        'stevebargelt/stevieb-kit/*': ref-pin
-
   secrets-inherit:
     ignore:
       # DESIGN: each agent workflow calls the Kit's called-<name>.yml with
