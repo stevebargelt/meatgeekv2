@@ -71,7 +71,7 @@ rules:
         # called-<name>.yml at its `stable` branch (stevebargelt/stevieb-kit#180):
         # the app follows the Kit's stable branch by design, so a ref is
         # enough there. Every other action stays hash-pinned (zizmor's default).
-        "stevebargelt/stevieb-kit/*": ref-pin
+        'stevebargelt/stevieb-kit/*': ref-pin
 
   secrets-inherit:
     ignore:
