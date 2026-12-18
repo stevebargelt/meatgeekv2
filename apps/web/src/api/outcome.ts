@@ -21,6 +21,7 @@ export type Refusal =
       kind:
         | 'notFound'
         | 'cookActive'
+        | 'cookNotActive'
         | 'claimRefused'
         | 'deviceConflict'
         | 'deviceTwinFailed'
@@ -41,6 +42,7 @@ const REFUSALS = {
   USER_NOT_FOUND: 'notFound',
   RECIPE_NOT_FOUND: 'notFound',
   COOK_ACTIVE: 'cookActive',
+  COOK_NOT_ACTIVE: 'cookNotActive',
   COOK_ALREADY_ACTIVE: 'cookAlreadyActive',
   CLAIM_REFUSED: 'claimRefused',
   DEVICE_CONFLICT: 'deviceConflict',
@@ -68,6 +70,7 @@ const TWIN_FAILED: Record<DeviceAction, string> = {
  */
 const WORDS: Partial<Record<RefusalKind, string>> = {
   cookActive: 'Stop the active cook on this device before releasing it.',
+  cookNotActive: 'This cook has ended, so it can no longer be changed.',
   claimRefused:
     "That code doesn't match this device, or it has expired or been used. " +
     'Run the setup command on the device again to get a fresh code.',

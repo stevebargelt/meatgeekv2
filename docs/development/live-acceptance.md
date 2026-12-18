@@ -1693,7 +1693,7 @@ system alert came up within 5 s of the cook screen`. An alert that
       `Acknowledged` and the Smoker target `275 °F`. 5.3 adds another at
       100 °F with 230 °F, taps its **Acknowledge** on the cook screen (the
       Smoker target reads `230 °F`), then saves the Cuts through the API as
-      the web app's Save cuts does (`GET` the cook, then `PUT` its Cuts,
+      the web app's Save targets does (`GET` the cook, then `PUT` its Cuts,
       renamed, with the Smoker Target it read): once the screen shows the
       rename, the Smoker target still reads `230 °F`. The screen is only
       swiped up (never down at its top, which is pull to refresh), and each

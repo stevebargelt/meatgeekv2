@@ -10,15 +10,17 @@ import { deviceUnit, formatTemperature, formatTemperatureSpread } from '../live/
 import { CookAlarms } from './cook-alarms';
 import { CookChart } from './cook-chart';
 import { CookCuts } from './cook-cuts';
+import { EditTargets } from './cook-edit-targets';
 import { formatDateTime, formatElapsed, useNow } from './time';
 import { deviceLabel, devicesForLabels, useDeviceList } from './use-devices';
 import { useOpenCook, type OpenCook } from './use-open-cook';
 
 /**
- * An open Cook (useOpenCook, read once here): the cook's fields (the current Smoker Target and Smoker
- * Range read-only), its open Alarms with Acknowledge (#296), its Cuts with
- * Change cuts and a reached Milestone's Acknowledge (#624), and a Stop button
- * while it is active.
+ * An open Cook (useOpenCook, read once here): the cook's fields (the current
+ * Smoker Target and Smoker Range), its open Alarms with Acknowledge (#296),
+ * Edit targets for the Smoker Target, Smoker Range, Cuts and Milestones
+ * (#1069), its Cuts with a reached Milestone's Acknowledge (#624), and a Stop
+ * button while it is active.
  */
 export function CookDetailPage() {
   const { id = '' } = useParams<{ id: string }>();
@@ -95,6 +97,7 @@ function CookDetail({ cook, open }: { cook: Cook; open: OpenCook }) {
         <Field label="Notes">{cook.notes}</Field>
       </dl>
 
+      {unit !== undefined && <EditTargets cook={cook} unit={unit} onChanged={onChanged} />}
       {active && <StopCook cook={cook} onStopped={onChanged} />}
 
       {unit === undefined ? (

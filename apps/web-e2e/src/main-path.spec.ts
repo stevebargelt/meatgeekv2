@@ -182,8 +182,9 @@ test('sign in, claim the device, start a cook, see its Cuts and Milestones, a pu
   await expect(flat.locator('.milestone[data-state="pending"]')).toContainText('203 °F · pull');
   await expect(ribs.locator('.milestone[data-state="reached"]')).toContainText('140 °F · spritz');
   await expect(ribs.locator('.milestone-state')).toHaveText(/^Reached /);
-  // While active: Change cuts, and Acknowledge on the reached Milestone only (#624).
-  await expect(cuts.getByRole('button')).toHaveText(['Acknowledge', 'Change cuts']);
+  // While active: Acknowledge on the reached Milestone only (#624), and Edit targets (#1069).
+  await expect(cuts.getByRole('button')).toHaveText(['Acknowledge']);
+  await expect(page.getByRole('button', { name: 'Edit targets' })).toBeVisible();
   await expect(ribs.getByRole('button', { name: 'Acknowledge spritz' })).toBeVisible();
 
   // Live panel: connected, no reading yet; the fake Device has no IoT Hub state.

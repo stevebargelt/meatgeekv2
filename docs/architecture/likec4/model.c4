@@ -974,8 +974,8 @@ model {
     web.devices -> cloud.api.devices 'GET /devices; POST /devices/claim; PATCH, DELETE /devices/{id}' {
       description 'Operations: getDevices, claimDevice, updateDevice, deleteDevice.'
     }
-    web.cooks -> cloud.api.cooks 'GET, POST /cooks; GET /cooks/{cookId}; POST /cooks/{cookId}/stop; PUT /cooks/{cookId}/targets; acknowledge a Milestone or an Alarm' {
-      description 'Operations: listCooks, startCook, getCook, stopCook, updateCookTargets, acknowledgeMilestone, acknowledgeAlarm.'
+    web.cooks -> cloud.api.cooks 'GET, POST /cooks; GET /cooks/{cookId}; POST /cooks/{cookId}/stop; PUT /cooks/{cookId}/targets and /smoker-range (Edit targets); acknowledge a Milestone or an Alarm' {
+      description 'Operations: listCooks, startCook, getCook, stopCook, updateCookTargets, updateSmokerRange, acknowledgeMilestone, acknowledgeAlarm.'
     }
     web.openCook -> cloud.api.cooks 'GET /cooks/{cookId} (on opening and after a push); GET /cooks/{cookId}/chart' {
       description 'Operations: getCook, getCookChart.'

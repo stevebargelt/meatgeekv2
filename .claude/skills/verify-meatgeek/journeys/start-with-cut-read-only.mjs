@@ -3,7 +3,7 @@
 // and 165 °F Wrap with a Smoker Target of 275 °F. Checks the Cook page lists them as the
 // Owner entered them (#623). Then the Device sends Readings (Food 1 starts at 150 °F, +0.5 °F a
 // Reading) until Spritz is Reached, the Cook is stopped from the page with Spritz left
-// unacknowledged, and the stopped Cook shows neither Change cuts nor Acknowledge (#624).
+// unacknowledged, and the stopped Cook shows neither Edit targets nor Acknowledge (#624).
 // Needs the Device claimed by this User with no Active Cook.
 import { expect } from '@playwright/test';
 import { execFileSync, spawn } from 'node:child_process';
@@ -67,7 +67,7 @@ export default async function ({ page, shot, step, api, evidenceDir }) {
     await expect(cuts.locator('li.milestone')).toHaveCount(2);
     for (const m of await cuts.locator('li.milestone').all())
       await expect(m).toHaveAttribute('data-state', 'pending');
-    await expect(cuts.getByRole('button', { name: 'Change cuts' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Edit targets' })).toBeVisible();
     await shot('cook-page-cuts');
     const stored = (await api('GET', `/cooks/${cookId}`)).body.cuts?.[0];
     step(
@@ -112,18 +112,18 @@ export default async function ({ page, shot, step, api, evidenceDir }) {
     await expect(page.getByRole('button', { name: 'Stop cook' })).toHaveCount(0);
     const stoppedCookId = cookId;
     cookId = undefined;
-    await expect(page.getByRole('button', { name: 'Change cuts' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Edit targets' })).toHaveCount(0);
     await expect(page.getByRole('button', { name: /^Acknowledge/ })).toHaveCount(0);
     await shot('stopped-read-only');
     // And after a reload, from the stored Cook rather than the page's state.
     await page.reload();
     await expect(page.locator('dt:text-is("Status") + dd')).toHaveText('completed');
     await expect(cuts.locator('li.milestone')).toHaveCount(2);
-    await expect(page.getByRole('button', { name: 'Change cuts' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Edit targets' })).toHaveCount(0);
     await expect(page.getByRole('button', { name: /^Acknowledge/ })).toHaveCount(0);
     await shot('stopped-read-only-reloaded');
     step(
-      `624.4: ${stoppedCookId} completed; neither Change cuts nor Acknowledge, before or after a reload`
+      `624.4: ${stoppedCookId} completed; neither Edit targets nor Acknowledge, before or after a reload`
     );
   } finally {
     sender?.kill();

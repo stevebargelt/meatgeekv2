@@ -36,7 +36,7 @@ const CUTS: Cut[] = [
   },
 ];
 
-test("change a running Cook's Cut and acknowledge its reached Milestone on the Cook page", async ({
+test("edit a running Cook's targets and acknowledge its reached Milestone on the Cook page", async ({
   page,
   baseURL,
 }) => {
@@ -76,25 +76,35 @@ test("change a running Cook's Cut and acknowledge its reached Milestone on the C
   const smokerTarget = page.locator('dt', { hasText: 'Smoker target' }).locator('+ dd');
   await expect(smokerTarget).toHaveText('250 °F');
 
-  // Change cuts: rename the Cut and move its pull Milestone.
+  const smokerRange = page.locator('dt', { hasText: 'Smoker range' }).locator('+ dd');
+  await expect(smokerRange).toHaveText('± 25 °F');
+
+  // Edit targets (#1069): a new Smoker Target and range, the Cut renamed and its pull Milestone moved.
   const cuts = page.getByRole('region', { name: 'Cuts' });
-  await cuts.getByRole('button', { name: 'Change cuts' }).click();
-  const form = cuts.getByRole('form', { name: 'Change cuts' });
+  await page.getByRole('button', { name: 'Edit targets' }).click();
+  const form = page.getByRole('form', { name: 'Edit targets' });
+  await expect(form.getByLabel('Smoker target (°F)', { exact: true })).toHaveValue('250');
+  await expect(form.getByLabel('Smoker range (± °F)')).toHaveValue('25');
+  await form.getByLabel('Smoker target (°F)', { exact: true }).fill('260');
+  await form.getByLabel('Smoker range (± °F)').fill('15');
   const cut = form.getByRole('group', { name: 'Cut 1' });
   await expect(cut.getByLabel('Name', { exact: true })).toHaveValue('Brisket flat');
   await cut.getByLabel('Name', { exact: true }).fill('Whole brisket');
   await cut.getByRole('group', { name: 'Milestone 2' }).getByLabel('Temperature (°F)').fill('205');
-  await form.getByRole('button', { name: 'Save cuts' }).click();
+  await form.getByRole('button', { name: 'Save targets' }).click();
 
   const item = cuts.getByRole('listitem', { name: 'Food 1: Whole brisket' });
   await expect(item).toBeVisible();
+  await expect(form).toHaveCount(0);
+  await expect(smokerTarget).toHaveText('260 °F');
+  await expect(smokerRange).toHaveText('± 15 °F');
   await expect(item.locator('.milestone')).toHaveText([
     /^165 °F · Wrap · smoker to 275 °F/,
     /^205 °F · Pull/,
   ]);
   expect(api.calls('PUT', `/cooks/${cookId}/targets`).map(r => r.body)).toEqual([
     {
-      smokerTarget: 250,
+      smokerTarget: 260,
       cuts: [
         {
           id: 'cut-flat',
@@ -109,6 +119,9 @@ test("change a running Cook's Cut and acknowledge its reached Milestone on the C
       ],
     },
   ]);
+  expect(api.calls('PUT', `/cooks/${cookId}/smoker-range`).map(r => r.body)).toEqual([
+    { smokerRange: 15 },
+  ]);
 
   // The wrap Milestone stayed reached: Acknowledge it, and its Smoker Target applies.
   await item.getByRole('button', { name: 'Acknowledge Wrap' }).click();
@@ -117,11 +130,12 @@ test("change a running Cook's Cut and acknowledge its reached Milestone on the C
   await expect(smokerTarget).toHaveText('275 °F');
   expect(api.calls('POST', `/cooks/${cookId}/milestones/m-wrap/acknowledge`)).toHaveLength(1);
 
-  // A stopped Cook's Cuts are read-only.
+  // A stopped Cook's targets and Cuts are read-only.
   await page.getByRole('button', { name: 'Stop cook' }).click();
   await page.getByRole('button', { name: 'Yes, stop cook' }).click();
   await expect(page.locator('dt', { hasText: 'Status' }).locator('+ dd')).toHaveText('completed');
   await expect(cuts.getByRole('button')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Edit targets' })).toHaveCount(0);
 
   expect(api.unexpected).toEqual([]);
   expect(entra.unexpected).toEqual([]);
