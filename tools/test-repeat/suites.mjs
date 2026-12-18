@@ -51,6 +51,12 @@ const JS_ROOT = [
   'nx.json',
 ];
 
+// A prepare step that needs an Nx target (generated types, a build) runs Nx's
+// own entry point with node, never `npx nx`: the harness spawns with no shell,
+// and on Windows `npx` is a .cmd shim such a spawn cannot find (#1064).
+const nx = (...args) => ['node', 'node_modules/nx/bin/nx.js', ...args];
+const GENERATE_TYPES = nx('run', 'api-specs:generate-types');
+
 const jest = (config, ...extra) => [
   'node',
   'node_modules/jest/bin/jest.js',
@@ -124,7 +130,7 @@ export const suites = [
     ...JEST_LOAD,
     command: jest('apps/api/jest.config.ts'),
     // #955: imports LIVE_WINDOW_INTERVALS, typed by the generated OpenAPI types.
-    prepare: [['npx', 'nx', 'run', 'api-specs:generate-types']],
+    prepare: [GENERATE_TYPES],
     // api imports api-interfaces and the api-specs spec, and one test reads
     // the cosmos-db Terraform module.
     paths: ['apps/api/**', 'libs/**', 'apps/infrastructure/modules/cosmos-db/**', ...JS_ROOT],
@@ -139,7 +145,7 @@ export const suites = [
     id: 'api-emulator',
     command: jest('apps/api/jest.emulator.config.ts', '--runInBand'),
     // #955: imports LIVE_WINDOW_INTERVALS, typed by the generated OpenAPI types.
-    prepare: [['npx', 'nx', 'run', 'api-specs:generate-types']],
+    prepare: [GENERATE_TYPES],
     paths: ['apps/api/**', 'libs/**', ...JS_ROOT],
     needs: ['npm', 'cosmos-emulator'],
     env: { COSMOS_EMULATOR_ENDPOINT: 'https://localhost:8081' },
@@ -155,7 +161,7 @@ export const suites = [
     ...JEST_LOAD,
     command: jest('apps/web/jest.config.ts'),
     // apps/web/project.json test.dependsOn: the generated OpenAPI types.
-    prepare: [['npx', 'nx', 'run', 'api-specs:generate-types']],
+    prepare: [GENERATE_TYPES],
     paths: ['apps/web/**', 'libs/api-specs/**', 'libs/api-interfaces/**', ...JS_ROOT],
     needs: ['npm'],
     timeoutSec: 1200,
@@ -167,7 +173,7 @@ export const suites = [
     // #1021: live/helpers.test.ts imports LIVE_WINDOW_INTERVALS, typed by the
     // generated OpenAPI types. registry.test.mjs fails a Jest suite whose
     // project reaches @meatgeekv2/api-specs without this.
-    prepare: [['npx', 'nx', 'run', 'api-specs:generate-types']],
+    prepare: [GENERATE_TYPES],
     paths: ['apps/web-e2e/**', 'libs/api-specs/**', 'libs/live-proofs/**', ...JS_ROOT],
     needs: ['npm'],
     timeoutSec: 600,
@@ -209,7 +215,7 @@ export const suites = [
     ...JEST_LOAD,
     command: jest('libs/api-specs/jest.config.ts'),
     // #955: imports LIVE_WINDOW_INTERVALS, typed by the generated OpenAPI types.
-    prepare: [['npx', 'nx', 'run', 'api-specs:generate-types']],
+    prepare: [GENERATE_TYPES],
     paths: ['libs/api-specs/**', ...JS_ROOT],
     needs: ['npm'],
     timeoutSec: 600,
@@ -288,7 +294,7 @@ export const suites = [
     ],
     // `nx e2e web-e2e` dependsOn web:build; the build is preparation, the
     // browser test is what repeats.
-    prepare: [['npx', 'nx', 'build', 'web']],
+    prepare: [nx('build', 'web')],
     paths: [
       'apps/web/**',
       'apps/web-e2e/**',

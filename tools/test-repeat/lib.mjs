@@ -602,17 +602,21 @@ async function runCopy({
 export async function prepareSuite(suite, { repoRoot, log = l => process.stdout.write(`${l}\n`) }) {
   for (const argv of suite.prepare ?? []) {
     log(`${suite.id}: prepare: ${argv.join(' ')}`);
-    const code = await new Promise(resolve => {
+    const step = `${suite.id}: prepare step \`${argv.join(' ')}\``;
+    const code = await new Promise((resolve, reject) => {
       const child = spawn(argv[0], argv.slice(1), {
         cwd: path.resolve(repoRoot, suite.cwd ?? '.'),
         env: suiteEnv(suite),
         stdio: ['ignore', 'inherit', 'inherit'],
       });
-      child.on('error', () => resolve(127));
+      // A spawn failure (ENOENT: npx on Windows, #1064) has no process and no
+      // exit code; say what could not start, and why.
+      child.on('error', err =>
+        reject(new Error(`${step} could not start ${argv[0]}: ${err.message}`))
+      );
       child.on('close', c => resolve(c ?? 1));
     });
-    if (code !== 0)
-      throw new Error(`${suite.id}: prepare step \`${argv.join(' ')}\` exited ${code}`);
+    if (code !== 0) throw new Error(`${step} exited ${code}`);
   }
 }
 
