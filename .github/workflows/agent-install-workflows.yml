@@ -1,37 +1,3 @@
-# Installs the workflow and skill changes an agent cannot push. GitHub refuses the Claude App anything
-# under .github/workflows/, so an agent stages the whole file at .github/staged-workflows/<name>.yml
-# instead. agent-review.yml reads each staged workflow against main's copy with the staged-workflow
-# policy (holds.py staged-workflow): one that passes merges itself after review, and one that fails,
-# or any agent workflow, is held (needs-owner), whose merge is then the approval. The agent may not write under .claude/ either, so it stages a
-# skill as the whole folder at .github/staged-skills/<name>/ (agent-verify-upkeep.yml does, for
-# the app's verify skill). A staged skill is not held: the agent proved each change by driving the
-# app and agent-review reviews it, so it merges like any agent pull request.
-#
-#   stale (pull_request): fails while a staged copy the pull request writes is stale, that is,
-#     while what it replaces (the workflow, or the skill's folder) changed on the base branch
-#     after the copy was written. The copy is the whole file or folder, so installing it would
-#     undo that change (home #24). It comments once per stale copy, as the owner, asking @claude
-#     to write the copy again from the base branch's workflow or skill.
-#   install (push to main): when main holds files under .github/staged-workflows/ or
-#     .github/staged-skills/, moves each workflow into .github/workflows/, replacing any file of the
-#     same name, and each skill folder into .claude/skills/, replacing the folder of that name.
-#     It pushes that commit to main with the owner's WORKFLOW_INSTALL_TOKEN. With nothing staged it does nothing, so its own push ends
-#     there. A stale copy merged anyway is never installed: the job fails, installs nothing, and
-#     files one ready-for-agent issue to write it again. main moving between its fetch and its push
-#     makes it start again from main's newest commit, three times at most.
-#
-# An installed workflow first runs on main, not on the pull request: a broken one shows as a red
-# main. The pull request's own linters still read the staged file.
-# Both jobs run none of the pull request's code: they read files with git, move them and push,
-# with .github/agent-runner/staged-copies.sh as the default branch holds it (never the
-# pull request's or its base's copy: an agent can push either).
-# The owner's token is given only to the steps that use it (the stale job's comment, the install's
-# move), never in a job's env: a step added later does not get it.
-#
-# WORKFLOW_INSTALL_TOKEN: a fine-grained personal access token of the owner's with read and write
-# access to Contents, Workflows, Pull requests and Issues on this repository. A push made with it
-# starts CI, which one made with the built-in token would not, and a comment made with it starts
-# the @claude run. main's branch rules must let the owner push to it.
 name: Agent install workflows
 
 on:
@@ -39,84 +5,10 @@ on:
     branches: [main]
   pull_request:
 
-permissions: {}
+permissions:
+  contents: read
 
 jobs:
-  stale:
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-    env:
-      REPO: ${{ github.repository }}
-      PR: ${{ github.event.pull_request.number }}
-      BASE_REF: ${{ github.event.pull_request.base.ref }}
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          ref: ${{ github.event.pull_request.head.sha }}
-          # Whole history and every branch: the check needs merge bases with the base branch.
-          fetch-depth: 0
-          persist-credentials: false
-
-      # The script comes from the default branch, never the pull request nor its base: an agent
-      # may change either (a pull request chooses its base, and an agent can push a branch that
-      # rewrites the script), and the ask step below runs it with the owner's token. A default
-      # branch without it means this pull request installs this workflow itself (an agent cannot
-      # change .github/workflows/): the check then passes, saying so, and the install on main
-      # still refuses a stale copy.
-      - name: Read the staged-copy script from the default branch
-        env:
-          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-        run: >-
-          git show "origin/${DEFAULT_BRANCH}:.github/agent-runner/staged-copies.sh" > "$RUNNER_TEMP/staged-copies.sh"
-          || echo 'echo "no staged-copies.sh on the default branch: this pull request installs it, nothing to check"'
-          > "$RUNNER_TEMP/staged-copies.sh"
-
-      - name: Check the staged workflows are not stale
-        id: check
-        run: bash "$RUNNER_TEMP/staged-copies.sh" check
-
-      # The only step given the owner's token: the check above reads the pull request's history
-      # and gets none.
-      - name: Ask @claude to write the stale copies again
-        id: ask
-        if: failure() && steps.check.outputs.stale != ''
-        env:
-          GH_TOKEN: ${{ secrets.WORKFLOW_INSTALL_TOKEN }}
-          STALE: ${{ steps.check.outputs.stale }}
-          MARKER: ${{ steps.check.outputs.marker }}
-        run: bash "$RUNNER_TEMP/staged-copies.sh" ask
-
-  install:
-    if: github.event_name == 'push'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-    concurrency:
-      group: agent-install-workflows
-      cancel-in-progress: false
-    env:
-      REPO: ${{ github.repository }}
-      BRANCH: ${{ github.ref_name }}
-      OWNER: ${{ github.repository_owner }}
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          # Whole history: the check for a stale staged file needs merge bases.
-          fetch-depth: 0
-          persist-credentials: false
-
-      # The install checks commits out as it goes, so it runs a copy from outside the checkout.
-      - name: Copy the staged-copy script out of the checkout
-        run: cp .github/agent-runner/staged-copies.sh "$RUNNER_TEMP/staged-copies.sh"
-
-      # The only step given the owner's token: it fetches, looks up the pull request, files the
-      # issue and pushes.
-      - name: Move the staged workflows into place
-        id: move
-        env:
-          GH_TOKEN: ${{ secrets.WORKFLOW_INSTALL_TOKEN }}
-        run: bash "$RUNNER_TEMP/staged-copies.sh" install
+  install-workflows:
+    uses: stevebargelt/stevieb-kit/.github/workflows/called-agent-install-workflows.yml@stable
+    secrets: inherit

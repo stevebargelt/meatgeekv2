@@ -10,6 +10,13 @@
 # through env:. Never ignore it by line number; a moved line silently re-points
 # the ignore.
 rules:
+  unpinned-uses:
+    config:
+      policies:
+        # DESIGN: each agent workflow calls the Kit's called-<name>.yml at a branch of the Kit:
+        # the app follows that branch, so a ref pin is enough there (install-agent-action).
+        'stevebargelt/stevieb-kit/*': ref-pin
+
   dangerous-triggers:
     ignore:
       # DESIGN: workflow_run runs main's copy of the workflow after CI or the
