@@ -889,7 +889,7 @@ struct TemperatureUnitModelTests {
         #expect(unit.selected == .fahrenheit)
     }
 
-    @Test("after switching to Celsius, an open cook's screen and its Change smoker sheet are in °C")
+    @Test("after switching to Celsius, an open cook's screen and its Edit targets sheet are in °C")
     func cookScreenFollows() async throws {
         var api = CookFixtures.api()
         let cook = CookFixtures.cook("c1", device: "box", status: .active)
@@ -903,13 +903,13 @@ struct TemperatureUnitModelTests {
         let chart = try #require(detail.chart)
         #expect(detail.unit(of: cook) == .fahrenheit)
         #expect(chart.unit == .fahrenheit)
-        #expect(detail.editSmoker()?.unit == .fahrenheit)
+        #expect(detail.editTargets()?.unit == .fahrenheit)
 
         await TemperatureUnitModel(deviceID: "box", devices: devices).choose(.celsius)
 
         #expect(detail.unit(of: cook) == .celsius)
         #expect(chart.unit == .celsius)
-        #expect(detail.editSmoker()?.unit == .celsius)
+        #expect(detail.editTargets()?.unit == .celsius)
     }
 }
 

@@ -12,7 +12,7 @@ Milestone's temperature on two Readings in a row, the Milestone is **Reached**; 
 - `milestone-reached` the API reaches the Milestone from the Device's Readings (`apps/api/src/functions/cooks/active-cook/milestone-rule.ts`).
 - `milestone-acknowledge` `button "Acknowledge <Action>"` on a reached Milestone of an Active Cook (`POST /cooks/{id}/milestones/{milestoneId}/acknowledge`).
 - `change-cuts` `button "Change cuts"` opens `form "Change cuts"` (the start form's Cuts editor, with **Remove cut N** / **Remove milestone N**) with **Save cuts** (`PUT /cooks/{id}/targets`) and **Cancel**. Only while the Cook is Active; a Cook with no Cuts reads `No cuts.` and still offers it, so Cuts can be added mid-Cook. A refused save shows the API's message next to the field.
-- `smoker-target` the Cook's Smoker target. The web shows it read-only (`Smoker target` term); Save cuts resends the current one. Only iOS changes it on a running Cook: **Change smoker** (`PUT /cooks/{id}/smoker-target`, `PUT /cooks/{id}/smoker-range`; see iOS below). Acknowledging a Milestone that carries a Smoker target also sets it.
+- `smoker-target` the Cook's Smoker target. The web shows it read-only (`Smoker target` term); Save cuts resends the current one. Only iOS changes it, and the Smoker range, on a running Cook: **Edit targets** (`PUT /cooks/{id}/targets`, `PUT /cooks/{id}/smoker-range`; see iOS below). Acknowledging a Milestone that carries a Smoker target also sets it.
 
 ## How to get to it (user POV)
 
@@ -65,5 +65,4 @@ A Cook screen lists Cuts (only when there are some) under `Cuts`: `cookDetail.cu
 
 While the Cook is Active:
 
-- **Change smoker** (`cookDetail.editSmoker`): `editSmoker.target`, `editSmoker.range` (the Device's unit), `editSmoker.save`. It sends `PUT /smoker-target` and `PUT /smoker-range`. An open web page shows the new target without a reload (`cook_changed`).
-- **Edit targets** (`cookDetail.editTargets`): the Smoker target (°F) and the Cuts editor, sent as `PUT /targets`. Unlike the web's Save cuts it sends the target the sheet opened with, without reading the Cook again; an empty field clears it.
+- **Edit targets** (`cookDetail.editTargets`, the only edit button since #1068; Change smoker is gone): the Smoker target `editTargets.target.grill` (°F), the Smoker range `editTargets.range` (± the Device's unit) and the Cuts editor, saved with `editTargets.save`. Save sends only what changed: the target and Cuts as `PUT /targets` (the target the sheet opened with, without reading the Cook again; an empty field clears it), then a changed range as `PUT /smoker-range`. Nothing changed sends nothing. An open web page shows the new target without a reload (`cook_changed`).

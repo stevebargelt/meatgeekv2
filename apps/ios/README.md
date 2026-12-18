@@ -577,7 +577,7 @@ The Devices tab (HAR-165) ports the web app's devices page
   `PATCH /devices/{id}` with only `configuration.temperatureUnit`, which the
   API merges over the stored configuration; the device on the list takes the
   saved configuration from the answer, so an open cook screen, its chart and
-  a Change smoker sheet opened after it are in the new unit. A failed save puts
+  an Edit targets sheet opened after it (its Smoker range) are in the new unit. A failed save puts
   the previous unit back and shows why under the picker; a 404 is handled as
   for rename.
 - **Errors**: `APIProblem` maps an error body to the message and the trace id
@@ -763,13 +763,20 @@ SignalR (HAR-167). It ports the web app's `apps/web/src/live`: `hub.ts`,
   refresh. One re-read is in flight at a time; pushes during it cost one
   more. A failed re-read changes nothing, and one answered after the cook
   was shown again (stopped, reloaded) is dropped.
-- **Changing targets** (#240, #357): a running cook's screen has "Edit targets",
-  a sheet with the Smoker target and the Cuts filled from the cook, checked
-  as the start form checks them (`EditTargetsModel`). Cuts and Milestones can
-  be added, edited and removed, and a Cut moved to another Food Port; the
-  server makes a Milestone pending again when its temperature or its Cut's
-  port changes. Save sends it all to `PUT /cooks/{cookId}/targets`; a blank
-  Smoker target clears it. The saved cook replaces the shown one at once, live panel
+- **Changing targets** (#240, #357, #371, #1068): a running cook's screen has
+  one button for it, "Edit targets": a sheet with the Smoker target, the
+  Smoker range and the Cuts, filled from the cook (`EditTargetsModel`). The
+  Smoker target (°F) and the Cuts are checked as the start form checks them;
+  the Smoker range is typed and checked in the device's unit (± °F or ± °C,
+  above 0 and at most ± 200 °F; a cook with none is filled with ± 25 °F).
+  Cuts and Milestones can be added, edited and removed, and a Cut moved to
+  another Food Port; the server makes a Milestone pending again when its
+  temperature or its Cut's port changes. Save sends only what changed: the
+  Smoker target and the Cuts to `PUT /cooks/{cookId}/targets`, then a changed
+  Smoker range to `PUT /cooks/{cookId}/smoker-range`; with nothing changed it
+  sends nothing and closes. A blank Smoker target clears it. If the targets
+  save and the range is refused, the saved targets show and the sheet stays;
+  Save again sends only the range. The saved cook replaces the shown one at once, live panel
   included. A second phone with the cook open sees the change on its next
   re-read, which the next pushed reading starts. 409 `COOK_NOT_ACTIVE` says
   the cook has ended and reads it again. An ended cook offers no editing.

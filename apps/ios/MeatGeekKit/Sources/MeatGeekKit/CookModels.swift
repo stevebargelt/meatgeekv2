@@ -256,10 +256,13 @@ public final class StartCookModel {
     }
 }
 
-/// Changing a running cook's Smoker Target (#240) and its Cuts and
-/// Milestones (#357): filled from the cook, checked as the start form checks
-/// them, then `PUT /cooks/{cookId}/targets`. A blank field clears the Smoker
-/// Target. Cuts can be added, removed and moved to another Food Port; the
+/// Changing a running cook's Smoker Target (#240), its Cuts and Milestones
+/// (#357) and its Smoker Range (#371, #1068): one sheet, filled from the cook.
+/// The Smoker Target and the Cuts are checked as the start form checks them
+/// and go to `PUT /cooks/{cookId}/targets`; the Smoker Range is typed and
+/// checked in the device's unit and goes to `PUT /cooks/{cookId}/smoker-range`.
+/// Each is sent only when it changed, the targets first. A blank Smoker Target
+/// clears it. Cuts can be added, removed and moved to another Food Port; the
 /// server makes a Milestone pending again when its temperature or its Cut's
 /// Food Port changes.
 @MainActor
@@ -268,81 +271,163 @@ public final class EditTargetsModel {
     public nonisolated static let notActiveMessage = "This cook has ended, so its targets can no longer be changed."
 
     public let cookID: String
+    /// The device's unit: the Smoker Range is typed, checked and shown in
+    /// it, and sent in °F.
+    public let unit: TemperatureUnit
     /// The Smoker Target as typed, filled with the cook's in °F.
     public var smokerTarget: String
     /// The Cuts as edited, filled with the cook's.
     public var cuts: [CutDraft]
+    /// The Smoker Range as typed, ± `unit`, filled with the cook's (else ± 25 °F).
+    public var smokerRange: String
     public private(set) var fieldError: String?
+    public private(set) var rangeError: String?
     /// Each Cut's messages by Cut id.
     public private(set) var cutErrors: [String: CutFieldErrors] = [:]
     public private(set) var problem: APIProblem?
     public private(set) var saving = false
 
+    /// The cook as last saved: what "changed" is measured against.
+    @ObservationIgnored private var cook: Cook
+    /// The targets body as last saved; a body equal to it is not sent.
+    @ObservationIgnored private var savedTargets: Components.Schemas.UpdateCookTargetsRequest
+    /// The Smoker Range as last saved or filled, ± `unit` as shown; a range
+    /// shown the same is not sent.
+    @ObservationIgnored private var savedRange: Double
     @ObservationIgnored private let session: SessionModel
     @ObservationIgnored private let onSaved: (Cook) -> Void
     @ObservationIgnored private let onNotActive: () async -> Void
 
-    init(cook: Cook, session: SessionModel, onSaved: @escaping (Cook) -> Void, onNotActive: @escaping () async -> Void) {
+    init(
+        cook: Cook,
+        unit: TemperatureUnit = .fahrenheit,
+        session: SessionModel,
+        onSaved: @escaping (Cook) -> Void,
+        onNotActive: @escaping () async -> Void
+    ) {
         self.cookID = cook.id
-        self.smokerTarget = cook.smokerTarget.map(CookText.number) ?? ""
-        self.cuts = CutValidation.drafts(cook.cuts)
+        self.unit = unit
+        self.cook = cook
+        let smokerTarget = cook.smokerTarget.map(CookText.number) ?? ""
+        let cuts = CutValidation.drafts(cook.cuts)
+        self.smokerTarget = smokerTarget
+        self.cuts = cuts
+        self.savedTargets = Self.targetsBody(smokerTarget: smokerTarget, cuts: cuts)
+        let range = SmokerText.difference(cook.smokerRange ?? SmokerValidation.defaultRange, unit: unit)
+        self.savedRange = range
+        self.smokerRange = CookText.number(range)
         self.session = session
         self.onSaved = onSaved
         self.onNotActive = onNotActive
     }
 
-    /// Checks the fields, then saves them. Returns the saved cook, which the
-    /// cook screen already shows; nil while the form stays.
+    /// Checks every field, then sends what changed: the targets, then the
+    /// Smoker Range. Returns the saved cook (the cook as it was when nothing
+    /// changed); nil while the form stays. Targets saved before the range
+    /// failed stay saved and shown, and a retry sends only the range.
     public func save() async -> Cook? {
         guard !saving else { return nil }
         fieldError = CookValidation.validateSmokerTarget(smokerTarget)
         cutErrors = CutValidation.validate(cuts)
-        guard fieldError == nil, cutErrors.isEmpty else { return nil }
+        let range = SmokerValidation.range(smokerRange, unit: unit)
+        rangeError = nil
+        if case .failure(let message) = range { rangeError = message.text }
+        guard fieldError == nil, cutErrors.isEmpty, case .success(let newRange) = range else { return nil }
         saving = true
         defer { saving = false }
+        problem = nil
         let id = cookID
-        let body = Components.Schemas.UpdateCookTargetsRequest(
+        let targets = Self.targetsBody(smokerTarget: smokerTarget, cuts: cuts)
+        if targets != savedTargets {
+            guard await send({ api in
+                Self.answer(try await api.updateCookTargets(path: .init(cookId: id), body: .json(targets)))
+            }) else { return nil }
+            savedTargets = targets
+        }
+        // Changed means changed as shown: ± 13.9 °C left as filled is the
+        // cook's ± 25 °F, not ± 25.02 °F; the 25 a cook with no range is
+        // filled with is not sent unless it is changed.
+        let shownRange = SmokerText.difference(newRange, unit: unit)
+        if shownRange != savedRange {
+            let body = Components.Schemas.UpdateSmokerRangeRequest(smokerRange: newRange)
+            guard await send({ api in
+                Self.answer(try await api.updateSmokerRange(path: .init(cookId: id), body: .json(body)))
+            }) else { return nil }
+            savedRange = shownRange
+        }
+        return cook
+    }
+
+    private static func targetsBody(smokerTarget: String, cuts: [CutDraft]) -> Components.Schemas.UpdateCookTargetsRequest {
+        Components.Schemas.UpdateCookTargetsRequest(
             smokerTarget: CookValidation.smokerTarget(smokerTarget),
             cuts: CutValidation.inputs(cuts)
         )
-        let output: Operations.UpdateCookTargets.Output
+    }
+
+    /// One answer of either route, reduced to what the form does with it.
+    enum Answer: Sendable {
+        case saved(Cook?)
+        case unauthorized
+        case notActive(Components.Schemas.ErrorResponse?)
+        case problem(APIProblem)
+    }
+
+    /// Sends one change; true when the cook it answered is now shown.
+    private func send(_ call: (any APIProtocol) async throws -> Answer) async -> Bool {
+        let answer: Answer
         do {
-            output = try await session.perform { api in
-                try await api.updateCookTargets(path: .init(cookId: id), body: .json(body))
-            }
+            answer = try await session.perform(call)
         } catch SessionError.sessionEnded {
-            return nil
+            return false
         } catch {
             problem = APIProblem(error: error)
-            return nil
+            return false
         }
-        switch output {
-        case .ok(let ok):
-            guard let cook = try? ok.body.json else {
+        switch answer {
+        case .saved(let saved):
+            guard let saved else {
                 problem = APIProblem(message: "The targets were saved, but the answer could not be read.")
-                return nil
+                return false
             }
-            problem = nil
-            onSaved(cook)
-            return cook
+            cook = saved
+            onSaved(saved)
+            return true
         case .unauthorized:
             session.endSession()
-        case .conflict(let response):
-            let body = try? response.body.json
+        case .notActive(let body):
             problem = APIProblem(status: 409, code: body?.error.rawValue, message: Self.notActiveMessage, requestID: body?.requestId)
             await onNotActive()
-        case .badRequest(let response):
-            problem = APIProblem(status: 400, body: try? response.body.json)
-        case .forbidden(let response):
-            problem = APIProblem(status: 403, body: try? response.body.json)
-        case .notFound(let response):
-            problem = APIProblem(status: 404, body: try? response.body.json)
-        case .internalServerError(let response):
-            problem = APIProblem(status: 500, body: try? response.body.json)
-        case .undocumented(let status, let payload):
-            problem = APIProblem(status: status, undocumented: payload)
+        case .problem(let found):
+            problem = found
         }
-        return nil
+        return false
+    }
+
+    private nonisolated static func answer(_ output: Operations.UpdateCookTargets.Output) -> Answer {
+        switch output {
+        case .ok(let ok): .saved(try? ok.body.json)
+        case .unauthorized: .unauthorized
+        case .conflict(let response): .notActive(try? response.body.json)
+        case .badRequest(let response): .problem(APIProblem(status: 400, body: try? response.body.json))
+        case .forbidden(let response): .problem(APIProblem(status: 403, body: try? response.body.json))
+        case .notFound(let response): .problem(APIProblem(status: 404, body: try? response.body.json))
+        case .internalServerError(let response): .problem(APIProblem(status: 500, body: try? response.body.json))
+        case .undocumented(let status, let payload): .problem(APIProblem(status: status, undocumented: payload))
+        }
+    }
+
+    private nonisolated static func answer(_ output: Operations.UpdateSmokerRange.Output) -> Answer {
+        switch output {
+        case .ok(let ok): .saved(try? ok.body.json)
+        case .unauthorized: .unauthorized
+        case .conflict(let response): .notActive(try? response.body.json)
+        case .badRequest(let response): .problem(APIProblem(status: 400, body: try? response.body.json))
+        case .forbidden(let response): .problem(APIProblem(status: 403, body: try? response.body.json))
+        case .notFound(let response): .problem(APIProblem(status: 404, body: try? response.body.json))
+        case .internalServerError(let response): .problem(APIProblem(status: 500, body: try? response.body.json))
+        case .undocumented(let status, let payload): .problem(APIProblem(status: status, undocumented: payload))
+        }
     }
 }
 
@@ -544,24 +629,13 @@ public final class CookDetailModel {
         }
     }
 
-    /// Target editing for a running cook; nil for an ended one, which
+    /// Target editing for a running cook (its Smoker Target, Cuts and
+    /// Smoker Range, in its device's unit); nil for an ended one, which
     /// offers none. A save shows the saved cook here, on the live panel and
     /// in the lists. A save refused because the cook ended reads it again.
     public func editTargets() -> EditTargetsModel? {
         guard let cook, cook.status == .active else { return nil }
         return EditTargetsModel(
-            cook: cook,
-            session: cooks.session,
-            onSaved: { [weak self] saved in self?.targetsSaved(saved) },
-            onNotActive: { [weak self] in await self?.reload() }
-        )
-    }
-
-    /// Smoker Target and Smoker Range editing for a running cook (#371); nil
-    /// for an ended one. A save shows the saved cook here and in the lists.
-    public func editSmoker() -> EditSmokerModel? {
-        guard let cook, cook.status == .active else { return nil }
-        return EditSmokerModel(
             cook: cook,
             unit: unit(of: cook),
             session: cooks.session,
