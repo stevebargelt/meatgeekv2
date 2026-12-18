@@ -144,7 +144,7 @@ test('1009.3: a restore refused once (409) is retried', async () => {
   assert.equal(unit(w), 'fahrenheit');
 });
 
-test('1009.3: a unit that cannot be restored: the answer is recorded, the fix is printed, exit 1', async () => {
+test('1009.3: a unit that cannot be restored: the answer is reported, the fix is printed, exit 1', async () => {
   const w = world({ answers: ['y'] });
   const patch = w.f.api.updateDevice;
   w.f.api.updateDevice = async (id, body) => {
@@ -162,6 +162,7 @@ test('1009.3: a unit that cannot be restored: the answer is recorded, the fix is
   );
   assert.ok(w.out.some(l => l.includes('before running this check again')));
   assert.ok(w.out.some(l => l.includes('a rerun would note celsius')));
+  assert.ok(w.out.includes('1009.3 is done: owner-checks runner: y at 2026-12-02 18:30 UTC'));
   assert.match(w.out.at(-1), /1009\.3: done \(the Device's unit is not restored\)/);
 });
 

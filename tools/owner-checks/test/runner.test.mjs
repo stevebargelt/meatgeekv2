@@ -150,13 +150,14 @@ test('Ctrl-C during setup: no Cook is started, nothing recorded', async () => {
   assert.ok(!w.shell.calls.some(c => c.startsWith('python3') || c.startsWith('gh issue')));
 });
 
-test('a Cook that cannot be stopped: the answers are still recorded, and the run exits 1', async () => {
+test('a Cook that cannot be stopped: the answers are still reported, and the run exits 1', async () => {
   const w = world({ answers: ['y', 'y'] });
   w.f.api.stopCook = async id => {
     throw new Error(`stop cook ${id}: HTTP 500`);
   };
   assert.equal(await main(['0.1'], w.ctx, w.f.api, SCENARIOS), 1);
   assert.equal(w.out.filter(l => l.startsWith('Could not stop the Cook')).length, 1);
+  assert.ok(w.out.includes('0.1 is done: owner-checks runner: y,y at 2026-12-02 18:30 UTC'));
   assert.match(w.out.at(-1), /0\.1: done \(a Cook is still running\)/);
 });
 
