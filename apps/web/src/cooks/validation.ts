@@ -1,4 +1,5 @@
 import type {
+  Cook,
   Cut,
   CutInput,
   FoodPort,
@@ -7,7 +8,14 @@ import type {
   UpdateCookTargetsRequest,
 } from '../api/client';
 import { validateLabel } from '../devices/validation';
-import { toDisplayUnit, toFahrenheit, unitSymbol, type TemperatureUnit } from '../live/format';
+import {
+  spreadToFahrenheit,
+  toDisplaySpread,
+  toDisplayUnit,
+  toFahrenheit,
+  unitSymbol,
+  type TemperatureUnit,
+} from '../live/format';
 
 /**
  * Client-side checks that mirror the API's StartCookRequest
@@ -24,6 +32,8 @@ export const FOOD_PORTS: readonly FoodPort[] = [1, 2, 3, 4];
 /** The upper bound of the Smoker Target and of a Cut's weight, °F and lb (the API's). */
 const SMOKER_TARGET_MAX = 1000;
 const WEIGHT_MAX = 1000;
+/** The upper bound of the Smoker Range, ± °F (the API's smoker-rule.ts). */
+const SMOKER_RANGE_MAX = 200;
 
 /** A Milestone as typed. `key` is also the id sent: unique and stable while editing. */
 export interface MilestoneDraft {
@@ -128,7 +138,7 @@ export function validateStartCook(
 
 /**
  * The Cut and Milestone rules, by the keys of cutErrorKey and
- * milestoneErrorKey: the start form's and the Cook page's Change cuts (#624).
+ * milestoneErrorKey: the start form's and the Cook page's Edit targets (#624, #1069).
  */
 export function validateCuts(cuts: readonly CutDraft[], unit: TemperatureUnit): StartCookErrors {
   const errors: Record<string, string | undefined> = {};
@@ -301,6 +311,106 @@ function sent(
   if (typeof value !== 'number') return undefined;
   if (stored !== undefined && value === toDisplayUnit(stored, unit)) return stored;
   return toFahrenheit(value, unit);
+}
+
+/** What the Cook page's Edit targets form holds (#1069): every field as typed, in the device's unit. */
+export interface TargetsInput {
+  smokerTarget: string;
+  smokerRange: string;
+  cuts: CutDraft[];
+}
+
+/** The Edit targets form filled from the Cook. */
+export function toTargetsInput(
+  cook: Pick<Cook, 'smokerTarget' | 'smokerRange' | 'cuts'>,
+  unit: TemperatureUnit
+): TargetsInput {
+  return {
+    smokerTarget: cook.smokerTarget === undefined ? '' : displayed(cook.smokerTarget, unit),
+    smokerRange:
+      cook.smokerRange === undefined ? '' : String(toDisplaySpread(cook.smokerRange, unit)),
+    cuts: toCutDrafts(cook.cuts, unit),
+  };
+}
+
+/**
+ * Edit targets' checks (#1069): the Smoker Target as PUT /targets takes it
+ * (blank clears it; else above 0 and at most 1000 °F), the Smoker Range as
+ * PUT /smoker-range takes it (above 0 and at most 200 °F; blank only when the
+ * Cook had none and it is left so), and the Cut rules of the start form.
+ */
+export function validateTargets(
+  input: TargetsInput,
+  initial: TargetsInput,
+  unit: TemperatureUnit
+): StartCookErrors {
+  const errors: Record<string, string | undefined> = {};
+  const symbol = unitSymbol(unit);
+  const target = parseNumber(input.smokerTarget);
+  if (
+    target === 'invalid' ||
+    (target !== undefined && !inRange(toFahrenheit(target, unit), 0, true))
+  ) {
+    errors['smokerTarget'] =
+      `Smoker target must be a number above ${toDisplayUnit(0, unit)} and at most ${toDisplayUnit(SMOKER_TARGET_MAX, unit)} ${symbol}.`;
+  }
+  const range = parseNumber(input.smokerRange);
+  if (range === undefined) {
+    if (input.smokerRange !== initial.smokerRange)
+      errors['smokerRange'] = 'Smoker range is required.';
+  } else if (
+    range === 'invalid' ||
+    !(range > 0 && spreadToFahrenheit(range, unit) <= SMOKER_RANGE_MAX)
+  ) {
+    errors['smokerRange'] =
+      `Smoker range must be a number above 0 and at most ${toDisplaySpread(SMOKER_RANGE_MAX, unit)} ${symbol}.`;
+  }
+  return withoutBlanks({ ...errors, ...validateCuts(input.cuts, unit) });
+}
+
+/** What Save sends: the targets when the Smoker Target or a Cut changed, the range when it changed. */
+export interface TargetsChange {
+  targets: boolean;
+  range: boolean;
+}
+
+/** Which of Edit targets' two writes `input` needs, against the form as it opened. */
+export function targetsChange(input: TargetsInput, initial: TargetsInput): TargetsChange {
+  return {
+    targets:
+      input.smokerTarget.trim() !== initial.smokerTarget.trim() ||
+      JSON.stringify(input.cuts) !== JSON.stringify(initial.cuts),
+    range: input.smokerRange.trim() !== initial.smokerRange.trim(),
+  };
+}
+
+/**
+ * The PUT /cooks/{cookId}/targets body for Edit targets (#1069). `latest` is
+ * the Cook as read at Save. A Smoker Target left as it opened sends the
+ * latest one (another device may have set it since); one typed sends that, in
+ * °F; a blank one is left out, which clears it.
+ */
+export function toEditTargetsRequest(
+  input: TargetsInput,
+  initial: TargetsInput,
+  latest: { smokerTarget?: number; cuts?: readonly Cut[] },
+  unit: TemperatureUnit
+): UpdateCookTargetsRequest {
+  const typed = parseNumber(input.smokerTarget);
+  const smokerTarget =
+    input.smokerTarget.trim() === initial.smokerTarget.trim()
+      ? latest.smokerTarget
+      : typeof typed === 'number'
+        ? toFahrenheit(typed, unit)
+        : undefined;
+  return toUpdateTargetsRequest(input.cuts, { cuts: latest.cuts, smokerTarget }, unit);
+}
+
+/** The PUT /cooks/{cookId}/smoker-range body for a valid typed range, in ± °F. */
+export function toSmokerRange(input: TargetsInput, unit: TemperatureUnit): number {
+  const range = parseNumber(input.smokerRange);
+  // validateTargets has checked it; NaN is never reached for a valid input.
+  return typeof range === 'number' ? spreadToFahrenheit(range, unit) : Number.NaN;
 }
 
 /**

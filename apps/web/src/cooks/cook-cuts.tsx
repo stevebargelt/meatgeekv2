@@ -1,27 +1,18 @@
-import { useState, type FormEvent } from 'react';
+import { useState } from 'react';
 import { useApi } from '../api/api-context';
 import type { Cook, Cut, Milestone } from '../api/client';
 import { callApi } from '../api/outcome';
 import type { ApiProblem } from '../api/problem';
 import { ProblemMessage } from '../api/problem-message';
 import { formatTemperature, type TemperatureUnit } from '../live/format';
-import { CutsEditor } from './start-cook-cuts';
 import { formatDateTime } from './time';
-import {
-  cutProblemKey,
-  toCutDrafts,
-  toUpdateTargetsRequest,
-  validateCuts,
-  type CutDraft,
-  type StartCookErrors,
-} from './validation';
 
 /**
  * The Cook's Cuts, by Food Port, and each Cut's Milestones, by temperature,
- * with their state (#358). While the Cook is active the Owner can change its
- * Cuts with the start form's Cuts editor (PUT /cooks/{cookId}/targets) and
- * acknowledge a reached Milestone (#624); a completed or cancelled Cook's are
- * read-only. The contract's temperatures are °F; they show in the device's
+ * with their state (#358). While the Cook is active the Owner can
+ * acknowledge a reached Milestone (#624), and change the Cuts with the page's
+ * Edit targets (#1069, ./cook-edit-targets.tsx); a completed or cancelled
+ * Cook's are read-only. The contract's temperatures are °F; they show in the device's
  * unit, like the rest of the Cook page.
  */
 export function CookCuts({
@@ -33,135 +24,28 @@ export function CookCuts({
   unit: TemperatureUnit;
   onChanged: (cook: Cook) => void;
 }) {
-  const [editing, setEditing] = useState(false);
   const active = cook.status === 'active';
   const sorted = [...(cook.cuts ?? [])].sort((a, b) => a.foodPort - b.foodPort);
   return (
     <section className="cook-cuts" aria-labelledby="cook-cuts-heading">
       <h2 id="cook-cuts-heading">Cuts</h2>
-      {active && editing ? (
-        <ChangeCuts
-          cook={cook}
-          unit={unit}
-          onSaved={saved => {
-            setEditing(false);
-            onChanged(saved);
-          }}
-          onClose={() => setEditing(false)}
-        />
+      {sorted.length === 0 ? (
+        <p className="muted">No cuts.</p>
       ) : (
-        <>
-          {sorted.length === 0 ? (
-            <p className="muted">No cuts.</p>
-          ) : (
-            <ul className="plain cut-list">
-              {sorted.map(cut => (
-                <CutItem
-                  key={cut.id}
-                  cook={cook}
-                  cut={cut}
-                  unit={unit}
-                  active={active}
-                  onChanged={onChanged}
-                />
-              ))}
-            </ul>
-          )}
-          {active && (
-            <div className="actions">
-              <button type="button" className="secondary" onClick={() => setEditing(true)}>
-                Change cuts
-              </button>
-            </div>
-          )}
-        </>
+        <ul className="plain cut-list">
+          {sorted.map(cut => (
+            <CutItem
+              key={cut.id}
+              cook={cook}
+              cut={cut}
+              unit={unit}
+              active={active}
+              onChanged={onChanged}
+            />
+          ))}
+        </ul>
       )}
     </section>
-  );
-}
-
-/**
- * The Cuts editor filled with the Cook's Cuts. Save reads the Cook again and
- * sends every Cut, with that read's Smoker Target (one left out would be
- * cleared); the API
- * decides which Milestones stay reached. A 400 about a Cut shows next to its
- * field, as on the start form.
- */
-function ChangeCuts({
-  cook,
-  unit,
-  onSaved,
-  onClose,
-}: {
-  cook: Cook;
-  unit: TemperatureUnit;
-  onSaved: (cook: Cook) => void;
-  onClose: () => void;
-}) {
-  const api = useApi();
-  const [cuts, setCuts] = useState<CutDraft[]>(() => toCutDrafts(cook.cuts, unit));
-  const [errors, setErrors] = useState<StartCookErrors>({});
-  const [problem, setProblem] = useState<ApiProblem | undefined>(undefined);
-  const [saving, setSaving] = useState(false);
-
-  async function save() {
-    setSaving(true);
-    setProblem(undefined);
-    const answer = await saveCuts();
-    setSaving(false);
-    if (answer.ok) {
-      onSaved(answer.data);
-      return;
-    }
-    const { problem: refused, body } = answer;
-    const key =
-      refused.refusal?.kind === 'validation' && body
-        ? cutProblemKey(refused.message, body.cuts)
-        : undefined;
-    if (key) setErrors({ [key]: refused.message });
-    else setProblem(refused);
-  }
-
-  /**
-   * Reads the Cook, then PUTs every Cut. The route has no If-Match and clears
-   * a Smoker Target the body leaves out, so the body takes the Smoker Target
-   * and the stored Milestones from the Cook as it is now, not as the page
-   * loaded it: another device may have changed them since (an acknowledged
-   * Milestone sets one). A failed read sends nothing, so it has no body.
-   */
-  async function saveCuts() {
-    const latest = await callApi(() =>
-      api.GET('/cooks/{cookId}', { params: { path: { cookId: cook.id } } })
-    );
-    if (!latest.ok) return { ...latest, body: undefined };
-    const body = toUpdateTargetsRequest(cuts, latest.data, unit);
-    const answer = await callApi(() =>
-      api.PUT('/cooks/{cookId}/targets', { params: { path: { cookId: cook.id } }, body })
-    );
-    return { ...answer, body };
-  }
-
-  function submit(event: FormEvent) {
-    event.preventDefault();
-    const found = validateCuts(cuts, unit);
-    setErrors(found);
-    if (Object.keys(found).length > 0) return;
-    void save();
-  }
-
-  return (
-    <form className="card change-cuts" onSubmit={submit} noValidate aria-label="Change cuts">
-      <CutsEditor cuts={cuts} unit={unit} errors={errors} onChange={setCuts} />
-      {problem !== undefined && <ProblemMessage problem={problem} />}
-      <div className="actions">
-        <button type="submit" disabled={saving}>
-          {saving ? 'Saving…' : 'Save cuts'}
-        </button>
-        <button type="button" className="secondary" onClick={onClose}>
-          Cancel
-        </button>
-      </div>
-    </form>
   );
 }
 

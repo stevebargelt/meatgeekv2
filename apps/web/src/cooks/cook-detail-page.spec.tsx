@@ -368,7 +368,7 @@ describe('cook detail: Cuts and Milestones', () => {
   });
 
   it.each(['completed', 'cancelled'] as const)(
-    'a %s Cook has no Change cuts and no Acknowledge',
+    'a %s Cook has no Edit targets and no Acknowledge',
     async status => {
       fakeApi({ ...CUTS_COOK, status, endTime: STOPPED_AT });
       renderPages('/cooks/cook-1');
@@ -376,6 +376,7 @@ describe('cook detail: Cuts and Milestones', () => {
       const region = screen.getByRole('region', { name: 'Cuts' });
       expect(within(region).getByText(/^Reached/)).toBeTruthy();
       expect(within(region).queryByRole('button')).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Edit targets' })).toBeNull();
     }
   );
 
@@ -495,7 +496,7 @@ describe('cook detail: Cuts and Milestones', () => {
   });
 });
 
-describe('cook detail: Change cuts and Acknowledge a Milestone (#624)', () => {
+describe('cook detail: Edit targets (#1069) and Acknowledge a Milestone (#624)', () => {
   const REACHED_AT = '2026-11-20T18:00:00.000Z';
   const ACKNOWLEDGED_AT = '2026-11-20T18:05:00.000Z';
   const WRAP: Milestone = {
@@ -514,7 +515,7 @@ describe('cook detail: Change cuts and Acknowledge a Milestone (#624)', () => {
     foodPort: 1,
     milestones: [WRAP, { id: 'm-pull', temperature: 203, action: 'pull', state: 'pending' }],
   };
-  const CUT_COOK: Cook = { ...COOK, cuts: [FLAT] };
+  const CUT_COOK: Cook = { ...COOK, smokerRange: 25, cuts: [FLAT] };
   const targetsPath = '/cooks/cook-1/targets';
   const ackPath = '/cooks/cook-1/milestones/m-wrap/acknowledge';
 
@@ -528,7 +529,9 @@ describe('cook detail: Change cuts and Acknowledge a Milestone (#624)', () => {
   ) {
     const { requests, fetchMock } = fakeApi(cook, undefined, device);
     const others = fetchMock.getMockImplementation();
-    fetchMock.mockImplementation(async (input: Request) => {
+    fetchMock.mockImplementation(async (sent, init) => {
+      // The client always sends a Request.
+      const input = sent instanceof Request ? sent : new Request(sent, init);
       const text = await input.clone().text();
       const recorded: RecordedRequest = {
         method: input.method,
@@ -555,56 +558,103 @@ describe('cook detail: Change cuts and Acknowledge a Milestone (#624)', () => {
     return screen.getByRole('region', { name: 'Cuts' });
   }
 
-  it("opens the start form's Cuts editor filled with the Cook's Cuts, and Cancel leaves them as they were", async () => {
-    withRoute(CUT_COOK, 'PUT', targetsPath, () => jsonResponse(500, {}));
+  const rangePath = '/cooks/cook-1/smoker-range';
+
+  /** Opens Edit targets and answers its form. */
+  async function openEditor() {
     const region = await openPage();
+    await userEvent.click(screen.getByRole('button', { name: 'Edit targets' }));
+    return { region, form: screen.getByRole('form', { name: 'Edit targets' }) };
+  }
 
-    await userEvent.click(within(region).getByRole('button', { name: 'Change cuts' }));
+  /** Renames Cut 1, so Save has a Cut change to send. */
+  async function renameCut(form: HTMLElement, name = 'Whole brisket') {
+    const input = within(within(form).getByRole('group', { name: 'Cut 1' })).getByLabelText('Name');
+    await userEvent.clear(input);
+    await userEvent.type(input, name);
+  }
 
-    const form = within(region).getByRole('form', { name: 'Change cuts' });
+  async function retype(form: HTMLElement, label: string, value: string) {
+    const input = within(form).getByLabelText(label);
+    await userEvent.clear(input);
+    if (value !== '') await userEvent.type(input, value);
+  }
+
+  /**
+   * Adds `method path` to the fetch withRoute installed, answered by
+   * `respond`; answers the bodies it was sent.
+   */
+  function alsoRoute(method: string, path: string, respond: (body: unknown) => Response) {
+    const bodies: unknown[] = [];
+    const fetchMock = jest.mocked(globalThis.fetch);
+    const others = fetchMock.getMockImplementation();
+    if (others === undefined) throw new Error('withRoute installs the fetch first');
+    fetchMock.mockImplementation(async (sent, init) => {
+      // The client always sends a Request.
+      const input = sent instanceof Request ? sent : new Request(sent, init);
+      const text = await input.clone().text();
+      const body: unknown = text === '' ? undefined : JSON.parse(text);
+      const recorded = { method: input.method, url: input.url, headers: input.headers, body };
+      if (input.method === method && apiPath(recorded) === path) {
+        bodies.push(body);
+        return respond(body);
+      }
+      return others(input, init);
+    });
+    return bodies;
+  }
+
+  const save = (form: HTMLElement) =>
+    userEvent.click(within(form).getByRole('button', { name: 'Save targets' }));
+
+  it('a running Cook has Edit targets; it opens the form filled from the Cook, and Cancel leaves it as it was', async () => {
+    withRoute(CUT_COOK, 'PUT', targetsPath, () => jsonResponse(500, {}));
+    const { region, form } = await openEditor();
+
+    expect(within(form).getByLabelText('Smoker target (°F)')).toHaveProperty('value', '225');
+    expect(within(form).getByLabelText('Smoker range (± °F)')).toHaveProperty('value', '25');
     const cut = within(form).getByRole('group', { name: 'Cut 1' });
-    expect((within(cut).getByLabelText('Name') as HTMLInputElement).value).toBe('Brisket flat');
-    expect((within(cut).getByLabelText('Kind of meat') as HTMLInputElement).value).toBe('brisket');
-    expect((within(cut).getByLabelText(/Weight/) as HTMLInputElement).value).toBe('12.5');
-    expect((within(cut).getByLabelText('Food Port') as HTMLSelectElement).value).toBe('1');
+    expect(within(cut).getByLabelText('Name')).toHaveProperty('value', 'Brisket flat');
+    expect(within(cut).getByLabelText('Kind of meat')).toHaveProperty('value', 'brisket');
+    expect(within(cut).getByLabelText(/Weight/)).toHaveProperty('value', '12.5');
+    expect(within(cut).getByLabelText('Food Port')).toHaveProperty('value', '1');
     const first = within(cut).getByRole('group', { name: 'Milestone 1' });
-    expect((within(first).getByLabelText('Temperature (°F)') as HTMLInputElement).value).toBe(
-      '165'
-    );
-    expect((within(first).getByLabelText('Action') as HTMLInputElement).value).toBe('wrap');
-    expect((within(first).getByLabelText(/Smoker target/) as HTMLInputElement).value).toBe('275');
-    // The same editor as the start form: Add cut, Add milestone, Remove.
+    expect(within(first).getByLabelText('Temperature (°F)')).toHaveProperty('value', '165');
+    expect(within(first).getByLabelText('Action')).toHaveProperty('value', 'wrap');
+    expect(within(first).getByLabelText(/Smoker target/)).toHaveProperty('value', '275');
+    // The start form's Cuts editor: Add cut, Add milestone, Remove.
     expect(within(form).getByRole('button', { name: 'Add cut' })).toBeTruthy();
     expect(within(cut).getByRole('button', { name: 'Add milestone' })).toBeTruthy();
 
     await userEvent.click(within(form).getByRole('button', { name: 'Cancel' }));
-    expect(within(region).queryByRole('form')).toBeNull();
+    expect(screen.queryByRole('form', { name: 'Edit targets' })).toBeNull();
     expect(within(region).getByRole('listitem', { name: 'Food 1: Brisket flat' })).toBeTruthy();
   });
 
-  it('saves every Cut with PUT targets, keeps the Smoker Target, and shows the Cook the API returns', async () => {
-    const { requests } = withRoute(CUT_COOK, 'PUT', targetsPath, () =>
+  it('targets only: saves every Cut with PUT targets, keeps the Smoker Target, sends no range, and shows the Cook the API returns', async () => {
+    const { requests, all } = withRoute(CUT_COOK, 'PUT', targetsPath, () =>
       jsonResponse(200, {
         ...CUT_COOK,
         cuts: [
-          { ...FLAT, name: 'Whole brisket' },
-          { id: 'x', name: 'Butt', meatType: 'pork', foodPort: 2, milestones: [] },
+          { ...FLAT, name: 'Whole brisket', foodPort: 3 },
+          { id: 'x', name: 'Butt', meatType: 'pork', foodPort: 1, milestones: [] },
         ],
       })
     );
-    const region = await openPage();
-    await userEvent.click(within(region).getByRole('button', { name: 'Change cuts' }));
-    const form = within(region).getByRole('form', { name: 'Change cuts' });
-    const name = within(within(form).getByRole('group', { name: 'Cut 1' })).getByLabelText('Name');
-    await userEvent.clear(name);
-    await userEvent.type(name, 'Whole brisket');
+    const { region, form } = await openEditor();
+    await renameCut(form);
+    // Move the Cut to another Food Port, then add one on the port it left.
+    await userEvent.selectOptions(
+      within(within(form).getByRole('group', { name: 'Cut 1' })).getByLabelText('Food Port'),
+      '3'
+    );
     await userEvent.click(within(form).getByRole('button', { name: 'Add cut' }));
     const added = within(form).getByRole('group', { name: 'Cut 2' });
     await userEvent.type(within(added).getByLabelText('Name'), 'Butt');
     await userEvent.type(within(added).getByLabelText('Kind of meat'), 'pork');
-    await userEvent.click(within(form).getByRole('button', { name: 'Save cuts' }));
+    await save(form);
 
-    await waitFor(() => expect(within(region).queryByRole('form')).toBeNull());
+    await waitFor(() => expect(screen.queryByRole('form', { name: 'Edit targets' })).toBeNull());
     expect(requests()).toHaveLength(1);
     const body = requests()[0].body as { cuts: { id: string }[] };
     expect(body).toEqual({
@@ -615,30 +665,90 @@ describe('cook detail: Change cuts and Acknowledge a Milestone (#624)', () => {
           name: 'Whole brisket',
           meatType: 'brisket',
           weight: 12.5,
-          foodPort: 1,
+          foodPort: 3,
           milestones: [
             { id: 'm-wrap', temperature: 165, action: 'wrap', smokerTarget: 275 },
             { id: 'm-pull', temperature: 203, action: 'pull' },
           ],
         },
-        { id: body.cuts[1].id, name: 'Butt', meatType: 'pork', foodPort: 2, milestones: [] },
+        { id: body.cuts[1].id, name: 'Butt', meatType: 'pork', foodPort: 1, milestones: [] },
       ],
     });
+    expect(all().filter(r => apiPath(r) === rangePath)).toHaveLength(0);
     expect(
       within(region)
         .getAllByRole('listitem', { name: /^Food \d/ })
         .map(cut => cut.getAttribute('aria-label'))
-    ).toEqual(['Food 1: Whole brisket', 'Food 2: Butt']);
+    ).toEqual(['Food 1: Butt', 'Food 3: Whole brisket']);
+  });
+
+  it('range only: sends PUT smoker-range and no targets, and shows the new range at once', async () => {
+    const ranges = withRoute(CUT_COOK, 'PUT', rangePath, () =>
+      jsonResponse(200, { ...CUT_COOK, smokerRange: 15 })
+    );
+    const { form } = await openEditor();
+    await retype(form, 'Smoker range (± °F)', '15');
+    await save(form);
+
+    await waitFor(() => expect(field('Smoker range')).toBe('± 15 °F'));
+    expect(ranges.requests().map(r => r.body)).toEqual([{ smokerRange: 15 }]);
+    expect(ranges.all().filter(r => r.method === 'PUT' && apiPath(r) === targetsPath)).toEqual([]);
+    expect(screen.queryByRole('form', { name: 'Edit targets' })).toBeNull();
+  });
+
+  it('both: a new Smoker Target and range send PUT targets, then PUT smoker-range, and the page shows both', async () => {
+    const targets = withRoute(CUT_COOK, 'PUT', targetsPath, () =>
+      jsonResponse(200, { ...CUT_COOK, smokerTarget: 250 })
+    );
+    const { form } = await openEditor();
+    await retype(form, 'Smoker target (°F)', '250');
+    await retype(form, 'Smoker range (± °F)', '10');
+    const ranges = alsoRoute('PUT', rangePath, () =>
+      jsonResponse(200, { ...CUT_COOK, smokerTarget: 250, smokerRange: 10 })
+    );
+    await save(form);
+
+    await waitFor(() => expect(field('Smoker range')).toBe('± 10 °F'));
+    expect(field('Smoker target')).toBe('250 °F');
+    expect(targets.requests()[0].body).toMatchObject({ smokerTarget: 250 });
+    expect(ranges).toEqual([{ smokerRange: 10 }]);
+  });
+
+  it('a blank Smoker Target clears it: PUT targets leaves it out', async () => {
+    const { requests } = withRoute(CUT_COOK, 'PUT', targetsPath, () => {
+      const { smokerTarget: _cleared, ...rest } = CUT_COOK;
+      return jsonResponse(200, rest);
+    });
+    const { form } = await openEditor();
+    await retype(form, 'Smoker target (°F)', '');
+    await save(form);
+
+    await waitFor(() => expect(requests()).toHaveLength(1));
+    expect(requests()[0].body).not.toHaveProperty('smokerTarget');
+    await waitFor(() => expect(field('Smoker target')).toBe('—'));
+  });
+
+  it('nothing changed: Save closes the form and sends nothing', async () => {
+    const { all } = withRoute(CUT_COOK, 'PUT', targetsPath, () => jsonResponse(500, {}));
+    const { form } = await openEditor();
+    const before = all().length;
+    await save(form);
+
+    expect(screen.queryByRole('form', { name: 'Edit targets' })).toBeNull();
+    expect(
+      all()
+        .slice(before)
+        .filter(r => r.method === 'PUT' || apiPath(r) === '/cooks/cook-1')
+    ).toEqual([]);
   });
 
   it('removing every Cut sends cuts: []', async () => {
     const { requests } = withRoute(CUT_COOK, 'PUT', targetsPath, () =>
       jsonResponse(200, { ...CUT_COOK, cuts: [] })
     );
-    const region = await openPage();
-    await userEvent.click(within(region).getByRole('button', { name: 'Change cuts' }));
-    await userEvent.click(within(region).getByRole('button', { name: 'Remove cut 1' }));
-    await userEvent.click(within(region).getByRole('button', { name: 'Save cuts' }));
+    const { region, form } = await openEditor();
+    await userEvent.click(within(form).getByRole('button', { name: 'Remove cut 1' }));
+    await save(form);
 
     await waitFor(() => expect(within(region).getByText('No cuts.')).toBeTruthy());
     expect(requests()[0].body).toEqual({ smokerTarget: 225, cuts: [] });
@@ -646,14 +756,29 @@ describe('cook detail: Change cuts and Acknowledge a Milestone (#624)', () => {
 
   it('checks the Cut rules before sending', async () => {
     const { requests } = withRoute(CUT_COOK, 'PUT', targetsPath, () => jsonResponse(500, {}));
-    const region = await openPage();
-    await userEvent.click(within(region).getByRole('button', { name: 'Change cuts' }));
-    const cut = within(region).getByRole('group', { name: 'Cut 1' });
+    const { form } = await openEditor();
+    const cut = within(form).getByRole('group', { name: 'Cut 1' });
     await userEvent.clear(within(cut).getByLabelText('Kind of meat'));
-    await userEvent.click(within(region).getByRole('button', { name: 'Save cuts' }));
+    await save(form);
 
     expect(within(cut).getByText('Kind of meat is required.')).toBeTruthy();
     expect(requests()).toHaveLength(0);
+  });
+
+  it.each([
+    ['Smoker target (°F)', 'hot', 'Smoker target must be a number above 0 and at most 1000 °F.'],
+    ['Smoker target (°F)', '0', 'Smoker target must be a number above 0 and at most 1000 °F.'],
+    ['Smoker range (± °F)', '201', 'Smoker range must be a number above 0 and at most 200 °F.'],
+    ['Smoker range (± °F)', '0', 'Smoker range must be a number above 0 and at most 200 °F.'],
+    ['Smoker range (± °F)', '', 'Smoker range is required.'],
+  ])('an invalid %s (%p) blocks Save and sends nothing', async (label, value, message) => {
+    const { all } = withRoute(CUT_COOK, 'PUT', targetsPath, () => jsonResponse(500, {}));
+    const { form } = await openEditor();
+    await retype(form, label, value);
+    await save(form);
+
+    expect(within(form).getByText(message)).toBeTruthy();
+    expect(all().filter(r => r.method === 'PUT')).toHaveLength(0);
   });
 
   // The error code decides, not the status (#904): a 422 VALIDATION_ERROR goes to its field too.
@@ -667,45 +792,107 @@ describe('cook detail: Change cuts and Acknowledge a Milestone (#624)', () => {
           requestId: 'r',
         })
       );
-      const region = await openPage();
-      await userEvent.click(within(region).getByRole('button', { name: 'Change cuts' }));
-      await userEvent.click(within(region).getByRole('button', { name: 'Save cuts' }));
+      const { form } = await openEditor();
+      await renameCut(form);
+      await save(form);
 
-      const first = within(region).getByRole('group', { name: 'Milestone 1' });
+      const first = within(form).getByRole('group', { name: 'Milestone 1' });
       expect(await within(first).findByText('cuts: Each Milestone needs an action')).toBeTruthy();
-      expect(within(region).getByRole('form', { name: 'Change cuts' })).toBeTruthy();
+      expect(screen.getByRole('form', { name: 'Edit targets' })).toBeTruthy();
     }
   );
+
+  it("shows the API's VALIDATION_ERROR about the range next to it", async () => {
+    withRoute(CUT_COOK, 'PUT', rangePath, () =>
+      jsonResponse(400, {
+        error: 'VALIDATION_ERROR',
+        message: 'smokerRange: too wide',
+        requestId: 'r',
+      })
+    );
+    const { form } = await openEditor();
+    await retype(form, 'Smoker range (± °F)', '30');
+    await save(form);
+
+    expect(await within(form).findByText('smokerRange: too wide')).toBeTruthy();
+  });
+
+  it('409 COOK_NOT_ACTIVE says the cook has ended and reads it again: no Edit targets', async () => {
+    let stopped = false;
+    const reads = withRoute(CUT_COOK, 'GET', '/cooks/cook-1', () =>
+      jsonResponse(
+        200,
+        stopped ? { ...CUT_COOK, status: 'completed', endTime: STOPPED_AT } : CUT_COOK
+      )
+    );
+    alsoRoute('PUT', targetsPath, () => {
+      stopped = true;
+      return jsonResponse(409, {
+        error: 'COOK_NOT_ACTIVE',
+        message: 'not running',
+        requestId: 'r',
+      });
+    });
+    const { form } = await openEditor();
+    await renameCut(form);
+    await save(form);
+
+    expect((await screen.findByText(/This cook has ended/)).textContent).toMatch(
+      'This cook has ended, so it can no longer be changed.'
+    );
+    await waitFor(() => expect(field('Status')).toBe('completed'));
+    expect(screen.queryByRole('form', { name: 'Edit targets' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Edit targets' })).toBeNull();
+    expect(reads.requests().length).toBeGreaterThan(1);
+  });
+
+  it('a range that fails after the targets saved shows the saved targets and the problem, keeping the form', async () => {
+    withRoute(CUT_COOK, 'PUT', targetsPath, () =>
+      jsonResponse(200, { ...CUT_COOK, smokerTarget: 240 })
+    );
+    alsoRoute('PUT', rangePath, () =>
+      jsonResponse(500, { error: 'INTERNAL_SERVER_ERROR', message: 'range boom', requestId: 'r' })
+    );
+    const { form } = await openEditor();
+    await retype(form, 'Smoker target (°F)', '240');
+    await retype(form, 'Smoker range (± °F)', '20');
+    await save(form);
+
+    expect((await within(form).findByRole('alert')).textContent).toMatch(/range boom/);
+    expect(field('Smoker target')).toBe('240 °F');
+    expect(screen.getByRole('form', { name: 'Edit targets' })).toBeTruthy();
+  });
 
   it('shows another failure as the problem, keeping the form, and disables Save while saving', async () => {
     const late = deferred<Response>();
     withRoute(CUT_COOK, 'PUT', targetsPath, () => late.promise);
-    const region = await openPage();
-    await userEvent.click(within(region).getByRole('button', { name: 'Change cuts' }));
-    await userEvent.click(within(region).getByRole('button', { name: 'Save cuts' }));
-    const saving = within(region).getByRole('button', { name: 'Saving…' }) as HTMLButtonElement;
-    expect(saving.disabled).toBe(true);
+    const { form } = await openEditor();
+    await renameCut(form);
+    await save(form);
+    expect(within(form).getByRole('button', { name: 'Saving…' })).toHaveProperty('disabled', true);
 
     late.resolve(
-      jsonResponse(409, { error: 'COOK_NOT_ACTIVE', message: 'not running', requestId: 'r' })
+      jsonResponse(500, { error: 'INTERNAL_SERVER_ERROR', message: 'try later', requestId: 'r' })
     );
 
-    expect(await within(region).findByText(/not running/)).toBeTruthy();
-    const save = within(region).getByRole('button', { name: 'Save cuts' }) as HTMLButtonElement;
-    expect(save.disabled).toBe(false);
+    expect(await within(form).findByText(/try later/)).toBeTruthy();
+    expect(within(form).getByRole('button', { name: 'Save targets' })).toHaveProperty(
+      'disabled',
+      false
+    );
   });
 
   it('takes the Smoker Target and the stored Milestones from the Cook as it is at Save, not as it loaded', async () => {
     // fakeApi answers GET /cooks/cook-1 with this object as it is at each call.
     const live: Cook = structuredClone(CUT_COOK);
     const { requests } = withRoute(live, 'PUT', targetsPath, () => jsonResponse(200, live));
-    const region = await openPage();
-    await userEvent.click(within(region).getByRole('button', { name: 'Change cuts' }));
+    const { form } = await openEditor();
+    await renameCut(form);
     // Meanwhile the iPhone acknowledges a Milestone that sets 275 °F, and the
     // pull Milestone's temperature is now stored as 203.04.
     live.smokerTarget = 275;
     live.cuts![0].milestones[1].temperature = 203.04;
-    await userEvent.click(within(region).getByRole('button', { name: 'Save cuts' }));
+    await save(form);
 
     await waitFor(() => expect(requests()).toHaveLength(1));
     const body = requests()[0].body as { smokerTarget: number; cuts: { milestones: unknown[] }[] };
@@ -728,25 +915,25 @@ describe('cook detail: Change cuts and Acknowledge a Milestone (#624)', () => {
           })
         : jsonResponse(200, CUT_COOK)
     );
-    const region = await openPage();
-    await userEvent.click(within(region).getByRole('button', { name: 'Change cuts' }));
+    const { form } = await openEditor();
+    await renameCut(form);
     failReads = true;
-    await userEvent.click(within(region).getByRole('button', { name: 'Save cuts' }));
+    await save(form);
 
-    expect((await within(region).findByRole('alert')).textContent).toMatch(/cosmos down/);
+    expect((await within(form).findByRole('alert')).textContent).toMatch(/cosmos down/);
     expect(reads.requests().length).toBeGreaterThan(1);
     expect(reads.all().filter(r => r.method === 'PUT')).toHaveLength(0);
-    expect(within(region).getByRole('form', { name: 'Change cuts' })).toBeTruthy();
+    expect(screen.getByRole('form', { name: 'Edit targets' })).toBeTruthy();
   });
 
   it('shows a network failure as the problem, keeping the form', async () => {
     withRoute(CUT_COOK, 'PUT', targetsPath, () => Promise.reject(new TypeError('Failed to fetch')));
-    const region = await openPage();
-    await userEvent.click(within(region).getByRole('button', { name: 'Change cuts' }));
-    await userEvent.click(within(region).getByRole('button', { name: 'Save cuts' }));
+    const { form } = await openEditor();
+    await renameCut(form);
+    await save(form);
 
-    expect((await within(region).findByRole('alert')).textContent).toMatch(/Failed to fetch/);
-    expect(within(region).getByRole('form', { name: 'Change cuts' })).toBeTruthy();
+    expect((await within(form).findByRole('alert')).textContent).toMatch(/Failed to fetch/);
+    expect(screen.getByRole('form', { name: 'Edit targets' })).toBeTruthy();
   });
 
   it('a second Save clears the first one’s problem', async () => {
@@ -757,30 +944,30 @@ describe('cook detail: Change cuts and Acknowledge a Milestone (#624)', () => {
         ? jsonResponse(500, { error: 'INTERNAL_SERVER_ERROR', message: 'boom', requestId: 'r' })
         : jsonResponse(400, { error: 'VALIDATION_ERROR', message, requestId: 'r' })
     );
-    const region = await openPage();
-    await userEvent.click(within(region).getByRole('button', { name: 'Change cuts' }));
-    await userEvent.click(within(region).getByRole('button', { name: 'Save cuts' }));
-    expect((await within(region).findByRole('alert')).textContent).toMatch(/boom/);
+    const { form } = await openEditor();
+    await renameCut(form);
+    await save(form);
+    expect((await within(form).findByRole('alert')).textContent).toMatch(/boom/);
 
-    await userEvent.click(within(region).getByRole('button', { name: 'Save cuts' }));
+    await save(form);
 
-    const first = within(region).getByRole('group', { name: 'Milestone 1' });
+    const first = within(form).getByRole('group', { name: 'Milestone 1' });
     expect(await within(first).findByText(message)).toBeTruthy();
-    expect(within(region).queryByRole('alert')).toBeNull();
+    expect(within(form).queryByRole('alert')).toBeNull();
   });
 
   it('shows a 404 NOT_FOUND on Save as the problem, keeping the form', async () => {
     withRoute(CUT_COOK, 'PUT', targetsPath, () =>
       jsonResponse(404, { error: 'NOT_FOUND', message: 'Cook not found', requestId: 'req-404' })
     );
-    const region = await openPage();
-    await userEvent.click(within(region).getByRole('button', { name: 'Change cuts' }));
-    await userEvent.click(within(region).getByRole('button', { name: 'Save cuts' }));
+    const { form } = await openEditor();
+    await renameCut(form);
+    await save(form);
 
-    const alert = await within(region).findByRole('alert');
+    const alert = await within(form).findByRole('alert');
     expect(alert.textContent).toContain('Cook not found');
     expect(alert.textContent).toContain('req-404');
-    expect(within(region).getByRole('form', { name: 'Change cuts' })).toBeTruthy();
+    expect(screen.getByRole('form', { name: 'Edit targets' })).toBeTruthy();
   });
 
   it('shows a 400 with a code other than VALIDATION_ERROR that names a field as the problem, not on the field', async () => {
@@ -788,48 +975,51 @@ describe('cook detail: Change cuts and Acknowledge a Milestone (#624)', () => {
     withRoute(CUT_COOK, 'PUT', targetsPath, () =>
       jsonResponse(400, { error: 'BAD_REQUEST', message, requestId: 'r' })
     );
-    const region = await openPage();
-    await userEvent.click(within(region).getByRole('button', { name: 'Change cuts' }));
-    await userEvent.click(within(region).getByRole('button', { name: 'Save cuts' }));
+    const { form } = await openEditor();
+    await renameCut(form);
+    await save(form);
 
-    expect((await within(region).findByRole('alert')).textContent).toMatch(message);
-    const first = within(region).getByRole('group', { name: 'Milestone 1' });
+    expect((await within(form).findByRole('alert')).textContent).toMatch(message);
+    const first = within(form).getByRole('group', { name: 'Milestone 1' });
     expect(within(first).queryByText(message)).toBeNull();
   });
 
-  it('Save cuts stays on the page: the form submit does not navigate', async () => {
+  it('Save targets stays on the page: the form submit does not navigate', async () => {
     withRoute(CUT_COOK, 'PUT', targetsPath, () => jsonResponse(200, CUT_COOK));
-    const region = await openPage();
-    await userEvent.click(within(region).getByRole('button', { name: 'Change cuts' }));
-    const form = within(region).getByRole('form', { name: 'Change cuts' });
+    const { form } = await openEditor();
 
     // fireEvent returns false when the handler prevented the default.
     expect(fireEvent.submit(form)).toBe(false);
-    await waitFor(() => expect(within(region).queryByRole('form')).toBeNull());
+    await waitFor(() => expect(screen.queryByRole('form', { name: 'Edit targets' })).toBeNull());
   });
 
-  it("edits a celsius device's Cuts in °C and sends an untouched temperature as stored", async () => {
+  it("edits a celsius device's targets in °C and sends an untouched temperature as stored", async () => {
     const odd: Cook = {
       ...CUT_COOK,
+      smokerRange: 18,
       cuts: [{ ...FLAT, milestones: [{ ...WRAP, temperature: 165.3 }] }],
     };
     const { requests } = withRoute(odd, 'PUT', targetsPath, () => jsonResponse(200, odd), {
       ...BRISKET_BOX,
       configuration: { temperatureUnit: 'celsius' },
     });
-    const region = await openPage();
-    await userEvent.click(within(region).getByRole('button', { name: 'Change cuts' }));
-    const first = within(region).getByRole('group', { name: 'Milestone 1' });
-    expect((within(first).getByLabelText('Temperature (°C)') as HTMLInputElement).value).toBe(
-      '74.1'
-    );
-    await userEvent.click(within(region).getByRole('button', { name: 'Save cuts' }));
+    const { form } = await openEditor();
+    expect(within(form).getByLabelText('Smoker target (°C)')).toHaveProperty('value', '107.2');
+    expect(within(form).getByLabelText('Smoker range (± °C)')).toHaveProperty('value', '10');
+    const first = within(form).getByRole('group', { name: 'Milestone 1' });
+    expect(within(first).getByLabelText('Temperature (°C)')).toHaveProperty('value', '74.1');
+    await renameCut(form);
+    await retype(form, 'Smoker range (± °C)', '5');
+    const ranges = alsoRoute('PUT', rangePath, () => jsonResponse(200, { ...odd, smokerRange: 9 }));
+    await save(form);
 
-    await waitFor(() => expect(requests()).toHaveLength(1));
-    const body = requests()[0].body as { cuts: { milestones: unknown[] }[] };
-    expect(body.cuts[0].milestones).toEqual([
-      { id: 'm-wrap', temperature: 165.3, action: 'wrap', smokerTarget: 275 },
-    ]);
+    await waitFor(() => expect(ranges).toEqual([{ smokerRange: 9 }]));
+    expect(requests()[0].body).toMatchObject({
+      smokerTarget: 225,
+      cuts: [
+        { milestones: [{ id: 'm-wrap', temperature: 165.3, action: 'wrap', smokerTarget: 275 }] },
+      ],
+    });
   });
 
   it("acknowledges a reached Milestone, then shows its time and the Milestone's Smoker Target", async () => {
@@ -1095,7 +1285,7 @@ describe('cook detail: Alarms (#296)', () => {
     const alarm = await screen.findByRole('alert', { name: 'Alarm' });
     await userEvent.click(within(alarm).getByRole('button', { name: 'Acknowledge' }));
 
-    await waitFor(() => expect(alarm.textContent).toContain('not running'));
+    await waitFor(() => expect(alarm.textContent).toContain('This cook has ended'));
     expect(within(alarm).getByRole('button', { name: 'Acknowledge' })).toBeTruthy();
   });
 
@@ -1132,13 +1322,13 @@ describe('cook detail: Alarms (#296)', () => {
 
     const alarm = await screen.findByRole('alert', { name: 'Alarm' });
     await userEvent.click(within(alarm).getByRole('button', { name: 'Acknowledge' }));
-    await waitFor(() => expect(alarm.textContent).toContain('not running'));
+    await waitFor(() => expect(alarm.textContent).toContain('This cook has ended'));
 
     fail = false;
     await userEvent.click(within(alarm).getByRole('button', { name: 'Acknowledge' }));
 
     await waitFor(() => expect(alarm.textContent).toContain('Acknowledged'));
-    expect(alarm.textContent).not.toContain('not running');
+    expect(alarm.textContent).not.toContain('This cook has ended');
   });
 
   it('shows a network failure as the problem', async () => {

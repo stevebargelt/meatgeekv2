@@ -12,12 +12,18 @@ import {
   EMPTY_START_COOK,
   cutProblemKey,
   newCut,
+  targetsChange,
   toCutDrafts,
+  toEditTargetsRequest,
+  toSmokerRange,
   toStartCookRequest,
+  toTargetsInput,
   toUpdateTargetsRequest,
   validateCuts,
   validateStartCook,
+  validateTargets,
   type CutDraft,
+  type TargetsInput,
 } from './validation';
 
 const ID = '0b6f1d2e-6a51-4c3e-9f6e-8a1d2c3b4a5f';
@@ -202,7 +208,7 @@ describe('Cuts in the start form (#623)', () => {
   });
 });
 
-describe('Change cuts on the Cook page (#624)', () => {
+describe('the Cuts of Edit targets on the Cook page (#624)', () => {
   const STORED: Cut[] = [
     {
       id: 'cut-ribs',
@@ -473,5 +479,147 @@ describe('the start body is typed from the spec', () => {
     await client.POST('/cooks', { body });
     expect(fetchMock).toHaveBeenCalledTimes(3);
     expect([unknownField, unknownProbe]).toHaveLength(2);
+  });
+});
+
+describe('Edit targets on the Cook page (#1069)', () => {
+  const CUT: Cut = {
+    id: 'cut-flat',
+    name: 'Flat',
+    meatType: 'beef',
+    foodPort: 1,
+    milestones: [{ id: 'm-pull', temperature: 203.04, action: 'pull', state: 'pending' }],
+  };
+  const OPENED: TargetsInput = toTargetsInput(
+    { smokerTarget: 225, smokerRange: 25, cuts: [CUT] },
+    'fahrenheit'
+  );
+
+  it("fills the form from the Cook, in the device's unit", () => {
+    expect(OPENED).toEqual({
+      smokerTarget: '225',
+      smokerRange: '25',
+      cuts: toCutDrafts([CUT], 'fahrenheit'),
+    });
+    // A range is a difference: scaled by 5/9, with no offset.
+    expect(toTargetsInput({ smokerTarget: 225, smokerRange: 18 }, 'celsius')).toEqual({
+      smokerTarget: '107.2',
+      smokerRange: '10',
+      cuts: [],
+    });
+    expect(toTargetsInput({}, 'fahrenheit')).toEqual({
+      smokerTarget: '',
+      smokerRange: '',
+      cuts: [],
+    });
+  });
+
+  describe('validateTargets', () => {
+    const check = (changes: Partial<TargetsInput>, unit: 'fahrenheit' | 'celsius' = 'fahrenheit') =>
+      validateTargets({ ...OPENED, ...changes }, OPENED, unit);
+    const TARGET = 'Smoker target must be a number above 0 and at most 1000 °F.';
+    const RANGE = 'Smoker range must be a number above 0 and at most 200 °F.';
+
+    it('accepts the form as it opened, a blank Smoker Target, and the bounds', () => {
+      expect(check({})).toEqual({});
+      expect(check({ smokerTarget: ' ' })).toEqual({});
+      expect(check({ smokerTarget: '1000', smokerRange: '200' })).toEqual({});
+      expect(check({ smokerTarget: '0.1', smokerRange: '0.1' })).toEqual({});
+    });
+
+    it.each(['0', '-5', '1000.1', 'hot'])('refuses the Smoker Target %p', smokerTarget => {
+      expect(check({ smokerTarget })).toEqual({ smokerTarget: TARGET });
+    });
+
+    it.each(['0', '-1', '200.1', 'wide'])('refuses the Smoker Range %p', smokerRange => {
+      expect(check({ smokerRange })).toEqual({ smokerRange: RANGE });
+    });
+
+    it('refuses a blank range only when it had one', () => {
+      expect(check({ smokerRange: '' })).toEqual({ smokerRange: 'Smoker range is required.' });
+      const none = { ...OPENED, smokerRange: '' };
+      expect(validateTargets(none, none, 'fahrenheit')).toEqual({});
+    });
+
+    it("checks a celsius device's values in °C", () => {
+      expect(check({ smokerTarget: '537.7', smokerRange: '111.1' }, 'celsius')).toEqual({});
+      expect(check({ smokerTarget: '-17.8', smokerRange: '111.2' }, 'celsius')).toEqual({
+        smokerTarget: 'Smoker target must be a number above -17.8 and at most 537.8 °C.',
+        smokerRange: 'Smoker range must be a number above 0 and at most 111.1 °C.',
+      });
+    });
+
+    it('checks the Cuts as the start form does', () => {
+      const cuts = [{ ...OPENED.cuts[0], name: '' }];
+      expect(check({ cuts })).toEqual(validateCuts(cuts, 'fahrenheit'));
+      expect(Object.keys(check({ cuts }))).toHaveLength(1);
+    });
+  });
+
+  it('targetsChange: which writes the form needs', () => {
+    expect(targetsChange(OPENED, OPENED)).toEqual({ targets: false, range: false });
+    expect(targetsChange({ ...OPENED, smokerTarget: ' 225 ' }, OPENED)).toEqual({
+      targets: false,
+      range: false,
+    });
+    expect(targetsChange({ ...OPENED, smokerRange: ' 25 ' }, OPENED)).toEqual({
+      targets: false,
+      range: false,
+    });
+    expect(targetsChange({ ...OPENED, smokerTarget: '250' }, OPENED)).toEqual({
+      targets: true,
+      range: false,
+    });
+    expect(targetsChange({ ...OPENED, smokerRange: '10' }, OPENED)).toEqual({
+      targets: false,
+      range: true,
+    });
+    const cuts = [{ ...OPENED.cuts[0], foodPort: '2' }];
+    expect(targetsChange({ ...OPENED, cuts }, OPENED)).toEqual({ targets: true, range: false });
+  });
+
+  describe('toEditTargetsRequest', () => {
+    const LATEST = { smokerTarget: 275, cuts: [CUT] };
+
+    it('keeps the latest Smoker Target when it was left as it opened', () => {
+      expect(
+        toEditTargetsRequest({ ...OPENED, smokerTarget: '225 ' }, OPENED, LATEST, 'fahrenheit')
+      ).toEqual({
+        smokerTarget: 275,
+        cuts: [
+          {
+            id: 'cut-flat',
+            name: 'Flat',
+            meatType: 'beef',
+            foodPort: 1,
+            milestones: [{ id: 'm-pull', temperature: 203.04, action: 'pull' }],
+          },
+        ],
+      });
+      expect(
+        toEditTargetsRequest(OPENED, OPENED, { cuts: [CUT] }, 'fahrenheit')
+      ).not.toHaveProperty('smokerTarget');
+    });
+
+    it('sends a typed Smoker Target in °F, and leaves a blank one out', () => {
+      expect(
+        toEditTargetsRequest({ ...OPENED, smokerTarget: '250' }, OPENED, LATEST, 'fahrenheit')
+          .smokerTarget
+      ).toBe(250);
+      expect(
+        toEditTargetsRequest({ ...OPENED, smokerTarget: '121' }, OPENED, LATEST, 'celsius')
+          .smokerTarget
+      ).toBe(249.8);
+      expect(
+        toEditTargetsRequest({ ...OPENED, smokerTarget: '' }, OPENED, LATEST, 'fahrenheit')
+      ).not.toHaveProperty('smokerTarget');
+    });
+  });
+
+  it("toSmokerRange: the typed range in ± °F, a celsius device's scaled by 9/5", () => {
+    expect(toSmokerRange({ ...OPENED, smokerRange: ' 15 ' }, 'fahrenheit')).toBe(15);
+    expect(toSmokerRange({ ...OPENED, smokerRange: '10' }, 'celsius')).toBe(18);
+    expect(toSmokerRange({ ...OPENED, smokerRange: '5.55' }, 'celsius')).toBe(10);
+    expect(toSmokerRange({ ...OPENED, smokerRange: '' }, 'fahrenheit')).toBeNaN();
   });
 });
