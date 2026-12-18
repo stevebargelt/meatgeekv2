@@ -1,8 +1,8 @@
 import { useState, type FormEvent } from 'react';
 import { useApi } from '../api/api-context';
 import type { Cook, Cut, Milestone } from '../api/client';
-import { problemFromError, problemFromResponse, type ApiProblem } from '../api/problem';
 import { callApi } from '../api/outcome';
+import type { ApiProblem } from '../api/problem';
 import { ProblemMessage } from '../api/problem-message';
 import { formatTemperature, type TemperatureUnit } from '../live/format';
 import { CutsEditor } from './start-cook-cuts';
@@ -107,39 +107,38 @@ function ChangeCuts({
   async function save() {
     setSaving(true);
     setProblem(undefined);
-    try {
-      // The route has no If-Match and clears a Smoker Target the body leaves
-      // out, so the body takes the Smoker Target and the stored Milestones
-      // from the Cook as it is now, not as the page loaded it: another device
-      // may have changed them since (an acknowledged Milestone sets one).
-      const latest = await api.GET('/cooks/{cookId}', {
-        params: { path: { cookId: cook.id } },
-      });
-      if (latest.data === undefined) {
-        setProblem(problemFromResponse(latest.error, latest.response));
-        return;
-      }
-      const body = toUpdateTargetsRequest(cuts, latest.data, unit);
-      const { data, error, response } = await api.PUT('/cooks/{cookId}/targets', {
-        params: { path: { cookId: cook.id } },
-        body,
-      });
-      if (data !== undefined) {
-        onSaved(data);
-        return;
-      }
-      const answer = problemFromResponse(error, response);
-      const key =
-        response.status === 400 && answer.code === 'VALIDATION_ERROR'
-          ? cutProblemKey(answer.message, body.cuts)
-          : undefined;
-      if (key) setErrors({ [key]: answer.message });
-      else setProblem(answer);
-    } catch (err) {
-      setProblem(problemFromError(err));
-    } finally {
-      setSaving(false);
+    const answer = await saveCuts();
+    setSaving(false);
+    if (answer.ok) {
+      onSaved(answer.data);
+      return;
     }
+    const { problem: refused, body } = answer;
+    const key =
+      refused.refusal?.kind === 'validation' && body
+        ? cutProblemKey(refused.message, body.cuts)
+        : undefined;
+    if (key) setErrors({ [key]: refused.message });
+    else setProblem(refused);
+  }
+
+  /**
+   * Reads the Cook, then PUTs every Cut. The route has no If-Match and clears
+   * a Smoker Target the body leaves out, so the body takes the Smoker Target
+   * and the stored Milestones from the Cook as it is now, not as the page
+   * loaded it: another device may have changed them since (an acknowledged
+   * Milestone sets one). A failed read sends nothing, so it has no body.
+   */
+  async function saveCuts() {
+    const latest = await callApi(() =>
+      api.GET('/cooks/{cookId}', { params: { path: { cookId: cook.id } } })
+    );
+    if (!latest.ok) return { ...latest, body: undefined };
+    const body = toUpdateTargetsRequest(cuts, latest.data, unit);
+    const answer = await callApi(() =>
+      api.PUT('/cooks/{cookId}/targets', { params: { path: { cookId: cook.id } }, body })
+    );
+    return { ...answer, body };
   }
 
   function submit(event: FormEvent) {

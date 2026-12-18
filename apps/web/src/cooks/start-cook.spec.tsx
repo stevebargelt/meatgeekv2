@@ -176,7 +176,10 @@ describe('start a cook from a device', () => {
 
     const alert = await within(form).findByRole('alert');
     expect(alert.textContent).toContain('The cook was saved, but the device was not told');
-    expect(alert.textContent).toContain('req-503');
+    expect(alert.textContent).not.toContain('device twin');
+    expect(alert.textContent).toContain('req-503 Open the cook');
+    const openCook = within(alert).getByRole('link', { name: 'Open the cook' });
+    const href = openCook.getAttribute('href');
     expect(screen.getByTestId('location').textContent).toBe('/');
 
     await userEvent.click(within(alert).getByRole('button', { name: 'Retry' }));
@@ -186,6 +189,7 @@ describe('start a cook from a device', () => {
     expect(retry.body).toEqual(first.body);
     const { id } = first.body as { id: string };
     expect(id).toMatch(UUID);
+    expect(href).toBe(`/cooks/${id}`);
     await waitFor(() => expect(screen.getByTestId('location').textContent).toBe(`/cooks/${id}`));
   });
 
@@ -236,6 +240,26 @@ describe('start a cook from a device', () => {
       within(alert).getByRole('link', { name: 'Open the active cook' }).getAttribute('href')
     ).toBe('/cooks/cook-already-going');
     expect(screen.getByTestId('location').textContent).toBe('/');
+  });
+
+  it('on 409 COOK_ALREADY_ACTIVE with no activeCookId shows the problem, with no link', async () => {
+    fakeApi({
+      startCook: () =>
+        jsonResponse(409, {
+          error: 'COOK_ALREADY_ACTIVE',
+          message: 'Device already has an active cook',
+          requestId: 'req-409',
+        }),
+    });
+    renderPages('/');
+
+    const form = await openStartForm();
+    await fill(form, { Name: 'Ribs' });
+    await userEvent.click(within(form).getByRole('button', { name: 'Start' }));
+
+    const alert = await within(form).findByRole('alert');
+    expect(alert.textContent).toContain('Device already has an active cook');
+    expect(within(alert).queryByRole('link')).toBeNull();
   });
 
   it.each([
@@ -504,12 +528,11 @@ describe('Cuts on the start form (#623)', () => {
     expect(within(form).queryByRole('alert')).toBeNull();
   });
 
-  it.each([
-    [422, 'VALIDATION_ERROR'],
-    [400, 'BAD_REQUEST'],
-  ])('shows a %i %s about cuts as a problem, not next to a field', async (status, code) => {
+  it('shows a 400 about cuts with a code other than VALIDATION_ERROR as a problem, not next to a field', async () => {
     const message = 'cuts: Each Cut needs a name';
-    fakeApi({ startCook: () => jsonResponse(status, { error: code, message, requestId: 'r' }) });
+    fakeApi({
+      startCook: () => jsonResponse(400, { error: 'BAD_REQUEST', message, requestId: 'r' }),
+    });
     renderPages('/');
 
     const form = await openStartForm();
@@ -619,36 +642,41 @@ describe('Cuts on the start form (#623)', () => {
   });
 
   it.each([
-    ['cuts: a Cut name must be at most 100 characters', 'Cut 1', 'Name'],
-    ['cuts: Each Milestone needs an action', 'Milestone 1', 'Action'],
-    ['cuts: Food Port 1 has more than one Cut', 'Cut 1', 'Food Port'],
-  ])('shows the 400 "%s" next to its field', async (message, group, label) => {
-    fakeApi({
-      startCook: () =>
-        jsonResponse(400, { error: 'VALIDATION_ERROR', message, requestId: 'req-400' }),
-    });
-    renderPages('/');
+    [400, 'cuts: a Cut name must be at most 100 characters', 'Cut 1', 'Name'],
+    [400, 'cuts: Each Milestone needs an action', 'Milestone 1', 'Action'],
+    [400, 'cuts: Food Port 1 has more than one Cut', 'Cut 1', 'Food Port'],
+    // The error code decides, not the status (#904): a 422 VALIDATION_ERROR goes to its field too.
+    [422, 'cuts: Each Milestone needs an action', 'Milestone 1', 'Action'],
+  ])(
+    'shows the %i VALIDATION_ERROR "%s" next to its field',
+    async (status, message, group, label) => {
+      fakeApi({
+        startCook: () =>
+          jsonResponse(status, { error: 'VALIDATION_ERROR', message, requestId: 'req-400' }),
+      });
+      renderPages('/');
 
-    const form = await openStartForm();
-    await fill(form, { Name: 'Ribs' });
-    const cut = await addCut(form, { Name: 'Brisket', 'Kind of meat': 'beef' });
-    await addMilestone(cut, { 'Temperature \\(°F\\)': '165', Action: 'Wrap' });
-    await userEvent.click(within(form).getByRole('button', { name: 'Start' }));
+      const form = await openStartForm();
+      await fill(form, { Name: 'Ribs' });
+      const cut = await addCut(form, { Name: 'Brisket', 'Kind of meat': 'beef' });
+      await addMilestone(cut, { 'Temperature \\(°F\\)': '165', Action: 'Wrap' });
+      await userEvent.click(within(form).getByRole('button', { name: 'Start' }));
 
-    const field = within(within(form).getByRole('group', { name: group })).getByLabelText(
-      new RegExp(`^${label}`)
-    );
-    await waitFor(() => expect(field.getAttribute('aria-invalid')).toBe('true'));
-    // The message describes the field and stays out of its name (#814).
-    expect(accessibleDescription(field)).toBe(message);
-    expect(
-      within(within(form).getByRole('group', { name: group })).getByRole(
-        field.tagName === 'SELECT' ? 'combobox' : 'textbox',
-        { name: label }
-      )
-    ).toBe(field);
-    expect(within(form).queryByRole('alert')).toBeNull();
-  });
+      const field = within(within(form).getByRole('group', { name: group })).getByLabelText(
+        new RegExp(`^${label}`)
+      );
+      await waitFor(() => expect(field.getAttribute('aria-invalid')).toBe('true'));
+      // The message describes the field and stays out of its name (#814).
+      expect(accessibleDescription(field)).toBe(message);
+      expect(
+        within(within(form).getByRole('group', { name: group })).getByRole(
+          field.tagName === 'SELECT' ? 'combobox' : 'textbox',
+          { name: label }
+        )
+      ).toBe(field);
+      expect(within(form).queryByRole('alert')).toBeNull();
+    }
+  );
 
   it("takes and shows a celsius device's temperatures in °C, and sends °F", async () => {
     const celsius = { ...BRISKET_BOX, configuration: { temperatureUnit: 'celsius' as const } };

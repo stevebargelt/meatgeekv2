@@ -2,7 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { components } from '@meatgeekv2/api-specs/types';
 import { useApi } from '../api/api-context';
 import type { Cook } from '../api/client';
-import { problemFromError, problemFromResponse, type ApiProblem } from '../api/problem';
+import { callApi } from '../api/outcome';
+import type { ApiProblem } from '../api/problem';
 import type { TemperatureUnit } from '../live/format';
 import type { TemperatureMessage } from '../live/hub';
 import { useHubFactory } from '../live/hub-context';
@@ -114,18 +115,13 @@ export function useOpenCook(cookId: string): OpenCook {
     setPushed([]);
     setStored({ status: 'loading' });
     void (async () => {
-      let next: OpenCookState;
-      try {
-        const { data, error, response } = await api.GET('/cooks/{cookId}', {
-          params: { path: { cookId } },
-        });
-        if (data !== undefined) next = { status: 'loaded', cook: data };
-        else if (response.status === 404) next = { status: 'not-found' };
-        else next = { status: 'error', problem: problemFromResponse(error, response) };
-      } catch (err) {
-        next = { status: 'error', problem: problemFromError(err) };
-      }
-      if (read === latestRead.current) setCook(next);
+      const answer = await callApi(() =>
+        api.GET('/cooks/{cookId}', { params: { path: { cookId } } })
+      );
+      if (read !== latestRead.current) return;
+      if (answer.ok) setCook({ status: 'loaded', cook: answer.data });
+      else if (answer.problem.refusal?.kind === 'notFound') setCook({ status: 'not-found' });
+      else setCook({ status: 'error', problem: answer.problem });
     })();
     // Stryker disable next-line BlockStatement: equivalent. The next Cook's read takes the token over itself, and a read answered after unmount sets state on nothing.
     return () => {
@@ -140,13 +136,10 @@ export function useOpenCook(cookId: string): OpenCook {
     async (fallback?: Cook) => {
       const read = {};
       latestRead.current = read;
-      let next = fallback;
-      try {
-        const { data } = await api.GET('/cooks/{cookId}', { params: { path: { cookId } } });
-        if (data !== undefined) next = data;
-      } catch {
-        // keep the fallback
-      }
+      const answer = await callApi(() =>
+        api.GET('/cooks/{cookId}', { params: { path: { cookId } } })
+      );
+      const next = answer.ok ? answer.data : fallback;
       if (read === latestRead.current && next !== undefined) {
         setCook({ status: 'loaded', cook: next });
       }
@@ -177,21 +170,20 @@ export function useOpenCook(cookId: string): OpenCook {
     };
 
     const backfill = async () => {
-      try {
-        const { data } = await api.GET('/temperatures/current/{deviceId}', {
-          params: { path: { deviceId } },
-        });
-        // 404 is "no reading yet"; any other failure leaves the Reading as it is.
-        if (data) show(data);
-      } catch {
-        // A failed backfill is not fatal: pushes still arrive.
-      }
+      const answer = await callApi(() =>
+        api.GET('/temperatures/current/{deviceId}', { params: { path: { deviceId } } })
+      );
+      // 404 is "no reading yet"; any other failure leaves the Reading as it is:
+      // a failed backfill is not fatal, pushes still arrive.
+      if (answer.ok) show(answer.data);
     };
 
     const stop = openLiveConnection({
       negotiate: async () => {
-        const { data, response } = await api.POST('/negotiate');
-        return data ? { ok: true, info: data } : { ok: false, status: response.status };
+        const answer = await callApi(() => api.POST('/negotiate'));
+        return answer.ok
+          ? { ok: true, info: answer.data }
+          : { ok: false, status: answer.problem.status };
       },
       createHub,
       // A stopped connection calls nothing, so only the backfill needs `mounted`.
@@ -238,17 +230,13 @@ export function useOpenCook(cookId: string): OpenCook {
         previous.status === 'loaded' ? previous : { status: 'error', problem }
       );
     void (async () => {
-      try {
-        const { data, error, response } = await api.GET('/cooks/{cookId}/chart', {
-          params: { path: { cookId } },
-        });
-        if (!current) return;
-        if (data !== undefined) setStored({ status: 'loaded', chart: data });
-        else if (response.status === 404) setStored({ status: 'not-available' });
-        else fail(problemFromResponse(error, response));
-      } catch (err) {
-        if (current) fail(problemFromError(err));
-      }
+      const answer = await callApi(() =>
+        api.GET('/cooks/{cookId}/chart', { params: { path: { cookId } } })
+      );
+      if (!current) return;
+      if (answer.ok) setStored({ status: 'loaded', chart: answer.data });
+      else if (answer.problem.refusal?.kind === 'notFound') setStored({ status: 'not-available' });
+      else fail(answer.problem);
     })();
     return () => {
       current = false;

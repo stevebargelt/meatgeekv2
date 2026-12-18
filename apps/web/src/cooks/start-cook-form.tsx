@@ -2,7 +2,8 @@ import { useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useApi } from '../api/api-context';
 import type { Device, StartCookRequest } from '../api/client';
-import { problemFromError, problemFromResponse, type ApiProblem } from '../api/problem';
+import { callApi } from '../api/outcome';
+import type { ApiProblem } from '../api/problem';
 import { ProblemMessage } from '../api/problem-message';
 import { Field } from '../app/field';
 import { validateLabel } from '../devices/validation';
@@ -17,7 +18,7 @@ import {
   type StartCookInput,
 } from './validation';
 
-type Outcome =
+type FormOutcome =
   | { kind: 'problem'; problem: ApiProblem }
   | { kind: 'already-active'; problem: ApiProblem; activeCookId: string }
   | { kind: 'twin-failed'; problem: ApiProblem; body: StartCookRequest };
@@ -60,7 +61,7 @@ export function StartCookForm({ onClose, ...target }: StartCookTarget & { onClos
   const [deviceError, setDeviceError] = useState<string | undefined>(undefined);
   const [input, setInput] = useState<StartCookInput>(EMPTY_START_COOK);
   const [fieldErrors, setFieldErrors] = useState<StartCookErrors>({});
-  const [outcome, setOutcome] = useState<Outcome | null>(null);
+  const [outcome, setOutcome] = useState<FormOutcome | null>(null);
   const [sending, setSending] = useState(false);
   const device = fixed ?? picker?.find(d => d.id === deviceId);
   // A picker with no device chosen has no unit, so it asks for no temperature (#649).
@@ -68,35 +69,28 @@ export function StartCookForm({ onClose, ...target }: StartCookTarget & { onClos
 
   async function send(body: StartCookRequest) {
     setSending(true);
-    try {
-      const { data, error, response } = await api.POST('/cooks', { body });
-      if (data !== undefined) {
-        navigate(`/cooks/${encodeURIComponent(body.id)}`);
-        return;
-      }
-      const problem = problemFromResponse(error, response);
-      const activeCookId = stringField(error, 'activeCookId');
-      const cutKey =
-        response.status === 400 && problem.code === 'VALIDATION_ERROR'
-          ? cutProblemKey(problem.message, body.cuts ?? [])
-          : undefined;
-      if (cutKey) {
-        // A 400 about a Cut shows next to its field, in place of any earlier outcome.
-        setOutcome(null);
-        setFieldErrors({ [cutKey]: problem.message });
-        return;
-      }
-      if (response.status === 409 && problem.code === 'COOK_ALREADY_ACTIVE' && activeCookId) {
-        setOutcome({ kind: 'already-active', problem, activeCookId });
-      } else if (response.status === 503 && problem.code === 'DEVICE_TWIN_UPDATE_FAILED') {
-        setOutcome({ kind: 'twin-failed', problem, body });
-      } else {
-        setOutcome({ kind: 'problem', problem });
-      }
-    } catch (err) {
-      setOutcome({ kind: 'problem', problem: problemFromError(err) });
-    } finally {
-      setSending(false);
+    const answer = await callApi(() => api.POST('/cooks', { body }), { action: 'startCook' });
+    setSending(false);
+    if (answer.ok) {
+      navigate(`/cooks/${encodeURIComponent(body.id)}`);
+      return;
+    }
+    const { problem } = answer;
+    const refusal = problem.refusal;
+    const cutKey =
+      refusal?.kind === 'validation' ? cutProblemKey(problem.message, body.cuts ?? []) : undefined;
+    if (cutKey) {
+      // A validation refusal about a Cut shows next to its field, in place of any earlier outcome.
+      setOutcome(null);
+      setFieldErrors({ [cutKey]: problem.message });
+      return;
+    }
+    if (refusal?.kind === 'cookAlreadyActive' && refusal.activeCookId) {
+      setOutcome({ kind: 'already-active', problem, activeCookId: refusal.activeCookId });
+    } else if (refusal?.kind === 'deviceTwinFailed') {
+      setOutcome({ kind: 'twin-failed', problem, body });
+    } else {
+      setOutcome({ kind: 'problem', problem });
     }
   }
 
@@ -184,11 +178,8 @@ export function StartCookForm({ onClose, ...target }: StartCookTarget & { onClos
       {outcome?.kind === 'twin-failed' && (
         <div className="notice" role="alert">
           <p>
-            The cook was saved, but the device was not told about it. Retry to tell the device.{' '}
+            <ProblemMessage variant="inline" problem={outcome.problem} />{' '}
             <Link to={`/cooks/${encodeURIComponent(outcome.body.id)}`}>Open the cook</Link>
-          </p>
-          <p>
-            <ProblemMessage variant="inline" problem={outcome.problem} />
           </p>
           <button type="button" disabled={sending} onClick={() => void send(outcome.body)}>
             {sending ? 'Retrying…' : 'Retry'}
@@ -207,10 +198,4 @@ export function StartCookForm({ onClose, ...target }: StartCookTarget & { onClos
       </div>
     </form>
   );
-}
-
-function stringField(body: unknown, key: string): string | undefined {
-  if (typeof body !== 'object' || body === null) return undefined;
-  const value = (body as Record<string, unknown>)[key];
-  return typeof value === 'string' && value !== '' ? value : undefined;
 }
