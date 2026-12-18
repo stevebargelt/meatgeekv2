@@ -577,7 +577,7 @@ The Devices tab (HAR-165) ports the web app's devices page
   `PATCH /devices/{id}` with only `configuration.temperatureUnit`, which the
   API merges over the stored configuration; the device on the list takes the
   saved configuration from the answer, so an open cook screen, its chart and
-  an Edit targets sheet opened after it (its Smoker range) are in the new unit. A failed save puts
+  an Edit targets sheet opened after it (its Smoker target and Smoker range) are in the new unit. A failed save puts
   the previous unit back and shows why under the picker; a 404 is handled as
   for rename.
 - **Errors**: `APIProblem` maps an error body to the message and the trace id

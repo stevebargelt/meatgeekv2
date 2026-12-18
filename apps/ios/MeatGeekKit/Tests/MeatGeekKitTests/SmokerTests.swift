@@ -206,6 +206,29 @@ struct EditTargetsRangeTests {
         #expect(model.cook == saved)
     }
 
+    @Test("cleared, then set again to what it was: the clear is sent, then the earlier target is sent again, not skipped")
+    func clearThenSet() async throws {
+        let targets = Recorder<TargetsBody>()
+        let ranges = Recorder<RangeBody>()
+        let (_, _, _, model) = await CookDetailModelTests.detail(Self.api(targets: targets, ranges: ranges))
+        let edit = try #require(model.editTargets())
+        edit.smokerTarget = ""
+
+        let cleared = try #require(await edit.save())
+        #expect(cleared.smokerTarget == nil)
+        #expect(model.cook?.smokerTarget == nil)
+
+        edit.smokerTarget = "225"
+        let restored = try #require(await edit.save())
+
+        #expect(targets.all == [Self.targets(nil), Self.targets(225)])
+        #expect(ranges.all.isEmpty)
+        #expect(restored.smokerTarget == 225)
+        #expect(model.cook == restored)
+        #expect(await edit.save() == restored)
+        #expect(targets.all.count == 2)
+    }
+
     @Test("nothing changed: nothing is sent and the cook comes back; a cook with no range is not given the 25 it shows")
     func unchanged() async throws {
         let targets = Recorder<TargetsBody>()
