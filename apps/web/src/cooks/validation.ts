@@ -334,8 +334,9 @@ export function toTargetsInput(
 }
 
 /**
- * Edit targets' checks (#1069): the Smoker Target as PUT /targets takes it
- * (blank clears it; else above 0 and at most 1000 °F), the Smoker Range as
+ * Edit targets' checks (#1069): the Smoker Target as the start form and
+ * PUT /smoker-target take it (blank clears it; else above 0 and at most
+ * 1000 °F; PUT /targets itself also takes 0), the Smoker Range as
  * PUT /smoker-range takes it (above 0 and at most 200 °F; blank only when the
  * Cook had none and it is left so), and the Cut rules of the start form.
  */

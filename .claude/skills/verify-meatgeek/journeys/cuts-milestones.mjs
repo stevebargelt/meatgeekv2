@@ -1,7 +1,7 @@
 // Starts a Cook on the Verification Device (scripts/device.sh) with one Cut on Food 1 and a
 // 140 °F Milestone, has the Device send Readings (its Food 1 starts at 150 °F), waits for the
-// Milestone to read Reached on the Cook page, acknowledges it, changes the Cut's name with
-// Change cuts, and stops the Cook. Needs the Device claimed by this User with no Active Cook.
+// Milestone to read Reached on the Cook page, acknowledges it, changes the Smoker target, the
+// Smoker range and the Cut's name with Edit targets (#1069), and stops the Cook. Needs the Device claimed by this User with no Active Cook.
 import { expect } from '@playwright/test';
 import { execFileSync, spawn } from 'node:child_process';
 import { createWriteStream } from 'node:fs';
@@ -75,23 +75,39 @@ export default async function ({ page, shot, step, api, evidenceDir }) {
       throw new Error(`GET /cooks/${cookId}: Milestone ${JSON.stringify(m)}`);
     step(`read-back: Milestone acknowledged at ${m.acknowledgedAt}`);
 
-    await cuts.getByRole('button', { name: 'Change cuts' }).click();
-    const change = page.getByRole('form', { name: 'Change cuts' });
+    // Edit targets (#1069): a new Smoker target and Smoker range, and the Cut renamed, in one Save.
+    await page.getByRole('button', { name: 'Edit targets' }).click();
+    const edit = page.getByRole('form', { name: 'Edit targets' });
     const newName = `${cutName} ${stamp.slice(11)}`;
-    await change
+    await edit.getByLabel('Smoker target (°F)').fill('240');
+    await edit.getByLabel('Smoker range (± °F)').fill('18');
+    await edit
       .getByRole('group', { name: 'Cut 1' })
       .getByLabel('Name', { exact: true })
       .fill(newName);
-    await change.getByRole('button', { name: 'Save cuts' }).click();
-    await expect(change).toHaveCount(0);
+    await shot('edit-targets-form');
+    await edit.getByRole('button', { name: 'Save targets' }).click();
+    await expect(edit).toHaveCount(0);
     await expect(cuts).toContainText(newName);
-    await shot('cut-changed');
+    await expect(page.locator('dt:text-is("Smoker target") + dd')).toHaveText('240 °F');
+    await expect(page.locator('dt:text-is("Smoker range") + dd')).toHaveText('± 18 °F');
+    await shot('targets-edited');
     const changed = (await api('GET', `/cooks/${cookId}`)).body;
-    if (changed.cuts?.[0]?.name !== newName)
+    if (
+      changed.cuts?.[0]?.name !== newName ||
+      changed.smokerTarget !== 240 ||
+      changed.smokerRange !== 18
+    )
       throw new Error(
-        `GET /cooks/${cookId}: Cut name "${changed.cuts?.[0]?.name}", expected "${newName}"`
+        `GET /cooks/${cookId}: ${JSON.stringify({
+          name: changed.cuts?.[0]?.name,
+          smokerTarget: changed.smokerTarget,
+          smokerRange: changed.smokerRange,
+        })}, expected "${newName}", 240, 18`
       );
-    step(`changed the Cut's name to "${newName}"; read-back agrees`);
+    step(
+      `Edit targets: Smoker target 240 °F, Smoker range ± 18 °F, Cut renamed "${newName}"; read-back agrees`
+    );
 
     await page.getByRole('button', { name: 'Stop cook' }).click();
     await page

@@ -75,7 +75,7 @@ apps/data-pusher/dist/simdevice --count 20 --interval 2s --smoker 231 # Readings
   **Proven** by `journeys/cook-history.mjs` (also against the deployed app with
   `--base https://meatgeekv2-web.vercel.app`); iOS by `ios.sh drive cook-history`.
 - [Cuts and Milestones](./cuts-milestones.md): Cuts on the start form, a Milestone reached by
-  Readings, Acknowledge, Change cuts. **Proven** by `journeys/cuts-milestones.mjs` (dev,
+  Readings, Acknowledge, Edit targets (#1069). **Proven** by `journeys/cuts-milestones.mjs` (dev,
   2026-12-04, after #734); starting from the Cooks page with weight and a Milestone's Smoker
   target, and a stopped Cook being read-only, by `journeys/start-with-cut-read-only.mjs`
   (dev, 2026-12-05); iOS (an open Cook screen follows `cook_changed`, #737) by

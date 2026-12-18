@@ -892,12 +892,19 @@ describe('cook detail: Edit targets (#1069) and Acknowledge a Milestone (#624)',
     expect(reads.requests().length).toBeGreaterThan(1);
   });
 
-  it('a range that fails after the targets saved shows the saved targets and the problem, keeping the form', async () => {
-    withRoute(CUT_COOK, 'PUT', targetsPath, () =>
+  it('a range that fails after the targets saved shows the saved targets and the problem, keeping the form; Save again sends both and closes it', async () => {
+    const { requests } = withRoute(CUT_COOK, 'PUT', targetsPath, () =>
       jsonResponse(200, { ...CUT_COOK, smokerTarget: 240 })
     );
-    alsoRoute('PUT', rangePath, () =>
-      jsonResponse(500, { error: 'INTERNAL_SERVER_ERROR', message: 'range boom', requestId: 'r' })
+    let rangeFails = true;
+    const ranges = alsoRoute('PUT', rangePath, () =>
+      rangeFails
+        ? jsonResponse(500, {
+            error: 'INTERNAL_SERVER_ERROR',
+            message: 'range boom',
+            requestId: 'r',
+          })
+        : jsonResponse(200, { ...CUT_COOK, smokerTarget: 240, smokerRange: 20 })
     );
     const { form } = await openEditor();
     await retype(form, 'Smoker target (°F)', '240');
@@ -907,6 +914,21 @@ describe('cook detail: Edit targets (#1069) and Acknowledge a Milestone (#624)',
     expect((await within(form).findByRole('alert')).textContent).toMatch(/range boom/);
     expect(field('Smoker target')).toBe('240 °F');
     expect(screen.getByRole('form', { name: 'Edit targets' })).toBeTruthy();
+
+    // The retry (CODING_STANDARDS: partial failure): the form still differs
+    // from the Cook as it opened, so both writes go again; each PUT sets a
+    // value, so sending the targets twice is safe.
+    rangeFails = false;
+    await save(form);
+
+    await waitFor(() => expect(screen.queryByRole('form', { name: 'Edit targets' })).toBeNull());
+    expect(field('Smoker target')).toBe('240 °F');
+    expect(field('Smoker range')).toBe('± 20 °F');
+    expect(requests().map(r => r.body)).toEqual([
+      expect.objectContaining({ smokerTarget: 240 }),
+      expect.objectContaining({ smokerTarget: 240 }),
+    ]);
+    expect(ranges).toEqual([{ smokerRange: 20 }, { smokerRange: 20 }]);
   });
 
   it('shows another failure as the problem, keeping the form, and disables Save while saving', async () => {
@@ -1060,12 +1082,17 @@ describe('cook detail: Edit targets (#1069) and Acknowledge a Milestone (#624)',
     await save(form);
 
     await waitFor(() => expect(ranges).toEqual([{ smokerRange: 9 }]));
-    expect(requests()[0].body).toMatchObject({
-      smokerTarget: 225,
-      cuts: [
-        { milestones: [{ id: 'm-wrap', temperature: 165.3, action: 'wrap', smokerTarget: 275 }] },
-      ],
-    });
+    // objectContaining compares each named value exactly: the Milestones as sent, nothing more.
+    expect(requests()[0].body).toEqual(
+      expect.objectContaining({
+        smokerTarget: 225,
+        cuts: [
+          expect.objectContaining({
+            milestones: [{ id: 'm-wrap', temperature: 165.3, action: 'wrap', smokerTarget: 275 }],
+          }),
+        ],
+      })
+    );
   });
 
   it("acknowledges a reached Milestone, then shows its time and the Milestone's Smoker Target", async () => {
