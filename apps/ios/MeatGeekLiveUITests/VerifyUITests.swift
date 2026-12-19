@@ -221,10 +221,15 @@ final class VerifyUITests: XCTestCase {
                 proof.log("Opened cook \(cookID)")
             }
             try steps.run("3. a Smoker Target set through the API shows with no Reading: 240 °F, no reload") {
-                // At the top of the screen, where step 2 left it: never swipe
-                // down (pull-to-refresh), never reopen. The row's caption and
-                // value read as one label.
-                try Live.waitLabel(app.staticTexts[ID.cookSmokerTarget], "Smoker target, 240 °F", "the details' Smoker target", clearing: clearing)
+                let target = app.staticTexts[ID.cookSmokerTarget]
+                let want = "Smoker target, 240 °F"
+                let seen = LiveScroll.find(
+                    by: Date().addingTimeInterval(LiveBound.app), limit: 4,
+                    clearing: clearing, scroll: { !target.exists }, swipe: { app.swipeUp() }
+                ) { Live.label(target) == want ? true : nil }.found
+                guard seen != nil else {
+                    throw LiveFailure("the details' Smoker target did not become \"\(want)\" within \(Int(LiveBound.app)) s (it shows \(Live.label(target).map { "\"\($0)\"" } ?? "nothing"))")
+                }
                 Self.shot(app, "0-smoker-target")
             }
             try steps.run("4. the cook screen shows the Milestone Pending") {
