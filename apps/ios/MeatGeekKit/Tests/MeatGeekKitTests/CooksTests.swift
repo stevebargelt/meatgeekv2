@@ -1429,6 +1429,17 @@ struct EditTargetsModelTests {
         #expect(!edit.saving)
     }
 
+    @Test("nothing changed: nothing is sent, and the cook comes back as it is")
+    func unchanged() async throws {
+        let bodies = Recorder<Body>()
+        let (_, _, _, model) = await CookDetailModelTests.detail(Self.api(bodies: bodies))
+        let edit = try #require(model.editTargets())
+
+        #expect(await edit.save() == Self.active)
+
+        #expect(bodies.all.isEmpty)
+    }
+
     @Test("a blank field clears the Smoker Target; a cook with no Cuts sends none")
     func clear() async throws {
         let bodies = Recorder<Body>()
@@ -1498,6 +1509,7 @@ struct EditTargetsModelTests {
             .unauthorized(DeviceFixtures.unauthorized)
         }))
         let edit = try #require(model.editTargets())
+        edit.smokerTarget = "250"
 
         #expect(await edit.save() == nil)
 

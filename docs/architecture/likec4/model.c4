@@ -677,7 +677,7 @@ model {
         description 'Devices tab (`DevicesModel`): GET /devices with one GET /cooks?status=active for the list, rename (PATCH /devices/{id}) and release (DELETE /devices/{id}). A device is added only by claim (`ClaimDeviceModel`, POST /devices/claim) with the code it shows.'
       }
       cooks = component 'cooks' {
-        description 'Cooks tab: the list (`CooksModel`, GET /cooks with deviceId and status filters, "Load more" by continuation token), the start sheet (`StartCookModel`, POST /cooks with an id made once per form, so a retry is idempotent), the cook screen (`CookDetailModel`, GET /cooks/{cookId}), stop (POST /cooks/{cookId}/stop) and, on a running cook, Edit targets (`EditTargetsModel`, PUT /cooks/{cookId}/targets), the Smoker target and Smoker Range, and acknowledging a Milestone or an Alarm.'
+        description 'Cooks tab: the list (`CooksModel`, GET /cooks with deviceId and status filters, "Load more" by continuation token), the start sheet (`StartCookModel`, POST /cooks with an id made once per form, so a retry is idempotent), the cook screen (`CookDetailModel`, GET /cooks/{cookId}), stop (POST /cooks/{cookId}/stop) and, on a running cook, Edit targets (`EditTargetsModel`: the Smoker target and Cuts by PUT /cooks/{cookId}/targets, the Smoker Range by PUT /cooks/{cookId}/smoker-range), and acknowledging a Milestone or an Alarm.'
       }
       livePanel = component 'live panel' {
         technology 'SignalR-Client-Swift 1.2.1 (MeatGeekLive)'
@@ -1008,8 +1008,8 @@ model {
     mobile.devices -> cloud.api.devices 'GET /devices; POST /devices/claim; PATCH, DELETE /devices/{id}' {
       description 'Operations: getDevices, claimDevice, updateDevice, deleteDevice.'
     }
-    mobile.cooks -> cloud.api.cooks 'GET, POST /cooks; GET /cooks/{cookId}; POST /cooks/{cookId}/stop; PUT /cooks/{cookId}/targets, smoker-target, smoker-range; acknowledge a Milestone or an Alarm' {
-      description 'Operations: listCooks, startCook, getCook, stopCook, updateCookTargets, updateSmokerTarget, updateSmokerRange, acknowledgeMilestone, acknowledgeAlarm.'
+    mobile.cooks -> cloud.api.cooks 'GET, POST /cooks; GET /cooks/{cookId}; POST /cooks/{cookId}/stop; PUT /cooks/{cookId}/targets, smoker-range; acknowledge a Milestone or an Alarm' {
+      description 'Operations: listCooks, startCook, getCook, stopCook, updateCookTargets, updateSmokerRange, acknowledgeMilestone, acknowledgeAlarm.'
     }
     mobile.shell -> entra 'auth code + PKCE (MSAL, system browser), no secret'
     mobile.livePanel -> cloud.api.negotiate 'POST /negotiate' {

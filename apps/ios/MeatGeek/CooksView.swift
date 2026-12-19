@@ -210,7 +210,6 @@ struct CookDetailView: View {
     @State var model: CookDetailModel
     @State private var confirmingStop = false
     @State private var editingTargets: EditTargetsModel?
-    @State private var editingSmoker: EditSmokerModel?
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
@@ -267,9 +266,6 @@ struct CookDetailView: View {
         }
         .sheet(item: $editingTargets) { edit in
             EditTargetsView(model: edit)
-        }
-        .sheet(item: $editingSmoker) { edit in
-            EditSmokerView(model: edit)
         }
     }
 
@@ -333,10 +329,6 @@ struct CookDetailView: View {
 
             if cook.status == .active {
                 Section {
-                    Button("Change smoker", systemImage: "flame") {
-                        editingSmoker = model.editSmoker()
-                    }
-                    .accessibilityIdentifier(AccessibilityID.cookDetailEditSmoker)
                     Button("Edit targets", systemImage: "target") {
                         editingTargets = model.editTargets()
                     }
@@ -393,9 +385,9 @@ struct AlertsOffSection: View {
     }
 }
 
-/// A running cook's Smoker Target and its Cuts and Milestones, as on the
-/// start form. A sheet; Save closes it once the cook screen shows the saved
-/// cook.
+/// A running cook's Smoker Target and Smoker Range, in the device's unit,
+/// and its Cuts and Milestones, as on the start form. A sheet; Save closes it
+/// once the cook screen shows the saved cook.
 struct EditTargetsView: View {
     @State var model: EditTargetsModel
     @Environment(\.dismiss) private var dismiss
@@ -409,9 +401,19 @@ struct EditTargetsView: View {
                         .accessibilityIdentifier(AccessibilityID.editTarget("grill"))
                     FieldError(message: model.fieldError)
                 } header: {
-                    Text("Smoker target (°F, optional)")
+                    Text("Smoker target (\(LiveText.symbol(model.unit)), optional)")
                 } footer: {
                     Text("Leave it blank to clear it. A changed target can notify again.")
+                }
+                Section {
+                    TextField("Smoker range", text: $model.smokerRange)
+                        .keyboardType(.decimalPad)
+                        .accessibilityIdentifier(AccessibilityID.editTargetsRange)
+                    FieldError(message: model.rangeError)
+                } header: {
+                    Text("Smoker range (± \(LiveText.symbol(model.unit)))")
+                } footer: {
+                    Text("The smoker is ready when it reads within this much of the target.")
                 }
                 CutsEditor(cuts: $model.cuts, errors: model.cutErrors, form: "editTargets")
                 if let problem = model.problem {
@@ -435,63 +437,6 @@ struct EditTargetsView: View {
                     }
                     .disabled(model.saving)
                     .accessibilityIdentifier(AccessibilityID.editTargetsSave)
-                }
-            }
-            .interactiveDismissDisabled(model.saving)
-        }
-    }
-}
-
-/// A running cook's Smoker Target and Smoker Range (#371). A sheet; Save
-/// closes it once the cook screen shows the saved cook.
-struct EditSmokerView: View {
-    @State var model: EditSmokerModel
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    TextField("Smoker target", text: $model.smokerTarget)
-                        .keyboardType(.decimalPad)
-                        .accessibilityIdentifier(AccessibilityID.editSmokerTarget)
-                    FieldError(message: model.targetError)
-                } header: {
-                    Text("Smoker target (\(LiveText.symbol(model.unit)))")
-                } footer: {
-                    Text("A new target makes Smoker Ready notify again.")
-                }
-                Section {
-                    TextField("Smoker range", text: $model.smokerRange)
-                        .keyboardType(.decimalPad)
-                        .accessibilityIdentifier(AccessibilityID.editSmokerRange)
-                    FieldError(message: model.rangeError)
-                } header: {
-                    Text("Smoker range (± \(LiveText.symbol(model.unit)))")
-                } footer: {
-                    Text("The smoker is ready when it reads within this much of the target.")
-                }
-                if let problem = model.problem {
-                    Section {
-                        ProblemText(problem: problem)
-                            .accessibilityIdentifier(AccessibilityID.editSmokerProblem)
-                    }
-                }
-            }
-            .navigationTitle("Change smoker")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(model.saving ? "Saving…" : "Save") {
-                        Task {
-                            if await model.save() != nil { dismiss() }
-                        }
-                    }
-                    .disabled(model.saving)
-                    .accessibilityIdentifier(AccessibilityID.editSmokerSave)
                 }
             }
             .interactiveDismissDisabled(model.saving)

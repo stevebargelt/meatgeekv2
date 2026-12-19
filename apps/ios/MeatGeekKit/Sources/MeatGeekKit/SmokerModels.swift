@@ -4,39 +4,47 @@ import Observation
 import OpenAPIRuntime
 
 /// Client-side checks for the Smoker Target and Smoker Range a running cook
-/// changes (`UpdateSmokerTargetRequest`, `UpdateSmokerRangeRequest`) and for
-/// the Owner's `defaultSmokerRange`. The server stays authoritative.
+/// changes in its device's unit (`UpdateCookTargetsRequest`,
+/// `UpdateSmokerRangeRequest`) and for the Owner's `defaultSmokerRange`.
+/// The server stays authoritative.
 public enum SmokerValidation {
     /// The contract's bounds, °F (`invalidSmokerTarget`, `invalidSmokerRange`
     /// in apps/api/src/functions/cooks/smoker-rule.ts).
     public static let targetMax = 1000.0
     public static let rangeMax = 200.0
-    public static let targetMessage = targetMessage(in: .fahrenheit)
     public static let rangeMessage = rangeMessage(in: .fahrenheit)
     /// The Smoker Range a cook gets when the Owner has set no default (#295).
     public static let defaultRange = 25.0
 
     /// The bounds in `unit`, as the field is typed.
-    public static func targetMessage(in unit: TemperatureUnit) -> String {
-        "Smoker target must be a number above \(LiveText.temperature(0, unit: unit)) and at most \(LiveText.temperature(targetMax, unit: unit))."
-    }
-
     public static func rangeMessage(in unit: TemperatureUnit) -> String {
         let symbol = LiveText.symbol(unit)
         return "Smoker range must be a number above 0 \(symbol) and at most \(CookText.number(SmokerText.difference(rangeMax, unit: unit))) \(symbol)."
     }
 
-    /// The Smoker Target typed in `unit`, as °F: blank is nil (no change),
-    /// else above 0 °F and at most 1000 °F.
-    public static func target(_ value: String, unit: TemperatureUnit = .fahrenheit) -> Result<Double?, Message> {
+    /// The bounds of a running cook's Smoker Target in `unit`, as the field is
+    /// typed; in °F the start form's message.
+    public static func targetMessage(in unit: TemperatureUnit) -> String {
+        guard unit == .celsius else { return CookValidation.smokerTargetMessage }
+        return "Smoker target must be a number from \(LiveText.temperature(0, unit: unit)) to \(LiveText.temperature(targetMax, unit: unit))."
+    }
+
+    /// A running cook's Smoker Target typed in `unit` (#1068), as °F for
+    /// `PUT /cooks/{cookId}/targets`: blank is nil (clears it), else from
+    /// 0 °F to 1000 °F as the field shows them, so 537.8 °C is 1000 °F. In °F
+    /// it checks what the start form checks.
+    public static func target(_ value: String, unit: TemperatureUnit) -> Result<Double?, Message> {
         switch CookValidation.parse(value) {
         case .blank:
             return .success(nil)
         case .invalid:
             return .failure(Message(text: targetMessage(in: unit)))
         case .number(let number):
+            guard number >= LiveText.displayValue(0, unit: unit), number <= LiveText.displayValue(targetMax, unit: unit) else {
+                return .failure(Message(text: targetMessage(in: unit)))
+            }
             let fahrenheit = unit == .celsius ? number * 9 / 5 + 32 : number
-            return bounded(fahrenheit, max: targetMax, unit: unit).map { .success($0) } ?? .failure(Message(text: targetMessage(in: unit)))
+            return .success(min(max(fahrenheit, 0), targetMax))
         }
     }
 
@@ -51,7 +59,7 @@ public enum SmokerValidation {
     }
 
     /// `fahrenheit` when above 0 and at most `max`. A celsius value typed as
-    /// the message's rounded bound ("at most 537.8 °C") converts to just over
+    /// the message's rounded bound ("at most 111.1 °C") converts to just over
     /// `max`, so within half a displayed step it is `max`.
     private static func bounded(_ fahrenheit: Double, max: Double, unit: TemperatureUnit) -> Double? {
         let slack = unit == .celsius ? 0.05 * 9 / 5 : 0
@@ -94,157 +102,6 @@ public enum SmokerText {
         return (value * 10).rounded() / 10
     }
 }
-
-/// A running cook's Smoker Target and Smoker Range (#371): `PUT
-/// /cooks/{cookId}/smoker-target` when the target changed, then `PUT
-/// /cooks/{cookId}/smoker-range` when the range changed. A sheet; Save closes
-/// it once the cook screen shows the saved cook.
-@MainActor
-@Observable
-public final class EditSmokerModel {
-    public nonisolated static let notActiveMessage = EditTargetsModel.notActiveMessage
-
-    public let cookID: String
-    /// The device's unit: both fields are typed, checked and shown in it,
-    /// and sent in °F.
-    public let unit: TemperatureUnit
-    /// The Smoker Target as typed, filled with the cook's in `unit`. Blank keeps it.
-    public var smokerTarget: String
-    /// The Smoker Range as typed, ± `unit`, filled with the cook's (else ± 25 °F).
-    public var smokerRange: String
-    public private(set) var targetError: String?
-    public private(set) var rangeError: String?
-    public private(set) var problem: APIProblem?
-    public private(set) var saving = false
-
-    @ObservationIgnored private var cook: Cook
-    @ObservationIgnored private let session: SessionModel
-    @ObservationIgnored private let onSaved: (Cook) -> Void
-    @ObservationIgnored private let onNotActive: () async -> Void
-
-    init(
-        cook: Cook,
-        unit: TemperatureUnit,
-        session: SessionModel,
-        onSaved: @escaping (Cook) -> Void,
-        onNotActive: @escaping () async -> Void
-    ) {
-        self.cookID = cook.id
-        self.unit = unit
-        self.cook = cook
-        self.smokerTarget = cook.smokerTarget.map { CookText.number(LiveText.displayValue($0, unit: unit)) } ?? ""
-        self.smokerRange = CookText.number(SmokerText.difference(cook.smokerRange ?? SmokerValidation.defaultRange, unit: unit))
-        self.session = session
-        self.onSaved = onSaved
-        self.onNotActive = onNotActive
-    }
-
-    /// Checks both fields, then sends what changed. Returns the saved cook
-    /// (the cook as it was when nothing changed); nil while the form stays.
-    /// A target saved before the range failed stays saved and shown.
-    public func save() async -> Cook? {
-        guard !saving else { return nil }
-        let target = SmokerValidation.target(smokerTarget, unit: unit)
-        let range = SmokerValidation.range(smokerRange, unit: unit)
-        targetError = nil
-        rangeError = nil
-        if case .failure(let message) = target { targetError = message.text }
-        if case .failure(let message) = range { rangeError = message.text }
-        guard case .success(let newTarget) = target, case .success(let newRange) = range else { return nil }
-        saving = true
-        defer { saving = false }
-        problem = nil
-        let id = cookID
-        // Changed means changed as shown: 107.2 °C left as filled is the
-        // cook's 225 °F, not 224.96 °F.
-        if let newTarget, shown(newTarget) != cook.smokerTarget.map(shown) {
-            let body = Components.Schemas.UpdateSmokerTargetRequest(smokerTarget: newTarget)
-            guard await send({ api in
-                Self.answer(try await api.updateSmokerTarget(path: .init(cookId: id), body: .json(body)))
-            }) else { return nil }
-        }
-        if SmokerText.difference(newRange, unit: unit) != cook.smokerRange.map({ SmokerText.difference($0, unit: unit) }) {
-            let body = Components.Schemas.UpdateSmokerRangeRequest(smokerRange: newRange)
-            guard await send({ api in
-                Self.answer(try await api.updateSmokerRange(path: .init(cookId: id), body: .json(body)))
-            }) else { return nil }
-        }
-        return cook
-    }
-
-    /// A Smoker Target in °F as the form shows it in `unit`.
-    private func shown(_ fahrenheit: Double) -> Double {
-        LiveText.displayValue(fahrenheit, unit: unit)
-    }
-
-    /// One answer of either route, reduced to what the form does with it.
-    enum Answer: Sendable {
-        case saved(Cook?)
-        case unauthorized
-        case notActive(Components.Schemas.ErrorResponse?)
-        case problem(APIProblem)
-    }
-
-    /// Sends one change; true when the cook it answered is now shown.
-    private func send(_ call: (any APIProtocol) async throws -> Answer) async -> Bool {
-        let answer: Answer
-        do {
-            answer = try await session.perform(call)
-        } catch SessionError.sessionEnded {
-            return false
-        } catch {
-            problem = APIProblem(error: error)
-            return false
-        }
-        switch answer {
-        case .saved(let saved):
-            guard let saved else {
-                problem = APIProblem(message: "The smoker was saved, but the answer could not be read.")
-                return false
-            }
-            cook = saved
-            onSaved(saved)
-            return true
-        case .unauthorized:
-            session.endSession()
-        case .notActive(let body):
-            problem = APIProblem(status: 409, code: body?.error.rawValue, message: Self.notActiveMessage, requestID: body?.requestId)
-            await onNotActive()
-        case .problem(let found):
-            problem = found
-        }
-        return false
-    }
-
-    private nonisolated static func answer(_ output: Operations.UpdateSmokerTarget.Output) -> Answer {
-        switch output {
-        case .ok(let ok): .saved(try? ok.body.json)
-        case .unauthorized: .unauthorized
-        case .conflict(let response): .notActive(try? response.body.json)
-        case .badRequest(let response): .problem(APIProblem(status: 400, body: try? response.body.json))
-        case .forbidden(let response): .problem(APIProblem(status: 403, body: try? response.body.json))
-        case .notFound(let response): .problem(APIProblem(status: 404, body: try? response.body.json))
-        case .internalServerError(let response): .problem(APIProblem(status: 500, body: try? response.body.json))
-        case .undocumented(let status, let payload): .problem(APIProblem(status: status, undocumented: payload))
-        }
-    }
-
-    private nonisolated static func answer(_ output: Operations.UpdateSmokerRange.Output) -> Answer {
-        switch output {
-        case .ok(let ok): .saved(try? ok.body.json)
-        case .unauthorized: .unauthorized
-        case .conflict(let response): .notActive(try? response.body.json)
-        case .badRequest(let response): .problem(APIProblem(status: 400, body: try? response.body.json))
-        case .forbidden(let response): .problem(APIProblem(status: 403, body: try? response.body.json))
-        case .notFound(let response): .problem(APIProblem(status: 404, body: try? response.body.json))
-        case .internalServerError(let response): .problem(APIProblem(status: 500, body: try? response.body.json))
-        case .undocumented(let status, let payload): .problem(APIProblem(status: status, undocumented: payload))
-        }
-    }
-}
-
-/// A sheet's item: one edit per sheet.
-extension EditSmokerModel: Identifiable {}
 
 /// The Owner's default Smoker Range in settings (#371): `PUT /users/me` with
 /// the profile's name and email and `preferences.defaultSmokerRange`, which

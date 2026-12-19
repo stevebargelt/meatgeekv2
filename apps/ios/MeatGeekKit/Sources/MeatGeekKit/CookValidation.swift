@@ -85,7 +85,9 @@ public enum CookValidation {
 
     /// The Smoker Target's message, nil when it is fine: blank is no
     /// target, anything else must be a number from 0 to 1000. The start
-    /// form and a running cook's target editing share it.
+    /// form and each Milestone's Smoker target use it; a running cook's
+    /// Edit targets checks its Smoker target in the Device's unit with
+    /// `SmokerValidation.target(_:unit:)`.
     public static func validateSmokerTarget(_ value: String) -> String? {
         switch parse(value) {
         case .blank: nil

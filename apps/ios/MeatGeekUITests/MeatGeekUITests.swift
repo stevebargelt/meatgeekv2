@@ -39,11 +39,8 @@ final class MeatGeekUITests: XCTestCase {
         static let cookDetailOpenSettings = "cookDetail.openSettings"
         static func editTarget(_ key: String) -> String { "editTargets.target.\(key)" }
         static let editTargetsSave = "editTargets.save"
-        static let cookDetailEditSmoker = "cookDetail.editSmoker"
         static let cookDetailSmokerRange = "cookDetail.smokerRange"
-        static let editSmokerTarget = "editSmoker.target"
-        static let editSmokerRange = "editSmoker.range"
-        static let editSmokerSave = "editSmoker.save"
+        static let editTargetsRange = "editTargets.range"
         static let accountSmokerRange = "account.smokerRange"
         static let defaultSmokerRangeField = "defaultSmokerRange.field"
         static let defaultSmokerRangeSave = "defaultSmokerRange.save"
@@ -766,30 +763,27 @@ final class MeatGeekUITests: XCTestCase {
         scrollDownUntilExists(app, changedTarget, "the Smoker Target on the live screen")
         waitUntilLabel(changedTarget, "Smoker, Target 250 °F", "the changed target on the live screen")
 
-        // Change smoker (#371): a new Smoker Target and Smoker Range, through
-        // their own routes; the screen shows both once the sheet closes.
-        scrollUntilExists(app, app.buttons[ID.cookDetailEditSmoker], "Change smoker")
-        app.buttons[ID.cookDetailEditSmoker].tap()
-        let newSmokerTarget = app.textFields[ID.editSmokerTarget]
-        waitUntilExists(newSmokerTarget, "the change smoker form")
-        XCTAssertEqual(newSmokerTarget.value as? String, "250")
-        let smokerRange = app.textFields[ID.editSmokerRange]
+        // The Smoker Range on the same sheet (#371, #1068): a changed range
+        // alone saves, and the screen shows it once the sheet closes. There
+        // is no separate Change smoker button.
+        XCTAssertFalse(app.buttons["cookDetail.editSmoker"].exists, "Change smoker is still offered")
+        scrollUntilExists(app, app.buttons[ID.cookDetailEditTargets], "Edit targets")
+        app.buttons[ID.cookDetailEditTargets].tap()
+        let smokerRange = app.textFields[ID.editTargetsRange]
+        waitUntilExists(smokerRange, "the Smoker Range on the edit targets form")
+        XCTAssertEqual(app.textFields[ID.editTarget("grill")].value as? String, "250")
         XCTAssertEqual(smokerRange.value as? String, "25")
         type(
-            String(repeating: XCUIKeyboardKey.delete.rawValue, count: 3) + "260", into: newSmokerTarget,
-            "the Smoker Target on the change smoker form", caret: .tapAtEnd, in: app
-        )
-        type(
             String(repeating: XCUIKeyboardKey.delete.rawValue, count: 2) + "15", into: smokerRange,
-            "the Smoker Range on the change smoker form", caret: .tapAtEnd, in: app
+            "the Smoker Range on the edit targets form", caret: .tapAtEnd, in: app
         )
-        screenshot(app, "10b-change-smoker")
-        app.buttons[ID.editSmokerSave].tap()
+        screenshot(app, "10b-edit-targets-range")
+        app.buttons[ID.editTargetsSave].tap()
         let range = app.staticTexts[ID.cookDetailSmokerRange]
         scrollDownUntilExists(app, range, "the Smoker Range on the cook screen")
         waitUntilLabel(range, "Smoker range, ± 15 °F", "the changed range")
         scrollDownUntilExists(app, changedTarget, "the Smoker Target on the live screen")
-        waitUntilLabel(changedTarget, "Smoker, Target 260 °F", "the target changed from Change smoker")
+        waitUntilLabel(changedTarget, "Smoker, Target 250 °F", "the target kept while the range changed")
 
         // Stop, with confirmation: below the chart and the fields.
         scrollUntilExists(app, app.buttons[ID.cookDetailStop], "Stop cook")
@@ -885,7 +879,8 @@ final class MeatGeekUITests: XCTestCase {
 
     /// #547: the Owner sets a device to Celsius on its detail screen; the
     /// choice is saved (it is still Celsius when the screen opens again), and
-    /// a cook started on it reads in °C, its Change smoker sheet too.
+    /// a cook started on it reads in °C, its Edit targets sheet's Smoker
+    /// Target and Smoker Range too.
     @MainActor
     func testDeviceTemperatureUnitChangesToCelsius() throws {
         let app = launchInTestMode()
@@ -921,12 +916,16 @@ final class MeatGeekUITests: XCTestCase {
         app.buttons[ID.startSubmit].tap()
 
         waitUntilLabelContains(app.staticTexts[ID.liveChannel("smoker")], "°C", "the pushed smoker reading in °C")
-        scrollUntilExists(app, app.buttons[ID.cookDetailEditSmoker], "Change smoker")
-        app.buttons[ID.cookDetailEditSmoker].tap()
-        waitUntilExists(app.textFields[ID.editSmokerRange], "the change smoker form")
+        scrollUntilExists(app, app.buttons[ID.cookDetailEditTargets], "Edit targets")
+        app.buttons[ID.cookDetailEditTargets].tap()
+        waitUntilExists(app.textFields[ID.editTargetsRange], "the Smoker Range on the edit targets form")
         XCTAssertTrue(
-            app.staticTexts.containing(NSPredicate(format: "label CONTAINS[c] %@", "°C")).firstMatch.exists,
-            "the change smoker form is not in °C"
+            app.staticTexts.containing(NSPredicate(format: "label CONTAINS[c] %@", "± °C")).firstMatch.exists,
+            "the Smoker Range on the edit targets form is not in °C"
+        )
+        XCTAssertTrue(
+            app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH[c] %@", "Smoker target (°C")).firstMatch.exists,
+            "the Smoker target on the edit targets form is not in °C"
         )
     }
 
