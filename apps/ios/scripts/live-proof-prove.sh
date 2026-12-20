@@ -26,16 +26,21 @@
 #   3. installs the npm dependencies (the leak check and the Device driver),
 #      builds simdevice and registers the device with DPS (its own TLS
 #      identity, no Azure login);
-#   4. runs run-live-proof.sh, its raw output to a temporary file, never this
-#      log; prints only its PASS/FAIL/SKIP, METRIC and runner lines;
-#   5. runs the leak check over that output; only when it is clean, exports
+#   4. runs run-live-proof.sh, its raw output to a temporary file; prints at
+#      once only its PASS/FAIL/SKIP, METRIC and runner lines;
+#   5. runs the leak check over that output; only when it is clean, prints
+#      the whole output (in a collapsed group), exports
 #      the proof's named screenshots (never the xcresult) and writes
 #      summary.md, both into $LIVE_PROOF_EVIDENCE. summary.md carries the
 #      PASS/FAIL lines and, #992, whether the sign-in needed its retry
 #      (`METRIC ios-sign-in-retries`): the Kit's job cannot comment on issues.
 #
-# Exits with run-live-proof.sh's status; 2 for missing inputs; 1 when a setup
-# step failed or the leak check found something.
+# Exits 2 for a missing or bad input (a key, the certificate, a key that is
+# not a base64 PEM); 1 when the DPS registration failed or the leak check did
+# not pass; a setup command's own status when it failed (npm ci, the
+# simdevice build). Otherwise run-live-proof.sh's status, turned to 1 when
+# it passed but the screenshots could not be exported or lack the
+# pushed-reading one.
 #
 # Optional, for its tests: LIVE_PROOF_SIMDEVICE_BIN (a built simdevice: skip
 # npm ci and the build), LIVE_PROOF_RUNNER (run-live-proof.sh),
@@ -144,14 +149,21 @@ if [ "$leak" -ne 0 ]; then
   printf 'live-proof-prove: the leak check did not pass (exit %s): no evidence is written\n' "$leak" >&2
   exit 1
 fi
+# As the old workflow's "Print the proof's full output": only once the leak
+# check found nothing in it.
+echo "::group::The proof's full output (the leak check found nothing in it)"
+cat "$LOG"
+echo "::endgroup::"
 
 if [ -d "$IOS_LIVE_RESULT_BUNDLE" ]; then
   all="$work/attachments"
   mkdir -p "$all"
-  xcrun xcresulttool export attachments --path "$IOS_LIVE_RESULT_BUNDLE" --output-path "$all" >/dev/null
   # Only the screenshots the proof itself takes, by name. XCTest's text dumps
-  # of the screen can hold a field's value: never copied.
-  /usr/bin/python3 -I - "$all" "$LIVE_PROOF_EVIDENCE" <<'PY'
+  # of the screen can hold a field's value: never copied. An export that
+  # fails fails the run, but never before summary.md is written: the summary
+  # (and its #992 retry line) is what a red run is read from.
+  if ! xcrun xcresulttool export attachments --path "$IOS_LIVE_RESULT_BUNDLE" --output-path "$all" >/dev/null ||
+    ! /usr/bin/python3 -I - "$all" "$LIVE_PROOF_EVIDENCE" <<'PY'
 import json, os, re, shutil, sys
 src, out = sys.argv[1], sys.argv[2]
 names = ("1-devices-tab", "2-cook-pushed-reading", "2b-chart-caught-up", "2c-panel-left-live", "3-cook-ended", "failure")
@@ -162,8 +174,13 @@ for test in json.load(open(os.path.join(src, "manifest.json"))):
             shutil.copyfile(os.path.join(src, a["exportedFileName"]), os.path.join(out, name + ".png"))
             print(f"screenshot: {name}.png")
 PY
+  then
+    printf 'live-proof-prove: could not export the screenshots from the result bundle\n' >&2
+    [ "$rc" -ne 0 ] || rc=1
+  fi
 fi
-if [ "$rc" -eq 0 ] && [ ! -f "$LIVE_PROOF_EVIDENCE/2-cook-pushed-reading.png" ] && [ -z "${LIVE_PROOF_RUNNER:-}" ]; then
+# A proof that reached testing and passed has its pushed-reading screenshot.
+if [ "$rc" -eq 0 ] && [ -d "$IOS_LIVE_RESULT_BUNDLE" ] && [ ! -f "$LIVE_PROOF_EVIDENCE/2-cook-pushed-reading.png" ]; then
   printf 'live-proof-prove: the proof passed but its pushed-reading screenshot is not in the result bundle\n' >&2
   rc=1
 fi

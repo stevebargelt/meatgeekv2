@@ -381,6 +381,25 @@ export const suites = [
     timeoutSec: 300,
   },
 
+  // --- The live iOS proof's scripts for the Kit's called workflow (#1079) ----
+  {
+    id: 'ios-live-proof-kit-scripts',
+    command: ['node', '--test', 'apps/ios/scripts/test/live-proof-scripts.test.mjs'],
+    // Stand-ins for terraform, az, enrol-device.sh, simdevice, xcrun, node
+    // (sign-in-metrics.mjs) and run-live-proof.sh: nothing live.
+    paths: [
+      'apps/ios/scripts/live-proof-env.sh',
+      'apps/ios/scripts/live-proof-prove.sh',
+      'apps/ios/scripts/live-proof-resolve.sh',
+      'apps/ios/scripts/live-proof-verify.sh',
+      'apps/ios/scripts/test/live-proof-scripts.test.mjs',
+      '.github/scripts/web-acceptance-leak-check.cjs',
+    ],
+    // The leak check loads otplib.
+    needs: ['npm'],
+    timeoutSec: 300,
+  },
+
   // --- The live iOS proof's API warm-up (#932) --------------------------------
   {
     id: 'ios-api-warm',

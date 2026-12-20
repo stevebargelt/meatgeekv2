@@ -238,9 +238,14 @@ describe('live-proof-prove.sh', () => {
       readFileSync(join(root, 'calls'), 'utf8'),
       /simdevice sim-1-ios 0ne00ABCDEF --twin --count 0/
     );
-    // Only the step lines reach the log; the rest stays in the proof's file.
+    // The step lines reach the log at once; the rest only after the leak
+    // check found nothing in it.
     assert.match(result.stdout, /^PASS 1\. signed in$/m);
-    assert.doesNotMatch(result.stdout, /noise/);
+    const [beforeCheck, afterCheck = ''] = result.stdout.split(
+      /^::group::.*leak check found nothing.*$/m
+    );
+    assert.doesNotMatch(beforeCheck, /noise/);
+    assert.match(afterCheck, /^noise the log keeps to itself$/m);
   });
 
   it('fails with exit 2, naming the key, when the account file lacks one the environment holds', () => {
@@ -267,6 +272,36 @@ describe('live-proof-prove.sh', () => {
     assert.doesNotMatch(summary, /noise/);
   });
 
+  it("still writes summary.md, keeping the proof's failure, when the screenshot export fails", () => {
+    const root = scratch();
+    setup(root, FULL);
+    // The proof fails after testing began (a result bundle exists), and
+    // xcresulttool cannot export it.
+    executable(
+      join(root, 'runner'),
+      'mkdir -p "$IOS_LIVE_RESULT_BUNDLE"; echo "FAIL 2. cook pushed reading"; exit 3'
+    );
+    executable(join(root, 'bin', 'xcrun'), 'echo "xcresulttool: broken bundle" >&2; exit 1');
+    const result = run(PROVE, root, env(root));
+    assert.equal(result.status, 3, result.stderr);
+    assert.match(result.stderr, /could not export the screenshots/);
+    const summary = readFileSync(join(root, 'evidence', 'summary.md'), 'utf8');
+    assert.match(summary, /^FAIL 2\. cook pushed reading$/m);
+  });
+
+  it('fails a passing proof whose screenshot export fails', () => {
+    const root = scratch();
+    setup(root, FULL);
+    executable(
+      join(root, 'runner'),
+      'mkdir -p "$IOS_LIVE_RESULT_BUNDLE"; echo "PASS 1. signed in"'
+    );
+    executable(join(root, 'bin', 'xcrun'), 'exit 1');
+    const result = run(PROVE, root, env(root));
+    assert.equal(result.status, 1);
+    assert.equal(existsSync(join(root, 'evidence', 'summary.md')), true);
+  });
+
   it('writes no evidence when the leak check finds the password in the output', () => {
     const root = scratch();
     setup(root, FULL);
@@ -275,10 +310,44 @@ describe('live-proof-prove.sh', () => {
     assert.equal(result.status, 1);
     assert.match(result.stderr, /leak check did not pass/);
     assert.equal(existsSync(join(root, 'evidence', 'summary.md')), false);
+    // Nor is the proof's full output printed.
+    assert.ok(!result.stdout.includes(PASSWORD));
+    assert.ok(!result.stderr.includes(PASSWORD));
   });
 });
 
 describe('live-proof-verify.sh', () => {
+  it('runs the metrics check from the proof start, against the resolved endpoint, with a fresh token', () => {
+    const root = scratch();
+    writeFileSync(
+      join(root, 'resolved'),
+      'IOS_DEVICE_ID=sim-1-ios\nDEVICE_METRICS_QUERY_ENDPOINT=https://amw.example\n'
+    );
+    executable(join(root, 'bin', 'az'), 'echo "az $*" >> "$HOME/calls"; echo stand-in-token');
+    // Stands in for `node sign-in-metrics.mjs`: records what it was given.
+    executable(
+      join(root, 'bin', 'node'),
+      'echo "node $* endpoint=$PROMETHEUS_QUERY_ENDPOINT token=$PROMETHEUS_TOKEN" >> "$HOME/calls"; exit 4'
+    );
+    const result = run(VERIFY, root, {
+      LIVE_PROOF_RESOLVED: join(root, 'resolved'),
+      LIVE_PROOF_STARTED: '100',
+      LIVE_PROOF_FINISHED: '200',
+    });
+    // sign-in-metrics.mjs's status is the step's.
+    assert.equal(result.status, 4, result.stderr);
+    const calls = readFileSync(join(root, 'calls'), 'utf8');
+    assert.match(
+      calls,
+      /^az account get-access-token --resource https:\/\/prometheus\.monitor\.azure\.com /m
+    );
+    assert.match(
+      calls,
+      /^node \S*sign-in-metrics\.mjs --since 100 endpoint=https:\/\/amw\.example token=stand-in-token$/m
+    );
+    assert.doesNotMatch(result.stdout + result.stderr, /stand-in-token/);
+  });
+
   it('fails with exit 2 when the resolved file lacks the metrics endpoint', () => {
     const root = scratch();
     writeFileSync(join(root, 'resolved'), 'IOS_DEVICE_ID=sim-1-ios\n');

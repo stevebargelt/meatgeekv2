@@ -56,8 +56,6 @@ if [ -z "${ARM_SUBSCRIPTION_ID:-}" ]; then
 fi
 export TF_IN_AUTOMATION=true TF_INPUT=0
 
-names=(iot_hub_hostname simulated_device_id dps_name dps_id_scope device_metrics_query_endpoint)
-values=()
 (
   cd "$REPO_ROOT/apps/infrastructure"
   STATE_ACCOUNT="$(scripts/state-account-name.sh "$ARM_SUBSCRIPTION_ID")"
@@ -65,16 +63,23 @@ values=()
     -backend-config=environments/backend-dev.hcl \
     -backend-config="storage_account_name=$STATE_ACCOUNT"
 )
-for name in "${names[@]}"; do
-  value="$(terraform -chdir="$REPO_ROOT/apps/infrastructure" output -raw "$name")"
-  [ -n "$value" ] || die 1 "Terraform output $name is empty"
-  case "$value" in *$'\n'* | *$'\r'*) die 1 "Terraform output $name spans more than one line" ;; esac
-  values+=("$value")
-  note "$name: $value"
-done
-HUB="${values[0]}"
-DEVICE="${values[1]}-ios"
-DPS_HOST="${values[2]}.azure-devices-provisioning.net"
+# tf_output NAME: prints dev's Terraform output NAME; dies when it is empty
+# or spans more than one line.
+tf_output() {
+  local value
+  value="$(terraform -chdir="$REPO_ROOT/apps/infrastructure" output -raw "$1")"
+  [ -n "$value" ] || die 1 "Terraform output $1 is empty"
+  case "$value" in *$'\n'* | *$'\r'*) die 1 "Terraform output $1 spans more than one line" ;; esac
+  note "$1: $value"
+  printf '%s' "$value"
+}
+HUB="$(tf_output iot_hub_hostname)"
+SIMULATED_DEVICE_ID="$(tf_output simulated_device_id)"
+DPS_NAME="$(tf_output dps_name)"
+DPS_ID_SCOPE="$(tf_output dps_id_scope)"
+METRICS_ENDPOINT="$(tf_output device_metrics_query_endpoint)"
+DEVICE="$SIMULATED_DEVICE_ID-ios"
+DPS_HOST="$DPS_NAME.azure-devices-provisioning.net"
 
 # --- 2. the iOS device's enrolment -----------------------------------------
 # Pinned, never latest: `az iot hub device-identity` and `az iot dps
@@ -100,10 +105,10 @@ fi
 # --- 3. the outputs ----------------------------------------------------------
 {
   printf 'IOT_HUB_HOSTNAME=%s\n' "$HUB"
-  printf 'SIMULATED_DEVICE_ID=%s\n' "${values[1]}"
-  printf 'DPS_NAME=%s\n' "${values[2]}"
-  printf 'DPS_ID_SCOPE=%s\n' "${values[3]}"
+  printf 'SIMULATED_DEVICE_ID=%s\n' "$SIMULATED_DEVICE_ID"
+  printf 'DPS_NAME=%s\n' "$DPS_NAME"
+  printf 'DPS_ID_SCOPE=%s\n' "$DPS_ID_SCOPE"
   printf 'DPS_HOST=%s\n' "$DPS_HOST"
-  printf 'DEVICE_METRICS_QUERY_ENDPOINT=%s\n' "${values[4]}"
+  printf 'DEVICE_METRICS_QUERY_ENDPOINT=%s\n' "$METRICS_ENDPOINT"
   printf 'IOS_DEVICE_ID=%s\n' "$DEVICE"
 } >&3
