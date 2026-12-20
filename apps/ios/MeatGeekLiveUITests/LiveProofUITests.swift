@@ -816,7 +816,40 @@ final class Proof {
     }
 
     /// Stop cook, confirmed, on the open cook's screen: it shows Completed.
+    /// #1036: when the app says the stop got no answer, the proof does what
+    /// that message tells a User to, tapping Stop cook again, up to
+    /// `StopAgain.taps` more times; any other problem fails the step.
     func stopCook() throws {
+        let problem = app.staticTexts[ID.cookStopProblem]
+        var tapsAgain = 0
+        while true {
+            try tapStopAndConfirm()
+            if tapsAgain > 0 {
+                // The last tap's problem leaves once the new stop is under way.
+                try Live.waitGone(problem, "the last stop's problem, after Stop cook was tapped again")
+            }
+            let outcome = try Live.firstOf("stop", bound: LiveBound.app, [
+                ("completed", { self.statusLabel == "Status, Completed" }),
+                ("refused", { problem.exists }),
+            ])
+            if outcome == "completed" { break }
+            let label = Live.label(problem)
+            guard StopAgain.tapAgain(after: label, tapsAgainSoFar: tapsAgain) else {
+                throw LiveFailure(
+                    "stopping the cook failed: \(label ?? "its problem left the screen unread")"
+                        + (tapsAgain > 0 ? " (after Stop cook was tapped \(tapsAgain) more time(s))" : "")
+                )
+            }
+            tapsAgain += 1
+            log("Stopping the cook got no answer: tapping Stop cook again (\(tapsAgain) of \(StopAgain.taps))")
+        }
+        log("METRIC ios-stop-taps-again \(tapsAgain)")
+        cookActive = false
+        log("Stopped the cook")
+    }
+
+    /// Stop cook on the open cook's screen, then the confirmation's Stop.
+    private func tapStopAndConfirm() throws {
         let stop = app.buttons[ID.cookStop]
         _ = LiveScroll.reveal(limit: 5, shows: { stop.exists }, swipe: { app.swipeUp() })
         try Live.waitFor(stop, "Stop cook on the cook screen")
@@ -830,16 +863,6 @@ final class Proof {
         let confirm = app.buttons.matching(identifier: ID.confirmStop).firstMatch
         try Live.waitFor(confirm, "the stop confirmation")
         confirm.tap()
-        let problem = app.staticTexts[ID.cookStopProblem]
-        let outcome = try Live.firstOf("stop", bound: LiveBound.app, [
-            ("completed", { self.statusLabel == "Status, Completed" }),
-            ("refused", { problem.exists }),
-        ])
-        if outcome == "refused" {
-            throw LiveFailure("stopping the cook failed: \(Live.label(problem) ?? "its problem left the screen unread")")
-        }
-        cookActive = false
-        log("Stopped the cook")
     }
 
     /// #365's cleanup, after a failed step: stops the cook this run started,
@@ -897,5 +920,26 @@ final class Proof {
         try Live.waitFor(app.buttons[ID.claimDevice], "the Devices list after the release")
         try Live.waitGone(row, "\(inputs.deviceID)'s row on the Devices tab")
         log("Released device \(inputs.deviceID)")
+    }
+}
+
+/// #1036: on 2026-12-19 (run 50469927636) every dev Functions instance was
+/// recycled, and for about a minute from 09:43:40 UTC no request reached the
+/// API: both of Stop's attempts (`Resend`, 10 s × 2) got no answer, and the
+/// app said "Stopping the cook got no answer. It may have stopped: tap Stop
+/// cook again to check, which is safe either way." The proof taps it again,
+/// as a User would, up to `taps` more times: each tap is about 20 s of
+/// attempts, so the last attempt is sent about a minute after the first.
+enum StopAgain {
+    /// How the app's no-answer problem begins (`CookDetailModel.stopNoAnswerMessage`,
+    /// whose text MeatGeekKitTests' CooksTests pins).
+    static let noAnswer = "Stopping the cook got no answer."
+    /// How many more times Stop cook is tapped after a stop with no answer.
+    static let taps = 3
+
+    /// Whether Stop cook is tapped once more after a stop showed `problem`.
+    static func tapAgain(after problem: String?, tapsAgainSoFar: Int) -> Bool {
+        guard let problem, problem.hasPrefix(noAnswer) else { return false }
+        return tapsAgainSoFar < taps
     }
 }
