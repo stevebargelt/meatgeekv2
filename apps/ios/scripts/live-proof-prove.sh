@@ -44,7 +44,9 @@
 #
 # Optional, for its tests: LIVE_PROOF_SIMDEVICE_BIN (a built simdevice: skip
 # npm ci and the build), LIVE_PROOF_RUNNER (run-live-proof.sh),
-# LIVE_PROOF_DEVICE_CERT (the certificate).
+# LIVE_PROOF_DEVICE_CERT (the certificate), LIVE_PROOF_LEAK_CHECK (a command
+# run with the log's path in place of the leak check, which loads otplib from
+# the npm ci the tests skip).
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -144,7 +146,11 @@ grep -E '^(PASS|FAIL|SKIP) |^METRIC |^run-live-proof: |^ *Executed [0-9]+ tests?
 # code, claim code, PEM private key block. Exit 0 clean, 1 a finding, 2 it
 # could not finish. Nothing reaches the evidence folder unless it is clean.
 leak=0
-node .github/scripts/web-acceptance-leak-check.cjs "$LOG" || leak=$?
+if [ -n "${LIVE_PROOF_LEAK_CHECK:-}" ]; then
+  "$LIVE_PROOF_LEAK_CHECK" "$LOG" || leak=$?
+else
+  node .github/scripts/web-acceptance-leak-check.cjs "$LOG" || leak=$?
+fi
 if [ "$leak" -ne 0 ]; then
   printf 'live-proof-prove: the leak check did not pass (exit %s): no evidence is written\n' "$leak" >&2
   exit 1

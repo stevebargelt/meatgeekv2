@@ -386,17 +386,16 @@ export const suites = [
     id: 'ios-live-proof-kit-scripts',
     command: ['node', '--test', 'apps/ios/scripts/test/live-proof-scripts.test.mjs'],
     // Stand-ins for terraform, az, enrol-device.sh, simdevice, xcrun, node
-    // (sign-in-metrics.mjs) and run-live-proof.sh: nothing live.
+    // (sign-in-metrics.mjs), the leak check and run-live-proof.sh: nothing
+    // live, nothing installed (as iOS's ios-scripts job runs it).
     paths: [
       'apps/ios/scripts/live-proof-env.sh',
       'apps/ios/scripts/live-proof-prove.sh',
       'apps/ios/scripts/live-proof-resolve.sh',
       'apps/ios/scripts/live-proof-verify.sh',
       'apps/ios/scripts/test/live-proof-scripts.test.mjs',
-      '.github/scripts/web-acceptance-leak-check.cjs',
     ],
-    // The leak check loads otplib.
-    needs: ['npm'],
+    needs: [],
     timeoutSec: 300,
   },
 

@@ -201,6 +201,18 @@ describe('live-proof-prove.sh', () => {
         'echo "noise the log keeps to itself"',
       ].join('\n')
     );
+    // Stands in for web-acceptance-leak-check.cjs (its own tests are in
+    // web-acceptance-diagnostics.spec.ts), which needs otplib from npm ci:
+    // as it, it reads the password from ACCEPTANCE_USER_PASSWORD and exits 1
+    // on a finding. LEAK_EXIT forces its status (2: could not finish).
+    executable(
+      join(root, 'leak-check'),
+      [
+        'echo "leak-check $1" >> "$HOME/calls"',
+        '[ -z "${LEAK_EXIT:-}" ] || exit "$LEAK_EXIT"',
+        'if grep -qF -- "$ACCEPTANCE_USER_PASSWORD" "$1"; then exit 1; fi',
+      ].join('\n')
+    );
   }
   const env = (root, extra = {}) => ({
     LIVE_PROOF_ACCOUNT: join(root, 'account'),
@@ -210,6 +222,7 @@ describe('live-proof-prove.sh', () => {
     LIVE_PROOF_SIMDEVICE_BIN: join(root, 'simdevice'),
     LIVE_PROOF_RUNNER: join(root, 'runner'),
     LIVE_PROOF_DEVICE_CERT: join(root, 'device.crt'),
+    LIVE_PROOF_LEAK_CHECK: join(root, 'leak-check'),
     ...extra,
   });
   const FULL = [
@@ -234,10 +247,10 @@ describe('live-proof-prove.sh', () => {
     assert.match(seen, /^device=sim-1-ios scope=0ne00ABCDEF$/m);
     assert.match(seen, /^mode=600$/m);
     assert.ok(seen.endsWith(KEY_PEM));
-    assert.match(
-      readFileSync(join(root, 'calls'), 'utf8'),
-      /simdevice sim-1-ios 0ne00ABCDEF --twin --count 0/
-    );
+    const calls = readFileSync(join(root, 'calls'), 'utf8');
+    assert.match(calls, /simdevice sim-1-ios 0ne00ABCDEF --twin --count 0/);
+    // The leak check is given the proof's raw output.
+    assert.match(calls, /^leak-check \S+\/ios-acceptance\.log$/m);
     // The step lines reach the log at once; the rest only after the leak
     // check found nothing in it.
     assert.match(result.stdout, /^PASS 1\. signed in$/m);
@@ -308,11 +321,21 @@ describe('live-proof-prove.sh', () => {
     executable(join(root, 'runner'), `echo 'PASS 1. signed in'; echo '${PASSWORD}'`);
     const result = run(PROVE, root, env(root));
     assert.equal(result.status, 1);
-    assert.match(result.stderr, /leak check did not pass/);
+    assert.match(result.stderr, /leak check did not pass \(exit 1\)/);
     assert.equal(existsSync(join(root, 'evidence', 'summary.md')), false);
     // Nor is the proof's full output printed.
     assert.ok(!result.stdout.includes(PASSWORD));
     assert.ok(!result.stderr.includes(PASSWORD));
+  });
+
+  it('writes no evidence when the leak check could not finish', () => {
+    const root = scratch();
+    setup(root, FULL);
+    const result = run(PROVE, root, env(root, { LEAK_EXIT: '2' }));
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /leak check did not pass \(exit 2\)/);
+    assert.equal(existsSync(join(root, 'evidence', 'summary.md')), false);
+    assert.doesNotMatch(result.stdout, /noise/);
   });
 });
 
