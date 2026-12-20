@@ -84,6 +84,32 @@ final class LiveOfflineTests: XCTestCase {
         XCTAssertFalse(Live.holds("-", "--", shown: .reformatted))
     }
 
+    func testPasteWaitsForAFieldThatTakesNoTapsAndLongPressesAFocusedOne() {
+        // #1082: a tap on a web field still laying out lands on nothing, and a
+        // second tap on a focused web field may only move the caret.
+        XCTAssertEqual(Live.pasteTouch(hittable: false, focused: false), .wait)
+        XCTAssertEqual(Live.pasteTouch(hittable: false, focused: true), .wait)
+        XCTAssertEqual(Live.pasteTouch(hittable: true, focused: false), .tap)
+        XCTAssertEqual(Live.pasteTouch(hittable: true, focused: true), .press)
+    }
+
+    func testPasteMenuFailureSaysHowTheFieldWasInTheFormTheRetryReads() {
+        // The same lines `run-live-proof.test.mjs` feeds `microsoft_side`
+        // (#1082): a change here changes what the retry matches.
+        XCTAssertEqual(
+            Live.pasteMenuMissing("the UPN field", hittable: false, focused: false),
+            "the Paste menu did not appear on the UPN field within 20 s (the field: hittable no, keyboard focus no)"
+        )
+        XCTAssertEqual(
+            Live.pasteMenuMissing("the password field", hittable: true, focused: true),
+            "the Paste menu did not appear on the password field within 20 s (the field: hittable yes, keyboard focus yes)"
+        )
+        XCTAssertEqual(
+            Live.pasteMenuMissing("the code field", hittable: true, focused: false),
+            "the Paste menu did not appear on the code field within 20 s (the field: hittable yes, keyboard focus no)"
+        )
+    }
+
     func testAFieldShowingItsPlaceholderIsEmpty() {
         XCTAssertTrue(Live.isEmpty(nil, placeholder: nil))
         XCTAssertTrue(Live.isEmpty("", placeholder: "Email, phone, or Skype"))
