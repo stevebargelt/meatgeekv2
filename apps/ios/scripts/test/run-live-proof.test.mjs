@@ -536,6 +536,19 @@ const MICROSOFT_NO_PASSWORD_PAGE =
   'FAIL 1. sign in on the real Microsoft pages (105.4 s): password: none of the password page, an error on the UPN page within 30 s';
 const MICROSOFT_NO_SECOND_FACTOR_PAGE =
   'FAIL 1. sign in on the real Microsoft pages (106.4 s): second factor: none of the app, stay signed in, code, choose method, other way, password error within 30 s';
+// #1082: the edit menu's Paste never appearing on a Microsoft sign-in
+// field (runs 50663259976 and 50661024481): Microsoft's page not ready.
+const PASTE_MENU_UPN =
+  'FAIL 1. sign in on the real Microsoft pages (61.2 s): the Paste menu did not appear on the UPN field within 20 s (the field: hittable no, keyboard focus no)';
+const PASTE_MENU_PASSWORD =
+  'FAIL 1. sign in on the real Microsoft pages (105.9 s): the Paste menu did not appear on the password field within 20 s (the field: hittable yes, keyboard focus yes)';
+const PASTE_MENU_CODE =
+  'FAIL 1. sign in on the real Microsoft pages (130.4 s): the Paste menu did not appear on the code field within 20 s (the field: hittable yes, keyboard focus no)';
+// The same failure on the app's own claim code field is ours: not retried.
+const PASTE_MENU_CLAIM_CODE =
+  'FAIL 3. claim the iOS device (24.0 s): the Paste menu did not appear on the claim code field within 20 s (the field: hittable yes, keyboard focus yes)';
+const PASTE_MENU_CLAIM_CODE_STEP_1 =
+  'FAIL 1. sign in on the real Microsoft pages (24.0 s): the Paste menu did not appear on the claim code field within 20 s (the field: hittable yes, keyboard focus yes)';
 // The same wait at a later step is not step 1: not retried.
 const STEP_2_NONE_OF =
   "FAIL 2. the Devices tab lists the acceptance user's devices (30.2 s): password: none of the password page, an error on the UPN page within 30 s";
@@ -603,6 +616,9 @@ describe("run-live-proof.sh: one retry when step 1 fails on Microsoft's side (#9
     ["Microsoft's UPN page not appearing", MICROSOFT_NO_UPN_PAGE],
     ["Microsoft's password page not appearing after the UPN (#987)", MICROSOFT_NO_PASSWORD_PAGE],
     ["Microsoft's second-factor page not appearing (#987)", MICROSOFT_NO_SECOND_FACTOR_PAGE],
+    ['the Paste menu not appearing on the UPN field (#1082)', PASTE_MENU_UPN],
+    ['the Paste menu not appearing on the password field (#1082)', PASTE_MENU_PASSWORD],
+    ['the Paste menu not appearing on the code field (#1082)', PASTE_MENU_CODE],
   ]) {
     it(`${name}: runs the proof once more; a pass then is a pass, and both attempts' lines are printed`, () => {
       const { status, output, runs, retryBundleKept } = runRetry(line);
@@ -640,6 +656,11 @@ describe("run-live-proof.sh: one retry when step 1 fails on Microsoft's side (#9
     ["a step 2 failure shaped like step 1's password wait (#987)", STEP_2_NONE_OF],
     ['the UPN step with no Microsoft error and no Next', UPN_NO_ERROR],
     ["step 1's stay-signed-in wait ending with none of its pages", STAY_SIGNED_IN_NONE_OF],
+    ['the Paste menu not appearing on the claim code field (#1082)', PASTE_MENU_CLAIM_CODE],
+    [
+      'the Paste menu not appearing on the claim code field, at step 1 (#1082)',
+      PASTE_MENU_CLAIM_CODE_STEP_1,
+    ],
   ]) {
     it(`${name}: no retry; the run fails with the first attempt's status`, () => {
       const { status, output, runs } = runRetry(line);
