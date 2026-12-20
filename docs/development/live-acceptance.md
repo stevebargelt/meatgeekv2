@@ -1776,7 +1776,7 @@ the app's Stop fails (#1074: in runs 50265033818 and 50469927636 its
 itself through the API, as the same user with the token the app handed over
 (`LiveAPI.stopActiveCooks`): it lists the active cooks on the iOS device and
 stops each, up to `LiveAPI.cleanupAttempts` (3) times, each on a fresh
-connection with `LiveBound.app` per request. The line then reads `PASS cleanup.
+connection, each request waiting at most `LiveBound.app` plus 5 s. The line then reads `PASS cleanup.
 … through the API (…) after the app's stop failed: …`, or `FAIL cleanup. …`
 naming both errors. An
 active cook on the iOS device counts as a silent device for the dev

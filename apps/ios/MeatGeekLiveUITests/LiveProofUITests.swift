@@ -111,7 +111,7 @@ final class LiveProofUITests: XCTestCase {
                 guard let dir = inputs.handshakeDir else {
                     throw LiveFailure("no handshake directory, so no token from the app")
                 }
-                return try LiveAPI(dir: dir).stopActiveCooks(on: inputs.deviceID)
+                return try LiveAPI(dir: dir).stopActiveCooks(on: inputs.deviceID, configuration: .ephemeral)
             },
             note: proof.log)
         cleanup.stopOnTeardown(of: self)

@@ -116,8 +116,10 @@ struct LiveAPI: Sendable {
     }
 
     /// #1074: how many times the cleanup's API stop (`stopActiveCooks`) tries.
-    /// Each attempt waits at most `LiveBound.app` per request, so the
-    /// fallback adds at most about 3 × 2 × 35 s to a failed run's teardown.
+    /// Each request waits at most `LiveBound.app` + 5 s (35 s, `send`'s
+    /// semaphore), and an attempt is one GET plus one POST per active cook,
+    /// so with the one cook a device holds the fallback adds at most about
+    /// 3 × 2 × 35 s to a failed run's teardown.
     static let cleanupAttempts = 3
 
     /// #1074: the cleanup's stop when the app's own Stop failed (in runs
@@ -126,12 +128,16 @@ struct LiveAPI: Sendable {
     /// `device-silent-during-cook` alert stayed fired for hours). Called from
     /// the test runner, not the app: it lists the acceptance user's active
     /// cooks on `deviceID` and stops each (the stop answers 200 for a cook
-    /// already completed). Each attempt opens a fresh ephemeral URLSession, so
-    /// a connection that stopped answering is not reused. Returns what it did.
-    func stopActiveCooks(on deviceID: String) throws -> String {
+    /// already completed). Each attempt opens a fresh URLSession from
+    /// `configuration` (`.ephemeral` in the proof; offline tests stub its
+    /// protocol), so a connection that stopped answering is not reused, and
+    /// cancels what the attempt left in flight. The first page of
+    /// `GET /cooks` is enough: a device has at most one active cook.
+    /// Returns what it did.
+    func stopActiveCooks(on deviceID: String, configuration: URLSessionConfiguration) throws -> String {
         try LiveRetry.attempts(Self.cleanupAttempts) {
-            let session = URLSession(configuration: .ephemeral)
-            defer { session.finishTasksAndInvalidate() }
+            let session = URLSession(configuration: configuration)
+            defer { session.invalidateAndCancel() }
             let page = try send("GET", "cooks", query: [
                 URLQueryItem(name: "deviceId", value: deviceID), URLQueryItem(name: "status", value: "active"),
             ], session: session)
