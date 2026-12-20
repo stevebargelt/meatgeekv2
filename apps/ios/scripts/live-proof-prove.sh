@@ -87,6 +87,15 @@ ACCEPTANCE_IOS_DEVICE_ID="$(kv_get "$LIVE_PROOF_RESOLVED" IOS_DEVICE_ID)"
 ACCEPTANCE_DPS_ID_SCOPE="$(kv_get "$LIVE_PROOF_RESOLVED" DPS_ID_SCOPE)"
 export ACCEPTANCE_USER_UPN ACCEPTANCE_USER_PASSWORD ACCEPTANCE_USER_TOTP_SECRET \
   ACCEPTANCE_IOS_DEVICE_ID ACCEPTANCE_DPS_ID_SCOPE
+# GitHub masks a multi-line secret (LIVE_PROOF_ENV) line by line, so a whole
+# `KEY=value` line, never the value alone: mask each secret value before any
+# command (simdevice, npm, the proof) can print it.
+if [ -n "${GITHUB_ACTIONS:-}" ]; then
+  for secret in "$ACCEPTANCE_USER_PASSWORD" "$ACCEPTANCE_USER_TOTP_SECRET" \
+    "$(kv_get "$LIVE_PROOF_ACCOUNT" IOS_DEVICE_KEY_B64)"; do
+    printf '::add-mask::%s\n' "$secret"
+  done
+fi
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
@@ -109,7 +118,7 @@ cd "$REPO_ROOT"
 if [ -n "${LIVE_PROOF_SIMDEVICE_BIN:-}" ]; then
   ACCEPTANCE_SIMDEVICE_BIN="$LIVE_PROOF_SIMDEVICE_BIN"
 else
-  # As ci.yml's ios job: Xcode 26.6 when the runner has it.
+  # As ios.yml's build job: Xcode 26.6 when the runner has it.
   if [ -z "${DEVELOPER_DIR:-}" ] && [ -d /Applications/Xcode_26.6.app ]; then
     export DEVELOPER_DIR=/Applications/Xcode_26.6.app/Contents/Developer
   fi

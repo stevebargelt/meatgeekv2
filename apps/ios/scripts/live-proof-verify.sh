@@ -18,7 +18,9 @@
 #   LIVE_PROOF_STARTED, LIVE_PROOF_FINISHED   the proof's start and end, Unix s
 #   LIVE_PROOF_SHA       the commit proven (for the log)
 #
-# Exits with sign-in-metrics.mjs's status; 2 for a missing or bad input.
+# Exits 2 for a missing or bad input; az's own status when it cannot get the
+# token; otherwise sign-in-metrics.mjs's status (0 every query held, 1 one
+# did not, 2 its own usage error).
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

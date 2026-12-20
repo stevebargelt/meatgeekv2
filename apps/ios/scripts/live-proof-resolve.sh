@@ -22,9 +22,11 @@
 #      None is a secret. Everything else (Terraform, az, enrol-device.sh)
 #      goes to stderr.
 #
-# Exits 0 with every line printed; 1 when an output is empty or a step
-# failed; 2 when the device certificate is missing (an owner step: see
-# "Live iOS proof" in docs/development/live-acceptance.md).
+# Exits 0 with every line printed; 1 when an output is empty or could not be
+# read, or the hub identity could not be read; 2 when the device certificate
+# is missing (an owner step: see "Live iOS proof" in
+# docs/development/live-acceptance.md). A command that fails otherwise (az,
+# terraform init, enrol-device.sh) ends it with that command's own status.
 #
 # Optional, for its tests: LIVE_PROOF_DEVICE_CERT (the certificate, default
 # beside this script), LIVE_PROOF_ENROL (enrol-device.sh),
@@ -68,7 +70,7 @@ export TF_IN_AUTOMATION=true TF_INPUT=0
 tf_output() {
   local value
   value="$(terraform -chdir="$REPO_ROOT/apps/infrastructure" output -raw "$1")"
-  [ -n "$value" ] || die 1 "Terraform output $1 is empty"
+  [ -n "$value" ] || die 1 "Terraform output $1 is empty or could not be read"
   case "$value" in *$'\n'* | *$'\r'*) die 1 "Terraform output $1 spans more than one line" ;; esac
   note "$1: $value"
   printf '%s' "$value"

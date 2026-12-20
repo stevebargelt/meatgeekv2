@@ -195,7 +195,8 @@ describe('live-proof-prove.sh', () => {
         'key="$ACCEPTANCE_IOS_STATE_DIR/identity/device.key"',
         '{ echo "upn=$ACCEPTANCE_USER_UPN"; echo "password=$ACCEPTANCE_USER_PASSWORD"; echo "totp=$ACCEPTANCE_USER_TOTP_SECRET";',
         '  echo "device=$ACCEPTANCE_IOS_DEVICE_ID scope=$ACCEPTANCE_DPS_ID_SCOPE";',
-        '  echo "mode=$(stat -f %Lp "$key" 2>/dev/null || stat -c %a "$key")"; cat "$key"; } > "$HOME/seen"',
+        // GNU stat first: on Linux `stat -f` is file-system status and succeeds.
+        '  echo "mode=$(stat -c %a "$key" 2>/dev/null || stat -f %Lp "$key")"; cat "$key"; } > "$HOME/seen"',
         'echo "PASS 1. signed in"',
         'echo "METRIC ios-sign-in-retries ${RETRIES:-0}"',
         'echo "noise the log keeps to itself"',
@@ -313,6 +314,36 @@ describe('live-proof-prove.sh', () => {
     const result = run(PROVE, root, env(root));
     assert.equal(result.status, 1);
     assert.equal(existsSync(join(root, 'evidence', 'summary.md')), true);
+  });
+
+  it('masks each secret value on GitHub Actions before simdevice or the proof runs', () => {
+    const root = scratch();
+    setup(root, FULL);
+    const result = run(PROVE, root, env(root, { GITHUB_ACTIONS: 'true' }));
+    assert.equal(result.status, 0, result.stderr);
+    const lines = result.stdout.split('\n');
+    const masks = lines.filter(line => line.startsWith('::add-mask::'));
+    assert.deepEqual(masks, [
+      `::add-mask::${PASSWORD}`,
+      `::add-mask::${TOTP_SECRET}`,
+      `::add-mask::${KEY_B64}`,
+    ]);
+    // Before any other line: the registration's note is the first.
+    assert.ok(lines.indexOf(masks[2]) < lines.findIndex(line => line.includes('registered')));
+    // Off GitHub Actions, nothing is masked (the other tests' runs).
+    assert.doesNotMatch(run(PROVE, root, env(root)).stdout, /::add-mask::/);
+  });
+
+  it('fails with exit 2 when the device key is not a base64 PEM private key', () => {
+    const root = scratch();
+    setup(root, [
+      ...FULL.filter(line => !line.startsWith('IOS_DEVICE_KEY_B64=')),
+      `IOS_DEVICE_KEY_B64=${Buffer.from('not a key\n').toString('base64')}`,
+    ]);
+    const result = run(PROVE, root, env(root));
+    assert.equal(result.status, 2);
+    assert.match(result.stderr, /IOS_DEVICE_KEY_B64 is not a base64 PEM private key/);
+    assert.equal(existsSync(join(root, 'seen')), false);
   });
 
   it('writes no evidence when the leak check finds the password in the output', () => {
