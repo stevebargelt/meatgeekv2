@@ -34,6 +34,9 @@ rules:
       # DESIGN: agent-promote.yml runs main's copy after the dev deploy (workflow_run) and
       # acts on issue comments only from the repository owner (install-agent-action).
       - agent-promote.yml
+      # DESIGN: agent-fix.yml runs main's copy after CI (workflow_run) and acts only on the agent's
+      # own pull requests whose head is the failed run's (install-agent-action).
+      - agent-fix.yml
 
   adhoc-packages:
     ignore:
@@ -89,6 +92,9 @@ rules:
       - agent-vercel-preview.yml
       - agent-verify-doctor.yml
       - agent-verify-upkeep.yml
+      # DESIGN: each agent workflow calls the Kit's called-<name>.yml with `secrets: inherit`;
+      # the called workflow declares the secrets it uses (install-agent-action).
+      - agent-fix.yml
 
   artipacked:
     ignore:

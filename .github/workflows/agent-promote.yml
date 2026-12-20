@@ -4,8 +4,6 @@ on:
   workflow_run:
     workflows: ['Deploy Dev App']
     types: [completed]
-  schedule:
-    - cron: '17 * * * *'
   issue_comment:
     types: [created]
   workflow_dispatch:
