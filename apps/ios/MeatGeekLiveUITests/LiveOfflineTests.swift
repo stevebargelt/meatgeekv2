@@ -29,6 +29,22 @@ final class LiveOfflineTests: XCTestCase {
         )
     }
 
+    /// #1036: a stop that got no answer is tapped again, up to three more
+    /// times; any other stop problem fails the step at once.
+    func testStopCookIsTappedAgainOnlyAfterNoAnswer() {
+        // Run 50469927636's problem, word for word.
+        let noAnswer = "Stopping the cook got no answer. It may have stopped: tap Stop cook again to check, "
+            + "which is safe either way. (Attempt 1: no answer from the API. Attempt 2: no answer from the API.)"
+        XCTAssertTrue(StopAgain.tapAgain(after: noAnswer, tapsAgainSoFar: 0))
+        XCTAssertTrue(StopAgain.tapAgain(after: noAnswer, tapsAgainSoFar: 2))
+        XCTAssertFalse(StopAgain.tapAgain(after: noAnswer, tapsAgainSoFar: 3), "the fourth no-answer fails the step")
+        XCTAssertFalse(StopAgain.tapAgain(after: "This cook was not found", tapsAgainSoFar: 0))
+        XCTAssertFalse(
+            StopAgain.tapAgain(after: "The cook was stopped, but the device was not told. Retry to tell the device.", tapsAgainSoFar: 0)
+        )
+        XCTAssertFalse(StopAgain.tapAgain(after: nil, tapsAgainSoFar: 0), "an unread problem fails the step")
+    }
+
     func testTOTPMatchesTheRFC6238Vectors() {
         let vectors: [(TimeInterval, String)] = [
             (59, "94287082"), (1_111_111_109, "07081804"), (1_234_567_890, "89005924"), (20_000_000_000, "65353130"),

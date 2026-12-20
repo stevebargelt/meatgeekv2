@@ -1789,6 +1789,16 @@ killed run left. A **scheduled** run, or one on a push to `main`, that fails ope
 `ios-live-proof: the scheduled live iOS proof failed on main`, labelled
 `needs-triage`, or comments on the open one (the workflow's `report` job).
 
+Stopping the cook (step 8, and the cleanup's stop) taps **Stop cook** again, up
+to three more times, when the app says "Stopping the cook got no answer… tap
+Stop cook again", as that message tells a User to (#1036: in run 50469927636
+every dev Functions instance was recycled and no request reached the API for
+about a minute). Each tap sends up to two attempts of 10 s, so the last tap
+comes about a minute after the first and its last attempt about 70 s after the
+first attempt; each tap's wait is its own `LiveBound.app` (30 s). Any other
+stop problem fails the step at once.
+A stop that passes prints `METRIC ios-stop-taps-again <n>`.
+
 ### Inputs
 
 The runner's, from the environment (the same names as the web proof's where
