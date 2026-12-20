@@ -695,20 +695,31 @@ final class LiveCleanupOfflineTests: XCTestCase {
     final class Seen {
         var cookActive = false
         var stops = 0
+        var apiStops = 0
         var notes: [String] = []
         var ranOnAfterTheFailure = false
     }
 
     static let passed = "PASS cleanup. stop the cook this run left active"
 
-    /// A cleanup of `seen`'s fake cook: a stop that works ends it.
-    func fakeCleanup(_ seen: Seen, stop: @escaping () throws -> Void = {}) -> LiveCleanup {
+    /// A cleanup of `seen`'s fake cook: a stop that works ends it, through
+    /// the app (`stop`) or, once that throws, through the API (`api`).
+    func fakeCleanup(
+        _ seen: Seen, stop: @escaping () throws -> Void = {},
+        api: @escaping () throws -> String = { throw Boom(description: "GET /cooks: no answer within 30 s") }
+    ) -> LiveCleanup {
         LiveCleanup(
             cookActive: { seen.cookActive },
             stop: {
                 seen.stops += 1
                 try stop()
                 seen.cookActive = false
+            },
+            stopThroughAPI: {
+                seen.apiStops += 1
+                let done = try api()
+                seen.cookActive = false
+                return done
             },
             note: { seen.notes.append($0) }
         )
@@ -728,9 +739,16 @@ final class LiveCleanupOfflineTests: XCTestCase {
     func testAFailureAfterStartStopsTheCookOnceAndStillFailsWithTheStepsError() {
         let seen = Seen()
         // A cook still active at the teardown would be stopped twice.
-        let stillActive = LiveCleanup(cookActive: { true }, stop: { seen.stops += 1 }, note: { seen.notes.append($0) })
+        let stillActive = LiveCleanup(
+            cookActive: { true }, stop: { seen.stops += 1 },
+            stopThroughAPI: {
+                seen.apiStops += 1
+                return "stopped"
+            },
+            note: { seen.notes.append($0) })
         afterTeardown {
             XCTAssertEqual(seen.stops, 1, "the teardown stopped it again")
+            XCTAssertEqual(seen.apiStops, 0, "the API stopped a cook the app had stopped")
             XCTAssertEqual(seen.notes, [Self.passed])
         }
         stillActive.stopOnTeardown(of: self)
@@ -752,7 +770,60 @@ final class LiveCleanupOfflineTests: XCTestCase {
         XCTAssertThrowsError(
             try failing.run { throw Boom(description: "no pushed reading") }
         ) { error in XCTAssertEqual((error as? Boom)?.description, "no pushed reading") }
-        XCTAssertEqual(seen.notes, ["FAIL cleanup. stop the cook this run left active: no Stop cook"])
+        XCTAssertEqual(seen.apiStops, 1)
+        XCTAssertEqual(seen.notes, [
+            "FAIL cleanup. stop the cook this run left active: no Stop cook; through the API: GET /cooks: no answer within 30 s",
+        ])
+    }
+
+    /// #1074: runs 50265033818 and 50469927636. The app's stop got no answer
+    /// from the API; the runner's own calls stop the cook, and the run still
+    /// fails with its step's error.
+    func testWhenTheAppsStopFailsTheAPIStopsTheCook() {
+        let seen = Seen()
+        seen.cookActive = true
+        let cleanup = fakeCleanup(
+            seen,
+            stop: { throw Boom(description: "stopping the cook failed: Stopping the cook got no answer") },
+            api: { "stopped cook-1 on ios-device" }
+        )
+        afterTeardown {
+            XCTAssertEqual(seen.stops, 1, "the teardown tried again after a PASS line")
+            XCTAssertEqual(seen.apiStops, 1, "the teardown stopped through the API again after a PASS line")
+        }
+        cleanup.stopOnTeardown(of: self)
+        XCTAssertThrowsError(
+            try cleanup.run { throw Boom(description: "6. back from the background") }
+        ) { error in XCTAssertEqual((error as? Boom)?.description, "6. back from the background") }
+        XCTAssertFalse(seen.cookActive)
+        XCTAssertEqual(seen.notes, [
+            "PASS cleanup. stop the cook this run left active, through the API (stopped cook-1 on ios-device)"
+                + " after the app's stop failed: stopping the cook failed: Stopping the cook got no answer",
+        ])
+    }
+
+    /// #1074: the API fallback tries `LiveAPI.cleanupAttempts` times, stops
+    /// at the first that answers, and names every attempt when none does.
+    func testTheRetryStopsAtTheFirstAnswer() throws {
+        var calls = 0
+        let done = try LiveRetry.attempts(3) { () throws -> String in
+            calls += 1
+            if calls < 2 { throw LiveFailure("no answer") }
+            return "stopped"
+        }
+        XCTAssertEqual(done, "stopped")
+        XCTAssertEqual(calls, 2)
+    }
+
+    func testTheRetryNamesEveryAttemptWhenNoneAnswers() {
+        var calls = 0
+        XCTAssertThrowsError(try LiveRetry.attempts(LiveAPI.cleanupAttempts) { () throws -> String in
+            calls += 1
+            throw LiveFailure("no answer \(calls)")
+        }) { error in
+            XCTAssertEqual("\(error)", "Attempt 1: no answer 1. Attempt 2: no answer 2. Attempt 3: no answer 3")
+        }
+        XCTAssertEqual(calls, 3)
     }
 
     func testAFailureBeforeStartStopsNothing() {
@@ -815,7 +886,10 @@ final class LiveCleanupOfflineTests: XCTestCase {
         let lost = "stand-in: the Stop cook row left the hierarchy before the tap"
         let halt = "stand-in: the cook's status row left the hierarchy before the tap"
         afterTeardown {
-            XCTAssertEqual(seen.notes, ["FAIL cleanup. stop the cook this run left active: the stop confirmation did not appear"])
+            XCTAssertEqual(seen.notes, [
+                "FAIL cleanup. stop the cook this run left active: the stop confirmation did not appear;"
+                    + " through the API: GET /cooks: no answer within 30 s",
+            ])
         }
         let cleanup = fakeCleanup(seen, stop: {
             XCTFail(lost)
@@ -829,5 +903,102 @@ final class LiveCleanupOfflineTests: XCTestCase {
             seen.cookActive = true
             XCTFail(halt)
         }
+    }
+}
+
+/// #1074: the cleanup's API stop (`LiveAPI.stopActiveCooks`) against a stub
+/// URLProtocol: the calls it makes, what it reads from them, and its retry on
+/// a fresh session.
+final class LiveAPIStopOfflineTests: XCTestCase {
+    /// Answers each request from `answers` in order and records it.
+    final class Stub: URLProtocol, @unchecked Sendable {
+        nonisolated(unsafe) static var answers: [(status: Int, body: String)] = []
+        nonisolated(unsafe) static var seen: [String] = []
+        private static let lock = NSLock()
+
+        override class func canInit(with request: URLRequest) -> Bool { true }
+        override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+        override func stopLoading() {}
+        override func startLoading() {
+            Self.lock.lock()
+            let url = request.url
+            Self.seen.append("\(request.httpMethod ?? "?") \(url?.path ?? "")\(url?.query.map { "?\($0)" } ?? "")"
+                + " \(request.value(forHTTPHeaderField: "Authorization") ?? "no token")")
+            let answer = Self.answers.isEmpty ? (status: 500, body: "{}") : Self.answers.removeFirst()
+            Self.lock.unlock()
+            guard let url, let response = HTTPURLResponse(
+                url: url, statusCode: answer.status, httpVersion: nil, headerFields: nil)
+            else { return }
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: Data(answer.body.utf8))
+            client?.urlProtocolDidFinishLoading(self)
+        }
+    }
+
+    var dir = ""
+
+    override func setUpWithError() throws {
+        Stub.answers = []
+        Stub.seen = []
+        dir = (NSTemporaryDirectory() as NSString).appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        let handoff = #"{"accessToken":"t0k","apiBaseURL":"https://api.example/api"}"#
+        try Data(handoff.utf8).write(to: URL(fileURLWithPath: (dir as NSString).appendingPathComponent(LiveAPI.fileName)))
+    }
+
+    override func tearDownWithError() throws {
+        try FileManager.default.removeItem(atPath: dir)
+    }
+
+    var stubbed: URLSessionConfiguration {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [Stub.self]
+        return configuration
+    }
+
+    func testItListsTheDevicesActiveCooksAndStopsEach() throws {
+        Stub.answers = [
+            (200, #"{"cooks":[{"id":"cook-1"}],"hasMore":false}"#),
+            (200, #"{"id":"cook-1","status":"completed"}"#),
+        ]
+        let done = try LiveAPI(dir: dir).stopActiveCooks(on: "ios-device", configuration: stubbed)
+        XCTAssertEqual(done, "stopped cook-1 on ios-device")
+        XCTAssertEqual(Stub.seen, [
+            "GET /api/cooks?deviceId=ios-device&status=active Bearer t0k",
+            "POST /api/cooks/cook-1/stop Bearer t0k",
+        ])
+    }
+
+    func testNoActiveCookStopsNothing() throws {
+        Stub.answers = [(200, #"{"cooks":[],"hasMore":false}"#)]
+        let done = try LiveAPI(dir: dir).stopActiveCooks(on: "ios-device", configuration: stubbed)
+        XCTAssertEqual(done, "no cook was active on ios-device")
+        XCTAssertEqual(Stub.seen.count, 1)
+    }
+
+    /// A stop that fails is tried again from the list: the next attempt lists
+    /// the cooks again and stops what is still active.
+    func testAFailedStopIsTriedAgainFromTheList() throws {
+        Stub.answers = [
+            (200, #"{"cooks":[{"id":"cook-1"}]}"#),
+            (503, #"{"error":{"code":"UNAVAILABLE"}}"#),
+            (200, #"{"cooks":[{"id":"cook-1"}]}"#),
+            (200, #"{"id":"cook-1","status":"completed"}"#),
+        ]
+        let done = try LiveAPI(dir: dir).stopActiveCooks(on: "ios-device", configuration: stubbed)
+        XCTAssertEqual(done, "stopped cook-1 on ios-device")
+        XCTAssertEqual(Stub.seen.count, 4)
+    }
+
+    func testEveryAttemptFailingNamesEach() {
+        Stub.answers = Array(repeating: (401, #"{"error":{"code":"UNAUTHORIZED"}}"#), count: LiveAPI.cleanupAttempts)
+        XCTAssertThrowsError(try LiveAPI(dir: dir).stopActiveCooks(on: "ios-device", configuration: stubbed)) { error in
+            XCTAssertEqual(
+                "\(error)",
+                "Attempt 1: GET cooks answered 401 UNAUTHORIZED. Attempt 2: GET cooks answered 401 UNAUTHORIZED."
+                    + " Attempt 3: GET cooks answered 401 UNAUTHORIZED"
+            )
+        }
+        XCTAssertEqual(Stub.seen.count, LiveAPI.cleanupAttempts)
     }
 }
