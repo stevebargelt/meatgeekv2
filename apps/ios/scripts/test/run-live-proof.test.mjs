@@ -69,12 +69,20 @@ const DRIVER = {
  * api-warm's FAIL 0 line and exits 1, and with 2 it exits 2 as api-warm does
  * on a URL it refuses). `container`, when given, is what `simctl
  * get_app_container` answers. `plist` false: the built app has no API URL.
- * `eraseFails`: `simctl erase` fails (#992). Each xcrun call is recorded in
- * xcrun-calls.txt.
+ * `eraseFails`: `simctl erase` fails (#992); `rebootFails`: `simctl
+ * bootstatus` fails once an erase was called. Each xcrun call is recorded in
+ * xcrun-calls.txt (runRetry's xcodebuild adds its test runs there too).
  */
 function standIns(
   root,
-  { driver = {}, warmExit = 0, container, plist = true, eraseFails = false } = {}
+  {
+    driver = {},
+    warmExit = 0,
+    container,
+    plist = true,
+    eraseFails = false,
+    rebootFails = false,
+  } = {}
 ) {
   const bin = join(root, 'bin');
   mkdirSync(bin, { recursive: true });
@@ -120,6 +128,9 @@ function standIns(
       '  *"list runtimes"*) echo \'{"runtimes":[{"platform":"iOS","isAvailable":true,"version":"26.0","identifier":"rt"}]}\' ;;',
       '  *create*) echo SIM-UDID ;;',
       eraseFails ? '  *erase*) echo "erase failed" >&2; exit 1 ;;' : '',
+      rebootFails
+        ? `  *bootstatus*) if grep -q '^simctl erase' '${join(root, 'xcrun-calls.txt')}'; then echo "boot failed" >&2; exit 1; fi ;;`
+        : '',
       container
         ? `  *get_app_container*) echo '${container}' ;;`
         : '  *get_app_container*) exit 1 ;;',
@@ -559,9 +570,9 @@ const TOTP_REFUSED =
 const STEP_3_FAILED =
   "FAIL 3. claim the iOS device (30.1 s): Microsoft's UPN page: none of the claim form within 30 s";
 
-function runRetry(firstLine, { eraseFails = false } = {}) {
+function runRetry(firstLine, { eraseFails = false, rebootFails = false } = {}) {
   const root = newRoot('run-live-proof-retry-');
-  const bin = standIns(root, { eraseFails });
+  const bin = standIns(root, { eraseFails, rebootFails });
   const runs = join(root, 'runs.txt');
   const sleeps = join(root, 'sleeps.txt');
   const bundles = join(root, 'bundles.txt');
@@ -654,13 +665,36 @@ describe("run-live-proof.sh: one retry when step 1 fails on Microsoft's side (#9
   });
 
   it('runs the retry on the simulator as it is when the erase fails, and says so', () => {
-    const { status, output, runs } = runRetry(MICROSOFT_LOOKUP, { eraseFails: true });
+    const { status, output, runs, simulator } = runRetry(MICROSOFT_LOOKUP, { eraseFails: true });
     assert.equal(status, 0, output);
     assert.equal(runs, 2, output);
+    // Shut down for the erase, so it is booted again before the retry.
+    assert.deepEqual(
+      simulator.slice(2, 6),
+      [
+        'simctl shutdown SIM-UDID',
+        'simctl erase SIM-UDID',
+        'simctl bootstatus SIM-UDID -b',
+        'test-without-building',
+      ],
+      output
+    );
     assert.match(
       output,
       /^run-live-proof: retry: could not erase the simulator \(SIM-UDID\); the retry runs on it as it is, with attempt 1's Microsoft sign-in in it$/m
     );
+    assert.doesNotMatch(output, /retry: erased the simulator/);
+  });
+
+  it('runs the retry when the erased simulator does not boot again, and says it was erased', () => {
+    const { status, output, runs } = runRetry(MICROSOFT_LOOKUP, { rebootFails: true });
+    assert.equal(status, 0, output);
+    assert.equal(runs, 2, output);
+    assert.match(
+      output,
+      /^run-live-proof: retry: erased the simulator \(SIM-UDID\), but it did not boot again; xcodebuild boots it for the retry$/m
+    );
+    assert.doesNotMatch(output, /could not erase|no Microsoft sign-in from attempt 1 is left/);
   });
 
   it('waits past the TOTP window the first attempt ended in before the retry', () => {

@@ -439,15 +439,19 @@ if [ "$test_rc" -ne 0 ] && microsoft_side "$work/attempt-1.out"; then
   # #992: attempt 1 left Microsoft's cookies in the simulator, so the retry
   # met "Pick an account" or a UPN field it could not paste into, never the
   # page attempt 1 saw. Erased, the retry signs in from nothing, as attempt 1
-  # did; test-without-building installs the app again.
-  if xcrun simctl shutdown "$udid" >/dev/null 2>&1 &&
-    xcrun simctl erase "$udid" >/dev/null 2>&1 &&
-    xcrun simctl bootstatus "$udid" -b >/dev/null 2>&1; then
-    note "retry: erased the simulator ($udid), so no Microsoft sign-in from attempt 1 is left (#992)"
-  else
+  # did; test-without-building installs the app again. Each step's failure
+  # says what the retry then runs on.
+  if ! xcrun simctl shutdown "$udid" >/dev/null 2>&1 ||
+    ! xcrun simctl erase "$udid" >/dev/null 2>&1; then
+    xcrun simctl bootstatus "$udid" -b >/dev/null 2>&1 || true
     note "retry: could not erase the simulator ($udid); the retry runs on it as it is, with attempt 1's Microsoft sign-in in it"
+  elif ! xcrun simctl bootstatus "$udid" -b >/dev/null 2>&1; then
+    note "retry: erased the simulator ($udid), but it did not boot again; xcodebuild boots it for the retry"
+  else
+    note "retry: erased the simulator ($udid), so no Microsoft sign-in from attempt 1 is left (#992)"
   fi
-  # After the erase, which takes seconds: the wait is from now.
+  # After the erase and boot, which can take minutes (#992: 410 s on a
+  # macos-26 runner): the wait is from now.
   now="$(date -u +%s)"
   totp_wait=$((TOTP_WINDOW_S - now % TOTP_WINDOW_S + TOTP_SLACK_S))
   note "retry: waiting $totp_wait s, past the TOTP window attempt 1 ended in"
