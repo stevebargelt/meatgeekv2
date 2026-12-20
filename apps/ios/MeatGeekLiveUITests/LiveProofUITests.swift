@@ -309,17 +309,45 @@ final class Proof {
         try Live.type(inputs.deviceID, into: deviceID, of: app, "Device ID on the claim form", tap: false)
         try Live.paste(code, into: app.textFields[ID.claimCode], of: app, "the claim code field", shown: .reformatted)
         try Live.type(LiveProofUITests.deviceName, into: app.textFields[ID.claimName], of: app, "Name on the claim form")
-        app.buttons[ID.claimSubmit].tap()
+        let submit = app.buttons[ID.claimSubmit]
         let problem = app.staticTexts[ID.claimProblem]
         let row = self.row
-        let outcome = try Live.firstOf("claim", bound: LiveBound.app, [
-            ("claimed", { !deviceID.exists && row.exists }),
-            ("refused", { problem.exists }),
-        ])
-        if outcome == "refused" {
-            // The app has cleared the code field: the API answered.
-            throw LiveFailure("claiming \(inputs.deviceID) was refused: \(problem.label)")
+        var tapsAgain = 0
+        var lastProblem: String?
+        while true {
+            submit.tap()
+            if let lastProblem {
+                // Claim clears the last problem as it sends: wait for that, so
+                // the wait below never reads the last tap's problem. A claim
+                // the API refuses at once can put a new problem back before a
+                // poll sees the gap: a different text is that new problem.
+                guard LivePoll.holds(by: Date().addingTimeInterval(LiveBound.app), {
+                    !problem.exists || (Live.label(problem).map { $0 != lastProblem } ?? false)
+                }) else {
+                    throw LiveFailure(
+                        "the last claim's problem was still there \(Int(LiveBound.app)) s after Claim was tapped again"
+                    )
+                }
+            }
+            let outcome = try Live.firstOf("claim", bound: ClaimAgain.bound, [
+                ("claimed", { !deviceID.exists && row.exists }),
+                ("refused", { problem.exists }),
+            ])
+            if outcome == "claimed" { break }
+            let label = Live.label(problem)
+            guard ClaimAgain.tapAgain(after: label, tapsAgainSoFar: tapsAgain) else {
+                // Any other problem: the app has cleared the code field, as
+                // the API answered.
+                throw LiveFailure(
+                    "claiming \(inputs.deviceID) was refused: \(label ?? "its problem left the screen unread")"
+                        + (tapsAgain > 0 ? " (after Claim was tapped \(tapsAgain) more time(s))" : "")
+                )
+            }
+            tapsAgain += 1
+            lastProblem = label
+            log("Claiming the device got no answer: tapping Claim again (\(tapsAgain) of \(ClaimAgain.taps))")
         }
+        log("METRIC ios-claim-taps-again \(tapsAgain)")
         onClaimForm = false
         log("Claimed device \(inputs.deviceID)")
     }
@@ -960,6 +988,30 @@ enum StopAgain {
     static let taps = 3
 
     /// Whether Stop cook is tapped once more after a stop showed `problem`.
+    static func tapAgain(after problem: String?, tapsAgainSoFar: Int) -> Bool {
+        guard let problem, problem.hasPrefix(noAnswer) else { return false }
+        return tapsAgainSoFar < taps
+    }
+}
+
+/// #1036: on 2026-12-16 (run 49851032389) step 3's claim got no answer, and
+/// the claim form said "The MeatGeek API did not answer within 15 seconds.
+/// Try again." The form keeps the code until the API answers, and a second
+/// claim with the same code by the same user answers 200 with the stored
+/// device (the API makes `claimDevice` idempotent), so the proof taps Claim
+/// again, as a User would, up to `taps` more times.
+enum ClaimAgain {
+    /// How the app's no-answer problem begins (`NoAnswerError.message`, whose
+    /// text MeatGeekKitTests' RequestPolicyTests pins).
+    static let noAnswer = "The MeatGeek API did not answer within"
+    /// How many more times Claim is tapped after a claim with no answer.
+    static let taps = 2
+    /// How long one tap of Claim may take to end in the device's row or a
+    /// problem: the claim's two 15 s attempts (`RequestPolicy`, which sends
+    /// an idempotent POST twice), then the Devices list's re-read.
+    static let bound: TimeInterval = 45
+
+    /// Whether Claim is tapped once more after a claim showed `problem`.
     static func tapAgain(after problem: String?, tapsAgainSoFar: Int) -> Bool {
         guard let problem, problem.hasPrefix(noAnswer) else { return false }
         return tapsAgainSoFar < taps

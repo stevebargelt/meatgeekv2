@@ -1799,6 +1799,15 @@ first attempt; each tap's wait is its own `LiveBound.app` (30 s). Any other
 stop problem fails the step at once.
 A stop that passes prints `METRIC ios-stop-taps-again <n>`.
 
+Claiming the device (step 3) taps **Claim** again, up to two more times, when
+the claim form says "The MeatGeek API did not answer within 15 seconds. Try
+again." (#1036: run 49851032389). The form keeps the code until the API
+answers, and a second claim with the same code by the same user answers 200
+with the stored device. Each tap's wait is `ClaimAgain.bound` (45 s): the
+app sends the claim twice, 15 s each, then re-reads the Devices list. Any
+other claim problem fails the step at once. A claim that passes prints
+`METRIC ios-claim-taps-again <n>`.
+
 ### Inputs
 
 The runner's, from the environment (the same names as the web proof's where
