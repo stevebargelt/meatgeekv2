@@ -942,9 +942,13 @@ as in 49580437464 and 49588767759, where XCTest could not read the sign-in web v
 **Paste** never appearing on Microsoft's UPN, password or code field (#1082: `the Paste menu did not appear on the
 password field within 20 s (the field: …)`, as in 50661024481 and 50663259976; not on the app's claim code field), the
 runner script erases the simulator (`simctl shutdown`, `erase`, then boots it again), waits past the TOTP window
-(below) and runs the test plan once more in the same job. The erase is #992: attempt 1's Microsoft cookies stayed in
-the simulator, so the retry met "Pick an account" (50606688992) or a UPN field it could not paste into (49625533090, 49847709618) and failed at step 1 every time. When the erase fails, the script says so and runs the retry on the
-simulator as it is; `microsoft_side` in the script is the
+(below) and runs the test plan once more in the same job. The erase is #992: when attempt 1 got past the password,
+its Microsoft cookies stayed in the simulator, and the retry met "Pick an account" with no UPN field (50606688992,
+50671214744). Erased, the retry starts from the state attempt 1 did. The retries that failed on the UPN field's
+**Paste** menu (49625533090, 49847709618, 50661024481) followed attempts that never signed in, so cookies do not
+explain them; that is #1082's Paste retry. A failed shutdown is only noted (simctl refuses one on a simulator already
+shut down) and the erase still runs; when the erase fails, the script says so with simctl's error and runs the retry on
+the simulator as it is; `microsoft_side` in the script is the
 classifier. It never retries the app's own sign-in error, a refused password or TOTP code, or any later step.
 Both attempts' `PASS`/`FAIL` lines reach the run summary, so a pass on the retry still shows the first attempt's
 `FAIL 1.`, and every run prints `METRIC ios-sign-in-retries 0` or `1`. The first attempt's result bundle is kept

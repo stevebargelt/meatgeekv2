@@ -442,15 +442,19 @@ if [ "$test_rc" -ne 0 ] && microsoft_side "$work/attempt-1.out"; then
   # used came from that window or an earlier one.
   retries=1
   note "attempt 1 failed at step 1 on Microsoft's side (its FAIL 1. line above); running the proof once more (#914)"
-  # #992: attempt 1 left Microsoft's cookies in the simulator, so the retry
-  # met "Pick an account" or a UPN field it could not paste into, never the
-  # page attempt 1 saw. Erased, the retry signs in from nothing, as attempt 1
-  # did; test-without-building installs the app again. Each step's failure
-  # says what the retry then runs on.
-  if ! xcrun simctl shutdown "$udid" >/dev/null 2>&1 ||
-    ! xcrun simctl erase "$udid" >/dev/null 2>&1; then
+  # #992: when attempt 1 got past the password, it left Microsoft's cookies
+  # in the simulator, and the retry met "Pick an account" (50606688992,
+  # 50671214744), never the page attempt 1 saw. Erased, the retry starts from
+  # the state attempt 1 did; test-without-building installs the app again.
+  # A failed shutdown is only noted: simctl refuses to shut down a simulator
+  # that is already shut down, and erase needs it shut down, so erase's own
+  # answer decides. Each failure says which step failed and what the retry
+  # then runs on.
+  xcrun simctl shutdown "$udid" >/dev/null 2>&1 ||
+    note "retry: simctl shutdown failed for $udid (it may already be shut down); erasing it anyway"
+  if ! erase_err="$(xcrun simctl erase "$udid" 2>&1 >/dev/null)"; then
     xcrun simctl bootstatus "$udid" -b >/dev/null 2>&1 || true
-    note "retry: could not erase the simulator ($udid); the retry runs on it as it is, with attempt 1's Microsoft sign-in in it"
+    note "retry: simctl erase failed for $udid ($(printf '%s' "$erase_err" | tr '\n' ' ')); the retry runs on it as it is, with attempt 1's Microsoft sign-in in it"
   elif ! xcrun simctl bootstatus "$udid" -b >/dev/null 2>&1; then
     note "retry: erased the simulator ($udid), but it did not boot again; xcodebuild boots it for the retry"
   else
