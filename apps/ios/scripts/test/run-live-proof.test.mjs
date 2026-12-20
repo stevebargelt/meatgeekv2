@@ -69,8 +69,13 @@ const DRIVER = {
  * api-warm's FAIL 0 line and exits 1, and with 2 it exits 2 as api-warm does
  * on a URL it refuses). `container`, when given, is what `simctl
  * get_app_container` answers. `plist` false: the built app has no API URL.
+ * `eraseFails`: `simctl erase` fails (#992). Each xcrun call is recorded in
+ * xcrun-calls.txt.
  */
-function standIns(root, { driver = {}, warmExit = 0, container, plist = true } = {}) {
+function standIns(
+  root,
+  { driver = {}, warmExit = 0, container, plist = true, eraseFails = false } = {}
+) {
   const bin = join(root, 'bin');
   mkdirSync(bin, { recursive: true });
   const commands = { ...DRIVER, ...driver };
@@ -109,10 +114,12 @@ function standIns(root, { driver = {}, warmExit = 0, container, plist = true } =
   executable(
     join(bin, 'xcrun'),
     [
+      `echo "$*" >> '${join(root, 'xcrun-calls.txt')}'`,
       'case "$*" in',
       '  *show-sdk-version*) echo 26.0 ;;',
       '  *"list runtimes"*) echo \'{"runtimes":[{"platform":"iOS","isAvailable":true,"version":"26.0","identifier":"rt"}]}\' ;;',
       '  *create*) echo SIM-UDID ;;',
+      eraseFails ? '  *erase*) echo "erase failed" >&2; exit 1 ;;' : '',
       container
         ? `  *get_app_container*) echo '${container}' ;;`
         : '  *get_app_container*) exit 1 ;;',
@@ -219,7 +226,7 @@ describe('run-live-proof.sh: the Device driver drives simdevice (#954)', () => {
     assert.deepEqual(calls, [
       `sync-twin ${DEVICE_OPTIONS}`,
       `claim-code ${DEVICE_OPTIONS}`,
-      `steady ${DEVICE_OPTIONS} --interval-ms 2000 --count 900 --first-reading-cap-ms 60000`,
+      `steady ${DEVICE_OPTIONS} --interval-ms 2000 --count 1650 --first-reading-cap-ms 60000`,
     ]);
     assert.doesNotMatch(output, /the script ran simdevice itself/);
     assert.match(output, /^run-live-proof: simdevice: stopped; it sent 3 readings as ios-device$/m);
@@ -552,9 +559,9 @@ const TOTP_REFUSED =
 const STEP_3_FAILED =
   "FAIL 3. claim the iOS device (30.1 s): Microsoft's UPN page: none of the claim form within 30 s";
 
-function runRetry(firstLine) {
+function runRetry(firstLine, { eraseFails = false } = {}) {
   const root = newRoot('run-live-proof-retry-');
-  const bin = standIns(root);
+  const bin = standIns(root, { eraseFails });
   const runs = join(root, 'runs.txt');
   const sleeps = join(root, 'sleeps.txt');
   const bundles = join(root, 'bundles.txt');
@@ -576,6 +583,7 @@ function runRetry(firstLine) {
       '    [ ! -e "$b" ] || { echo "bundle exists" >&2; exit 70; }',
       '    mkdir "$b"',
       `    echo run >> '${runs}'`,
+      `    echo test-without-building >> '${join(root, 'xcrun-calls.txt')}'`,
       `    if [ "$(wc -l < '${runs}' | tr -d ' ')" -eq 1 ]; then cat '${join(root, 'first.txt')}'; exit 65; fi`,
       "    echo 'PASS 1. sign in on the real Microsoft pages (20.0 s)'; exit 0 ;;",
       'esac',
@@ -589,6 +597,10 @@ function runRetry(firstLine) {
     runs: read(runs).length,
     sleeps: read(sleeps),
     retryBundleKept: existsSync(join(root, 'proof-attempt-1.xcresult')),
+    // simctl's calls and each test run, in order.
+    simulator: read(join(root, 'xcrun-calls.txt')).filter(
+      call => call === 'test-without-building' || /^simctl (shutdown|erase|boot)/.test(call)
+    ),
   };
 }
 
@@ -616,6 +628,40 @@ describe("run-live-proof.sh: one retry when step 1 fails on Microsoft's side (#9
       assert.ok(retryBundleKept, output);
     });
   }
+
+  // #992: Microsoft's cookies from attempt 1 stayed in the simulator, so the
+  // retry met "Pick an account" (run 50606688992) or a UPN page it could not
+  // paste into (49625533090, 49847709618), never the fresh UPN page.
+  it('erases the simulator between the attempts, so the retry signs in from nothing', () => {
+    const { output, simulator } = runRetry(MICROSOFT_NO_SECOND_FACTOR_PAGE);
+    assert.deepEqual(
+      simulator,
+      [
+        'simctl bootstatus SIM-UDID -b',
+        'test-without-building',
+        'simctl shutdown SIM-UDID',
+        'simctl erase SIM-UDID',
+        'simctl bootstatus SIM-UDID -b',
+        'test-without-building',
+        'simctl shutdown SIM-UDID',
+      ],
+      output
+    );
+    assert.match(
+      output,
+      /^run-live-proof: retry: erased the simulator \(SIM-UDID\), so no Microsoft sign-in from attempt 1 is left \(#992\)$/m
+    );
+  });
+
+  it('runs the retry on the simulator as it is when the erase fails, and says so', () => {
+    const { status, output, runs } = runRetry(MICROSOFT_LOOKUP, { eraseFails: true });
+    assert.equal(status, 0, output);
+    assert.equal(runs, 2, output);
+    assert.match(
+      output,
+      /^run-live-proof: retry: could not erase the simulator \(SIM-UDID\); the retry runs on it as it is, with attempt 1's Microsoft sign-in in it$/m
+    );
+  });
 
   it('waits past the TOTP window the first attempt ended in before the retry', () => {
     const { output, sleeps } = runRetry(MICROSOFT_LOOKUP);
