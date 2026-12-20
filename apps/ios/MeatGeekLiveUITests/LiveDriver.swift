@@ -30,9 +30,13 @@ enum LiveBound {
     /// dismisses it within a second.
     static let alertRetap: TimeInterval = 5
     /// The edit menu's Paste item, after a tap on a field (re-tapped every
-    /// `pasteRetap`).
-    static let pasteMenu: TimeInterval = 10
+    /// `pasteRetap`). #1082: 10 s ran out on Microsoft's UPN and password
+    /// fields (runs 50661024481, 50663259976); the bound now also covers the
+    /// wait for the field to take taps.
+    static let pasteMenu: TimeInterval = 20
     static let pasteRetap: TimeInterval = 2
+    /// #1082: the long press on a focused field that opens its edit menu.
+    static let pastePress: TimeInterval = 1
     /// #921: after a tap on a field, how long `Live.type` waits for its
     /// keyboard focus before tapping once more.
     static let focusRetap: TimeInterval = 5
@@ -469,15 +473,31 @@ enum Live {
         UIPasteboard.general.string = secret
         defer { UIPasteboard.general.items = [] }
         let paste = app.menuItems["Paste"]
-        // One look: is Paste there? If not, tap the field and give the menu
-        // `pasteRetap` to show.
-        let menu = LivePoll.holds(by: Date().addingTimeInterval(LiveBound.pasteMenu), every: 0) {
+        let focused = NSPredicate(format: "hasKeyboardFocus == true")
+        // One look: is Paste there? If not, and the field takes taps, tap it
+        // and give the menu `pasteRetap` to show. #1082: a web field still
+        // laying out (Microsoft's page not ready) is not hittable, and a tap
+        // then lands on nothing: wait for it instead. A field that already
+        // has keyboard focus gets a long press, which opens the edit menu
+        // where a second tap on a focused web field may only move the caret.
+        let menu = LivePoll.holds(by: Date().addingTimeInterval(LiveBound.pasteMenu)) {
             if paste.exists { return true }
-            field.tap()
+            guard field.exists, field.isHittable else { return false }
+            if focused.evaluate(with: field) {
+                field.press(forDuration: LiveBound.pastePress)
+            } else {
+                field.tap()
+            }
             return paste.waitForExistence(timeout: LiveBound.pasteRetap)
         }
         guard menu else {
-            throw LiveFailure("the Paste menu did not appear on \(what) within \(Int(LiveBound.pasteMenu)) s")
+            // Says only how the field was, never its value.
+            let yes = { (held: Bool) in held ? "yes" : "no" }
+            throw LiveFailure(
+                "the Paste menu did not appear on \(what) within \(Int(LiveBound.pasteMenu)) s"
+                    + " (the field: hittable \(yes(field.exists && field.isHittable)),"
+                    + " keyboard focus \(yes(field.exists && focused.evaluate(with: field))))"
+            )
         }
         paste.tap()
         guard LivePoll.holds(by: Date().addingTimeInterval(LiveBound.pasted), { holds(field.value, secret, shown: shown) }) else {
