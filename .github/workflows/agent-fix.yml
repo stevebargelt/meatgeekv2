@@ -4,6 +4,14 @@ on:
   workflow_run:
     workflows: ['CI/CD Pipeline', 'iOS']
     types: [completed]
+  workflow_dispatch:
+    inputs:
+      sha:
+        type: string
+        required: true
+      status:
+        type: string
+        required: true
 
 permissions:
   contents: write
@@ -17,4 +25,7 @@ permissions:
 jobs:
   fix:
     uses: stevebargelt/stevieb-kit/.github/workflows/called-agent-fix.yml@stable
+    with:
+      sha: ${{ inputs.sha }}
+      status: ${{ inputs.status }}
     secrets: inherit
