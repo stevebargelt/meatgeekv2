@@ -1569,6 +1569,45 @@ workflow file, waits for the run, and links it in its summary; the required
 and `ios` fails and says so. Before #900, #889's change first ran, and failed
 (#899), at the next morning's scheduled run.
 
+### Moving onto the Kit's called workflow (#1079)
+
+The Kit runs the iOS live proof as a called workflow (stevieb-kit#313; "iOS
+live proof" in the Kit's `runners/github-actions/docs/agent-runner-setup.md`).
+There the pull request's code runs only in the **prove** job, which holds no
+Azure identity and one secret, `LIVE_PROOF_ENV`. Three scripts plug this app
+into it; until the owner sets the variables below and reruns the Kit
+installer, the workflow described in the rest of this section still runs the
+proof.
+
+| Script                                   | Kit variable         | Runs                                                                                       | Does                                                                                                                                                                                                                                                                                                                                                                                           |
+| ---------------------------------------- | -------------------- | ------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `apps/ios/scripts/live-proof-resolve.sh` | `LIVE_PROOF_RESOLVE` | from `main`, signed in as the dev app-publish identity                                     | reads dev's Terraform outputs, keeps `<simulated_device_id>-ios` enrolled with the fixed certificate `apps/ios/scripts/live-proof-device.crt`, and prints `IOT_HUB_HOSTNAME`, `SIMULATED_DEVICE_ID`, `DPS_NAME`, `DPS_ID_SCOPE`, `DPS_HOST`, `DEVICE_METRICS_QUERY_ENDPOINT` and `IOS_DEVICE_ID` as `KEY=value` lines on stdout (no secret; its logs go to stderr)                             |
+| `apps/ios/scripts/live-proof-prove.sh`   | `LIVE_PROOF_PROVE`   | at the commit under proof, on macOS, with `$LIVE_PROOF_ACCOUNT` and `$LIVE_PROOF_RESOLVED` | reads the acceptance user and the device key from the account file only (an `ACCEPTANCE_USER_*` environment variable is ignored), builds simdevice, registers the device with DPS, runs `run-live-proof.sh`, runs the leak check, then writes the named screenshots and `summary.md` (step lines, and whether the sign-in needed its retry, #992) to `$LIVE_PROOF_EVIDENCE`; never an xcresult |
+| `apps/ios/scripts/live-proof-verify.sh`  | `LIVE_PROOF_VERIFY`  | from `main` after a passing proof, signed in as the dev app-publish identity               | runs `sign-in-metrics.mjs` from `$LIVE_PROOF_STARTED`                                                                                                                                                                                                                                                                                                                                          |
+
+`LIVE_PROOF_ENV` (the `live-proof` environment's one secret) holds these
+`KEY=value` lines, all dev-only and rotatable: `ACCEPTANCE_USER_UPN`,
+`ACCEPTANCE_USER_PASSWORD`, `ACCEPTANCE_USER_TOTP_SECRET`, and
+`IOS_DEVICE_KEY_B64`, the iOS device's private key PEM as one line of base64.
+A file is read as data, never sourced (`apps/ios/scripts/live-proof-env.sh`).
+Their tests: `apps/ios/scripts/test/live-proof-scripts.test.mjs`.
+
+**The fixed device identity (owner, once).** Before #1079 each run made the
+iOS device a new key and enrolled its certificate through `az`, which the
+prove job can no longer do. Instead, on a trusted machine:
+
+```sh
+make -C apps/data-pusher build
+dir="$(mktemp -d)"; DEVICE="$(terraform -chdir=apps/infrastructure output -raw simulated_device_id)-ios"
+apps/data-pusher/dist/simdevice identity init --device-id "$DEVICE" --state-dir "$dir" > apps/ios/scripts/live-proof-device.crt
+base64 < "$dir/identity/device.key" | tr -d '\n'   # the IOS_DEVICE_KEY_B64 value; then delete $dir
+```
+
+Commit `live-proof-device.crt` (a public certificate) and put the key line in
+`LIVE_PROOF_ENV`. Resolve enrols that certificate on its next run
+(`certificate replaced`, then `unchanged` on every run after). To rotate it,
+do the same again.
+
 **It is not a deploy gate (HAR-170).** A failure of it never blocks a dev
 deploy or turns Deploy Dev App red; a deploy is proven by the API suite and
 the browser proof. Until HAR-170 it ran after every dev deploy, and it failed
