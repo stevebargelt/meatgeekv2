@@ -103,7 +103,17 @@ final class LiveProofUITests: XCTestCase {
         // #365: whatever step fails, a cook this run started is stopped
         // before the run ends (after the failure screenshot, which shows
         // where it stopped). #761: also when XCTest itself stops the test.
-        let cleanup = LiveCleanup(cookActive: { proof.cookActive }, stop: { try proof.stopLeftCook() }, note: proof.log)
+        // #1074: when the app's Stop gets no answer, the runner stops it
+        // through the API itself, with the token the app handed over.
+        let cleanup = LiveCleanup(
+            cookActive: { proof.cookActive }, stop: { try proof.stopLeftCook() },
+            stopThroughAPI: {
+                guard let dir = inputs.handshakeDir else {
+                    throw LiveFailure("no handshake directory, so no token from the app")
+                }
+                return try LiveAPI(dir: dir).stopActiveCooks(on: inputs.deviceID)
+            },
+            note: proof.log)
         cleanup.stopOnTeardown(of: self)
         try cleanup.run {
             do {

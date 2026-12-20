@@ -550,17 +550,31 @@ enum Live {
 /// cleanup from a teardown block, which XCTest runs after such a stop too.
 /// It reports at most once: after a PASS or FAIL line it does not run again,
 /// and one that XCTest stopped before its line runs again from the teardown.
+///
+/// #1074: runs 50265033818 and 50469927636 failed, and the app's own stop
+/// got no answer from the API twice, so the cook stayed active for hours.
+/// When `stop` (the app's Stop) throws, `stopThroughAPI` (the runner's own
+/// calls, `LiveAPI.stopActiveCooks`) stops it instead; the line says which
+/// stopped it, and a FAIL names both errors.
 @MainActor
 final class LiveCleanup {
+    static let passed = "PASS cleanup. stop the cook this run left active"
+    static let failed = "FAIL cleanup. stop the cook this run left active"
+
     private let cookActive: () -> Bool
     private let stop: () throws -> Void
+    private let stopThroughAPI: () throws -> String
     private let note: (String) -> Void
     /// A cleanup has reported its PASS or FAIL line.
     private var reported = false
 
-    init(cookActive: @escaping () -> Bool, stop: @escaping () throws -> Void, note: @escaping (String) -> Void) {
+    init(
+        cookActive: @escaping () -> Bool, stop: @escaping () throws -> Void,
+        stopThroughAPI: @escaping () throws -> String, note: @escaping (String) -> Void
+    ) {
         self.cookActive = cookActive
         self.stop = stop
+        self.stopThroughAPI = stopThroughAPI
         self.note = note
     }
 
@@ -594,11 +608,35 @@ final class LiveCleanup {
         guard !reported, cookActive() else { return }
         do {
             try stop()
-            note("PASS cleanup. stop the cook this run left active")
+            note(Self.passed)
         } catch {
-            note("FAIL cleanup. stop the cook this run left active: \(error)")
+            let appError = error
+            do {
+                let done = try stopThroughAPI()
+                note("\(Self.passed), through the API (\(done)) after the app's stop failed: \(appError)")
+            } catch {
+                note("\(Self.failed): \(appError); through the API: \(error)")
+            }
         }
         reported = true
+    }
+}
+
+/// #1074: a bounded retry with no wait between attempts (each attempt is
+/// bounded by its own requests' timeouts). Returns the first attempt's
+/// result that does not throw; when all throw, throws one failure naming
+/// each attempt's error.
+enum LiveRetry {
+    static func attempts<T>(_ count: Int, _ body: () throws -> T) throws -> T {
+        var errors: [String] = []
+        for _ in 0..<max(count, 1) {
+            do {
+                return try body()
+            } catch {
+                errors.append("Attempt \(errors.count + 1): \(error)")
+            }
+        }
+        throw LiveFailure(errors.joined(separator: ". "))
     }
 }
 

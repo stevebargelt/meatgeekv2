@@ -114,7 +114,12 @@ final class VerifyUITests: XCTestCase {
                 return proof.answer(alert)
             }
         }
-        let cleanup = LiveCleanup(cookActive: { proof.cookActive }, stop: { try proof.stopLeftCook() }, note: proof.log)
+        // The verify journey launches the app with no token handoff, so it
+        // has no API fallback (#1074 is the live proof's).
+        let cleanup = LiveCleanup(
+            cookActive: { proof.cookActive }, stop: { try proof.stopLeftCook() },
+            stopThroughAPI: { throw LiveFailure("the verify journey has no API token") },
+            note: proof.log)
         cleanup.stopOnTeardown(of: self)
         try cleanup.run {
             do {

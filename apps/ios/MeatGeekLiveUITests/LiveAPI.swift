@@ -36,7 +36,10 @@ struct LiveAPI: Sendable {
 
     /// Sends one request and returns its JSON body; throws unless the API
     /// answers 200 within `LiveBound.app`.
-    func send(_ method: String, _ apiPath: String, query: [URLQueryItem] = [], body: [String: Any]? = nil) throws -> Any {
+    func send(
+        _ method: String, _ apiPath: String, query: [URLQueryItem] = [], body: [String: Any]? = nil,
+        session: URLSession = .shared
+    ) throws -> Any {
         guard let data = FileManager.default.contents(atPath: path) else {
             throw LiveFailure("the app wrote no \(Self.fileName) in the runner's handshake directory (a Release build?)")
         }
@@ -59,7 +62,7 @@ struct LiveAPI: Sendable {
         }
         let answer = Answer()
         let done = DispatchSemaphore(value: 0)
-        URLSession.shared.dataTask(with: request) { data, response, error in
+        session.dataTask(with: request) { data, response, error in
             answer.set(data: data, status: (response as? HTTPURLResponse)?.statusCode, error: error)
             done.signal()
         }.resume()
@@ -110,6 +113,38 @@ struct LiveAPI: Sendable {
             throw LiveFailure("GET /cooks lists no active cook on \(deviceID)")
         }
         return cook
+    }
+
+    /// #1074: how many times the cleanup's API stop (`stopActiveCooks`) tries.
+    /// Each attempt waits at most `LiveBound.app` per request, so the
+    /// fallback adds at most about 3 × 2 × 35 s to a failed run's teardown.
+    static let cleanupAttempts = 3
+
+    /// #1074: the cleanup's stop when the app's own Stop failed (in runs
+    /// 50265033818 and 50469927636 the app's `POST /cooks/{id}/stop` got no
+    /// answer twice, the cook stayed active and the dev
+    /// `device-silent-during-cook` alert stayed fired for hours). Called from
+    /// the test runner, not the app: it lists the acceptance user's active
+    /// cooks on `deviceID` and stops each (the stop answers 200 for a cook
+    /// already completed). Each attempt opens a fresh ephemeral URLSession, so
+    /// a connection that stopped answering is not reused. Returns what it did.
+    func stopActiveCooks(on deviceID: String) throws -> String {
+        try LiveRetry.attempts(Self.cleanupAttempts) {
+            let session = URLSession(configuration: .ephemeral)
+            defer { session.finishTasksAndInvalidate() }
+            let page = try send("GET", "cooks", query: [
+                URLQueryItem(name: "deviceId", value: deviceID), URLQueryItem(name: "status", value: "active"),
+            ], session: session)
+            guard let cooks = (page as? [String: Any])?["cooks"] as? [[String: Any]] else {
+                throw LiveFailure("GET /cooks answered no cooks array")
+            }
+            let ids = cooks.compactMap { $0["id"] as? String }
+            if ids.isEmpty { return "no cook was active on \(deviceID)" }
+            for id in ids {
+                _ = try send("POST", "cooks/\(id)/stop", session: session)
+            }
+            return "stopped \(ids.joined(separator: ", ")) on \(deviceID)"
+        }
     }
 
     /// GET /cooks/{cookId}: the cook as it is now.
