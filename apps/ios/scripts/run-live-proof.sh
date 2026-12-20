@@ -43,8 +43,9 @@
 #      it, and the EXIT trap deletes it with the directory;
 #      #914: when step 1 failed on Microsoft's side (Microsoft's error on its
 #      UPN page, that page never appearing, or, #987, the password or
-#      second-factor page never appearing after it; `microsoft_side`), erases
-#      the simulator (#992: attempt 1's Microsoft cookies otherwise meet the
+#      second-factor page never appearing after it, or, #1082, the Paste menu
+#      never appearing on one of its fields; `microsoft_side`), erases the
+#      simulator (#992: attempt 1's Microsoft cookies otherwise meet the
 #      retry), waits past the TOTP window the first attempt ended in and runs
 #      the test plan once more; prints `METRIC ios-sign-in-retries 0|1` either way;
 #   7. when the test failed, prints the app's request log (#656) as
@@ -420,12 +421,17 @@ run_proof() {
 # (`<step>: none of … within N s`). A refused password or code is not that:
 # Microsoft said so on screen, and the proof names it (`step password`,
 # `step totp`).
+# #1082: also the edit menu's Paste never appearing on one of Microsoft's
+# sign-in fields (the UPN, password or code field), after `Live.paste` waited
+# for the field to take taps and tapped it again through its bound: Microsoft's
+# page not ready. Not the app's claim code field: that one is ours.
 microsoft_side() {
   grep -E '^FAIL 1\. [^:]*: ' "$1" | grep -Eq \
     -e '^[^:]*: Microsoft refused MEATGEEK_LIVE_UPN \(step upn\): Microsoft says "' \
     -e '^[^:]*: Microsoft refused MEATGEEK_LIVE_UPN \(step upn, after tapping Next once\)' \
     -e "^[^:]*: Microsoft's UPN page: none of " \
-    -e '^[^:]*: (password|second factor): none of .* within [0-9]+ s'
+    -e '^[^:]*: (password|second factor): none of .* within [0-9]+ s' \
+    -e '^[^:]*: the Paste menu did not appear on the (UPN|password|code) field within [0-9]+ s'
 }
 
 run_proof "$work/attempt-1.out"

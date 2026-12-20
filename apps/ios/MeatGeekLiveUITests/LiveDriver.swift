@@ -29,10 +29,15 @@ enum LiveBound {
     /// the alert may stay up before it is tapped once more. A tap that lands
     /// dismisses it within a second.
     static let alertRetap: TimeInterval = 5
-    /// The edit menu's Paste item, after a tap on a field (re-tapped every
-    /// `pasteRetap`).
-    static let pasteMenu: TimeInterval = 10
+    /// The edit menu's Paste item, after a tap on a field (or a long press,
+    /// `pastePress`, on a focused one; each touch is given `pasteRetap`, and
+    /// a field that does not take taps is looked at again every `poll`). #1082: 10 s ran out on Microsoft's UPN and password
+    /// fields (runs 50661024481, 50663259976); the bound now also covers the
+    /// wait for the field to take taps.
+    static let pasteMenu: TimeInterval = 20
     static let pasteRetap: TimeInterval = 2
+    /// #1082: the long press on a focused field that opens its edit menu.
+    static let pastePress: TimeInterval = 1
     /// #921: after a tap on a field, how long `Live.type` waits for its
     /// keyboard focus before tapping once more.
     static let focusRetap: TimeInterval = 5
@@ -469,15 +474,23 @@ enum Live {
         UIPasteboard.general.string = secret
         defer { UIPasteboard.general.items = [] }
         let paste = app.menuItems["Paste"]
-        // One look: is Paste there? If not, tap the field and give the menu
-        // `pasteRetap` to show.
-        let menu = LivePoll.holds(by: Date().addingTimeInterval(LiveBound.pasteMenu), every: 0) {
+        let focused = NSPredicate(format: "hasKeyboardFocus == true")
+        // One look: is Paste there? If not, touch the field as `pasteTouch`
+        // says (#1082: wait, tap, or long press) and give the menu
+        // `pasteRetap` to show. Looks are `LiveBound.poll` apart.
+        let hittable = { field.exists && field.isHittable }
+        let hasFocus = { field.exists && focused.evaluate(with: field) }
+        let menu = LivePoll.holds(by: Date().addingTimeInterval(LiveBound.pasteMenu)) {
             if paste.exists { return true }
-            field.tap()
+            switch pasteTouch(hittable: hittable(), focused: hasFocus()) {
+            case .wait: return false
+            case .press: field.press(forDuration: LiveBound.pastePress)
+            case .tap: field.tap()
+            }
             return paste.waitForExistence(timeout: LiveBound.pasteRetap)
         }
         guard menu else {
-            throw LiveFailure("the Paste menu did not appear on \(what) within \(Int(LiveBound.pasteMenu)) s")
+            throw LiveFailure(pasteMenuMissing(what, hittable: hittable(), focused: hasFocus()))
         }
         paste.tap()
         guard LivePoll.holds(by: Date().addingTimeInterval(LiveBound.pasted), { holds(field.value, secret, shown: shown) }) else {
@@ -487,6 +500,34 @@ enum Live {
                     + (empty ? "(it is empty)" : "(it holds something else)")
             )
         }
+    }
+
+    /// #1082: what one look of `paste` does to a field while the edit menu's
+    /// Paste is not there.
+    enum PasteTouch: Sendable, Equatable {
+        /// The field does not take taps yet (a web field still laying out):
+        /// a tap would land on nothing, so look again.
+        case wait
+        /// The field has keyboard focus: a long press opens the edit menu,
+        /// where a second tap on a focused web field may only move the caret.
+        case press
+        /// The field takes taps and has no focus: tap it.
+        case tap
+    }
+
+    nonisolated static func pasteTouch(hittable: Bool, focused: Bool) -> PasteTouch {
+        guard hittable else { return .wait }
+        return focused ? .press : .tap
+    }
+
+    /// #1082: `paste`'s failure when Paste never showed. It says how the field
+    /// was when the bound ran out, never its value; `microsoft_side` in
+    /// `run-live-proof.sh` retries it on Microsoft's UPN, password and code
+    /// fields.
+    nonisolated static func pasteMenuMissing(_ what: String, hittable: Bool, focused: Bool) -> String {
+        let yesNo = { (state: Bool) in state ? "yes" : "no" }
+        return "the Paste menu did not appear on \(what) within \(Int(LiveBound.pasteMenu)) s"
+            + " (the field: hittable \(yesNo(hittable)), keyboard focus \(yesNo(focused)))"
     }
 
     /// How a field shows a pasted value.
@@ -550,17 +591,31 @@ enum Live {
 /// cleanup from a teardown block, which XCTest runs after such a stop too.
 /// It reports at most once: after a PASS or FAIL line it does not run again,
 /// and one that XCTest stopped before its line runs again from the teardown.
+///
+/// #1074: runs 50265033818 and 50469927636 failed, and the app's own stop
+/// got no answer from the API twice, so the cook stayed active for hours.
+/// When `stop` (the app's Stop) throws, `stopThroughAPI` (the runner's own
+/// calls, `LiveAPI.stopActiveCooks`) stops it instead; the line says which
+/// stopped it, and a FAIL names both errors.
 @MainActor
 final class LiveCleanup {
+    static let passed = "PASS cleanup. stop the cook this run left active"
+    static let failed = "FAIL cleanup. stop the cook this run left active"
+
     private let cookActive: () -> Bool
     private let stop: () throws -> Void
+    private let stopThroughAPI: () throws -> String
     private let note: (String) -> Void
     /// A cleanup has reported its PASS or FAIL line.
     private var reported = false
 
-    init(cookActive: @escaping () -> Bool, stop: @escaping () throws -> Void, note: @escaping (String) -> Void) {
+    init(
+        cookActive: @escaping () -> Bool, stop: @escaping () throws -> Void,
+        stopThroughAPI: @escaping () throws -> String, note: @escaping (String) -> Void
+    ) {
         self.cookActive = cookActive
         self.stop = stop
+        self.stopThroughAPI = stopThroughAPI
         self.note = note
     }
 
@@ -594,11 +649,35 @@ final class LiveCleanup {
         guard !reported, cookActive() else { return }
         do {
             try stop()
-            note("PASS cleanup. stop the cook this run left active")
+            note(Self.passed)
         } catch {
-            note("FAIL cleanup. stop the cook this run left active: \(error)")
+            let appError = error
+            do {
+                let done = try stopThroughAPI()
+                note("\(Self.passed), through the API (\(done)) after the app's stop failed: \(appError)")
+            } catch {
+                note("\(Self.failed): \(appError); through the API: \(error)")
+            }
         }
         reported = true
+    }
+}
+
+/// #1074: a bounded retry with no wait between attempts (each attempt is
+/// bounded by its own requests' timeouts). Returns the first attempt's
+/// result that does not throw; when all throw, throws one failure naming
+/// each attempt's error.
+enum LiveRetry {
+    static func attempts<T>(_ count: Int, _ body: () throws -> T) throws -> T {
+        var errors: [String] = []
+        for _ in 0..<max(count, 1) {
+            do {
+                return try body()
+            } catch {
+                errors.append("Attempt \(errors.count + 1): \(error)")
+            }
+        }
+        throw LiveFailure(errors.joined(separator: ". "))
     }
 }
 
