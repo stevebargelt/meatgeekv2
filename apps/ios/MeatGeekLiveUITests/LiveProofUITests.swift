@@ -822,11 +822,21 @@ final class Proof {
     func stopCook() throws {
         let problem = app.staticTexts[ID.cookStopProblem]
         var tapsAgain = 0
+        var lastProblem: String?
         while true {
             try tapStopAndConfirm()
-            if tapsAgain > 0 {
-                // The last tap's problem leaves once the new stop is under way.
-                try Live.waitGone(problem, "the last stop's problem, after Stop cook was tapped again")
+            if let lastProblem {
+                // The last tap's problem leaves once the new stop is under way
+                // (Stopping… for its ~20 s of attempts). A stop that fails at
+                // once can put a new problem back before a poll sees the gap:
+                // a different text is that new problem, read below.
+                guard LivePoll.holds(by: Date().addingTimeInterval(LiveBound.app), {
+                    !problem.exists || (Live.label(problem).map { $0 != lastProblem } ?? false)
+                }) else {
+                    throw LiveFailure(
+                        "the last stop's problem was still there \(Int(LiveBound.app)) s after Stop cook was tapped again"
+                    )
+                }
             }
             let outcome = try Live.firstOf("stop", bound: LiveBound.app, [
                 ("completed", { self.statusLabel == "Status, Completed" }),
@@ -841,6 +851,7 @@ final class Proof {
                 )
             }
             tapsAgain += 1
+            lastProblem = label
             log("Stopping the cook got no answer: tapping Stop cook again (\(tapsAgain) of \(StopAgain.taps))")
         }
         log("METRIC ios-stop-taps-again \(tapsAgain)")
@@ -929,7 +940,8 @@ final class Proof {
 /// app said "Stopping the cook got no answer. It may have stopped: tap Stop
 /// cook again to check, which is safe either way." The proof taps it again,
 /// as a User would, up to `taps` more times: each tap is about 20 s of
-/// attempts, so the last attempt is sent about a minute after the first.
+/// attempts, so the last tap comes about a minute after the first and its
+/// last attempt about 70 s after the first attempt.
 enum StopAgain {
     /// How the app's no-answer problem begins (`CookDetailModel.stopNoAnswerMessage`,
     /// whose text MeatGeekKitTests' CooksTests pins).
