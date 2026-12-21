@@ -661,7 +661,9 @@ final class LiveOfflineTests: XCTestCase {
         XCTAssertEqual(outcome.refreshes, 9, "every 10 s from 65 s to 150 s")
         XCTAssertEqual(outcome.waited, 85)
         XCTAssertEqual(
-            Proof.rollupMissed(shown: "221.7 °F", waited: outcome.waited, refreshes: outcome.refreshes),
+            Proof.rollupMissed(
+                shown: "221.7 °F", waited: outcome.waited, refreshes: outcome.refreshes, unanswered: []
+            ),
             "6d. back from the background, the chart's lowest Smoker stayed 221.7 °F for 30 s, not the burst's "
                 + "150 °F: a pull to refresh did not show it either, so the stored chart did not hold the burst "
                 + "150 s after it was sent (the rollup's lag, not the app); waited 85 s more, 9 pull(s) to refresh"

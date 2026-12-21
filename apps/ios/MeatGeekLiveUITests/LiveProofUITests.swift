@@ -594,7 +594,7 @@ final class Proof {
     /// answer meanwhile (`unanswered`), the API did not answer, and the
     /// message says so instead of blaming the rollup.
     nonisolated static func rollupMissed(
-        shown: String, waited: TimeInterval, refreshes: Int, unanswered: [String] = []
+        shown: String, waited: TimeInterval, refreshes: Int, unanswered: [String]
     ) -> String {
         let missed = "6d. back from the background, the chart's lowest Smoker stayed \(shown) for \(Int(LiveBound.app)) s, "
             + "not the burst's \(degrees(BackgroundHandshake.burstSmoker)) °F: a pull to refresh did not show it either"
