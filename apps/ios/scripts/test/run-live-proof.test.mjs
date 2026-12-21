@@ -600,7 +600,14 @@ function runRetry(
   writeFileSync(join(root, 'first.txt'), `${firstLine}\n`);
   executable(
     join(bin, 'date'),
-    `case "$*" in *%s*) echo ${RETRY_NOW_S} ;; *) echo 2026-12-13T00:00:00Z ;; esac`
+    // Before the erase, the clock reads 10 s earlier (another point in the
+    // TOTP window), so a wait measured before the erase gives another number.
+    [
+      'case "$*" in',
+      `  *%s*) if grep -q '^simctl erase' '${join(root, 'xcrun-calls.txt')}'; then echo ${RETRY_NOW_S}; else echo ${RETRY_NOW_S - 10}; fi ;;`,
+      '  *) echo 2026-12-13T00:00:00Z ;;',
+      'esac',
+    ].join('\n')
   );
   executable(join(bin, 'sleep'), `echo "$*" >> '${sleeps}'`);
   executable(
@@ -664,9 +671,9 @@ describe("run-live-proof.sh: one retry when step 1 fails on Microsoft's side (#9
     });
   }
 
-  // #992: Microsoft's cookies from attempt 1 stayed in the simulator, so the
-  // retry met "Pick an account" (run 50606688992) or a UPN page it could not
-  // paste into (49625533090, 49847709618), never the fresh UPN page.
+  // #992: when attempt 1 got past the password, Microsoft's cookies stayed in
+  // the simulator, and the retry met "Pick an account" (runs 50606688992,
+  // 50671214744), never the fresh UPN page.
   it('erases the simulator between the attempts, so the retry signs in from nothing', () => {
     const { output, simulator } = runRetry(MICROSOFT_NO_SECOND_FACTOR_PAGE);
     assert.deepEqual(
@@ -757,6 +764,21 @@ describe("run-live-proof.sh: one retry when step 1 fails on Microsoft's side (#9
     assert.doesNotMatch(output, /erase failed|no Microsoft sign-in from attempt 1 is left/);
   });
 
+  it('says so when the simulator does not boot again after a failed erase', () => {
+    const { status, output, runs } = runRetry(MICROSOFT_LOOKUP, {
+      eraseFails: true,
+      rebootFails: true,
+    });
+    assert.equal(status, 0, output);
+    assert.equal(runs, 2, output);
+    assert.match(
+      output,
+      /^run-live-proof: retry: the simulator \(SIM-UDID\) did not boot again after the failed erase; xcodebuild boots it for the retry$/m
+    );
+    assert.match(output, /^run-live-proof: retry: simctl erase failed for SIM-UDID/m);
+  });
+
+  // Measured after the erase and boot, which can take minutes (#992).
   it('waits past the TOTP window the first attempt ended in before the retry', () => {
     const { output, sleeps } = runRetry(MICROSOFT_LOOKUP);
     // 7 s into the window: 23 s to its end, + 2 s slack.

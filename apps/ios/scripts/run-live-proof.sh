@@ -446,6 +446,8 @@ if [ "$test_rc" -ne 0 ] && microsoft_side "$work/attempt-1.out"; then
   # in the simulator, and the retry met "Pick an account" (50606688992,
   # 50671214744), never the page attempt 1 saw. Erased, the retry starts from
   # the state attempt 1 did; test-without-building installs the app again.
+  # The erase also removes attempt 1's request log (#656, #919), so a retry
+  # run's request log and METRIC ios-requests-sent-again cover the retry only.
   # A failed shutdown is only noted: simctl refuses to shut down a simulator
   # that is already shut down, and erase needs it shut down, so erase's own
   # answer decides. Each failure says which step failed and what the retry
@@ -453,7 +455,8 @@ if [ "$test_rc" -ne 0 ] && microsoft_side "$work/attempt-1.out"; then
   xcrun simctl shutdown "$udid" >/dev/null 2>&1 ||
     note "retry: simctl shutdown failed for $udid (it may already be shut down); erasing it anyway"
   if ! erase_err="$(xcrun simctl erase "$udid" 2>&1 >/dev/null)"; then
-    xcrun simctl bootstatus "$udid" -b >/dev/null 2>&1 || true
+    xcrun simctl bootstatus "$udid" -b >/dev/null 2>&1 ||
+      note "retry: the simulator ($udid) did not boot again after the failed erase; xcodebuild boots it for the retry"
     note "retry: simctl erase failed for $udid ($(printf '%s' "$erase_err" | tr '\n' ' ')); the retry runs on it as it is, with attempt 1's Microsoft sign-in in it"
   elif ! xcrun simctl bootstatus "$udid" -b >/dev/null 2>&1; then
     note "retry: erased the simulator ($udid), but it did not boot again; xcodebuild boots it for the retry"
