@@ -1253,9 +1253,10 @@ model {
         --prod --skip-domain`, so the production domain does not move, and records the URL as the
         commit status `web-staged`. Production moves only when Agent promote runs
         `tools/vercel/promote-web.sh <sha>` on a dev-proven commit (`vercel promote`, the same
-        build). Unset, it deploys the newest green main commit when a commit since the one
-        production serves (`/version.json`) changed a web build input (`tools/vercel/web-inputs.txt`;
-        `tools/vercel/should-deploy.sh`), and by hand (`workflow_dispatch`) main's tip.
+        build). By hand (`workflow_dispatch`) it stages main's tip. Unset, it deploys the newest
+        green main commit when a commit since the one production serves (`/version.json`) changed
+        a web build input (`tools/vercel/web-inputs.txt`; `tools/vercel/should-deploy.sh`), and by
+        hand main's tip.
       '''
     }
 
@@ -1359,9 +1360,10 @@ model {
         `ready-for-human`); `agent-review.yml` reviews each draft, pushes fixes, marks it ready and,
         unless something holds it for the owner, turns on auto-merge; `agent-docs.yml` is the
         weekly docs pass over `docs/doc-map.md`; `agent-promote.yml` (Agent promote) records
-        `dev-proven` on each commit Deploy Dev App proved and promotes the newest one to prod (the
-        web's staged build; the API and infrastructure only with `API_PROMOTION` and
-        `INFRA_PROMOTION`, #917); `agent-mention.yml` answers an
+        `dev-proven` on each commit Deploy Dev App proved and promotes the newest one's staged web
+        build to production (`PROMOTE_COMMAND`, `prod-promoted`); it has no Azure login, so with
+        `API_PROMOTION` and `INFRA_PROMOTION` `app-deploy-prod.yml` and `infra-deploy-prod.yml`
+        run after it and deploy that commit (#917); `agent-mention.yml` answers an
         `@claude` comment; `agent-update-branch.yml` merges main into an agent pull request that no
         longer merges cleanly; `agent-install-workflows.yml` moves a merged
         `.github/staged-workflows/` file into `.github/workflows/` (the agent's token cannot write

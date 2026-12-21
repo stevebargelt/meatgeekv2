@@ -162,7 +162,7 @@ dependencies
 ### Failure log lines
 
 Besides the lines named in their own sections, each API failure writes one warning or error to `traces`. Each is
-a fixed prefix and a code, never a token or an identifier:
+a fixed prefix and a code, never a token; only `getCooks failed` carries an identifier, the invocation id:
 
 | Line                                                                                                                            | Level | Where (`apps/api/src/`)                                             |
 | ------------------------------------------------------------------------------------------------------------------------------- | ----- | ------------------------------------------------------------------- |
@@ -186,8 +186,11 @@ a fixed prefix and a code, never a token or an identifier:
 ```kql
 traces
 | where timestamp > ago(24h) and severityLevel >= 2 and cloud_RoleName startswith 'meatgeek'
-| summarize count() by message = tostring(split(message, ':')[0]) | order by count_ desc
+| summarize count() by message = extract(@'^[^:(=]*', 0, message) | order by count_ desc
 ```
+
+The query groups each line by its text up to the first `:`, `(` or `=`, so a line that carries an id (`getCooks
+failed (requestId=…)`, `connection lookup failed device=…`) still counts as one row.
 
 ### Metrics
 
