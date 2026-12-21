@@ -159,6 +159,36 @@ dependencies
     p95 = percentile(duration, 95), statuses = make_set(resultCode) by bin(timestamp, 1h)
 ```
 
+### Failure log lines
+
+Besides the lines named in their own sections, each API failure writes one warning or error to `traces`. Each is
+a fixed prefix and a code, never a token or an identifier:
+
+| Line                                                                                                                            | Level | Where (`apps/api/src/`)                                             |
+| ------------------------------------------------------------------------------------------------------------------------------- | ----- | ------------------------------------------------------------------- |
+| `<operation> failed: <code>`: a handler answered 500 (recipes, devices, `getCook`, `getCookChart`, users, temperatures)         | error | `shared/http/json-http.ts` (`serverError`)                          |
+| `<operation> failed: <class>`: `stopCook` (`cosmos_stop_failed`), acknowledge, target and smoker edits (`cosmos_update_failed`) | error | `functions/cooks/owner-cook-command.ts`                             |
+| `startCook device twin update failed: <reason>`, `stopCook device twin update failed: <reason>`                                 | error | `functions/cooks/device-twin-step.ts`                               |
+| `Error in startCook (dependency status <n>)`                                                                                    | error | `functions/cooks/start-cook.ts`                                     |
+| `startCook: the Owner's default Smoker Range could not be read; using ±<n> °F`                                                  | warn  | `functions/cooks/start-cook.ts`                                     |
+| `stopCook: lock-screen activity not ended`                                                                                      | warn  | `functions/cooks/stop-cook.ts`                                      |
+| `getCooks failed (requestId=<id>)`                                                                                              | error | `functions/cooks/list-cooks.ts`                                     |
+| `claimDevice device twin failed: <reason>`, `deleteDevice device twin failed: <reason>`                                         | error | `functions/devices/claim-device.ts`, `delete-device.ts`             |
+| `deviceUnitTwin failed: <reason>` (`cosmos_device_read_failed`, `device_unit_twin_contended`, a twin failure)                   | warn  | `functions/devices/device-unit-step.ts`                             |
+| `negotiate failed: <reason>`                                                                                                    | error | `functions/signalr/negotiate.ts`                                    |
+| `otlp <signal> refused: <code>` (`rate_limited` among them), `otlp <signal> refused by Azure Monitor: status <n>`               | warn  | `functions/otlp/otlp-ingest.ts`                                     |
+| `otlp <signal> not forwarded: <setting> is not set`, `otlp <signal> not forwarded: <reason>`                                    | error | `functions/otlp/otlp-ingest.ts`                                     |
+| `activity-restart: the due cooks could not be listed; retried next minute`                                                      | warn  | `functions/cooks/restart-cook-activities.ts`                        |
+| `device-silent-alarms: …` and `alarm-notifications: the cooks could not be listed; retried in 30 seconds`                       | warn  | `functions/cooks/device-silent-alarms.ts`, `alarm-notifications.ts` |
+| `rollupTemperatures failed: <code> documents=<n> buckets=<n> requestCharge=<n>`                                                 | error | `functions/temperatures/rollup-temperatures.ts`                     |
+| `APNs health check failed: <error> [(<reason>)] [(status <n>)]`, `Cosmos health check failed: <error> [(status <n>)]`           | error | `functions/health/apns-health.ts`, `cosmos-health.ts`               |
+
+```kql
+traces
+| where timestamp > ago(24h) and severityLevel >= 2 and cloud_RoleName startswith 'meatgeek'
+| summarize count() by message = tostring(split(message, ':')[0]) | order by count_ desc
+```
+
 ### Metrics
 
 Recorded through the meter `meatgeek-api` and exported to `customMetrics`, pre-aggregated per minute (one
@@ -201,7 +231,7 @@ customMetrics
 For a counter, `total` is the number of invocations or pushes; for a `*_ms` histogram, `avg_ms` is the mean duration.
 
 The queries for the three lag histograms are in [the device runbook](../devices/runbook.md#measuring-latency). The pusher's side of
-the Cook round trip is a log field, not a metric: `applyLagMs` on its "applied and reported desired properties" line,
+the Cook round trip is a log field, not a metric: `applyLagMs` on its `iothub twin: applied and reported desired properties` line,
 in journald on the Pi.
 
 ## The Device
@@ -249,7 +279,8 @@ device-controller (`internal/redmetrics`, #591) counts and times each HTTP reque
 on the meter `device-controller`, and exports them over OTLP/HTTP to `OTEL_EXPORTER_OTLP_ENDPOINT` every 30 s
 (`internal/telemetry`); with the variable unset or blank nothing is exported. Every point carries `device.id` (the
 Device id, `MEATGEEK_DEVICE_ID` from `/etc/meatgeek-controller/env`, which onboarding writes; `meatgeek3` without
-it) besides the resource's six attributes. Through the collector they are meant for the Azure Monitor workspace
+it) as one of the resource's six dimensions, with `cook.id=none`, `correlation.id=none`, `processing.path=device`,
+`component=device` and `environment`, besides `service.name=device-controller`. Through the collector they are meant for the Azure Monitor workspace
 (`modules/device-metrics`); no Pi has been seen sending them yet.
 
 | Metric                                       | Unit        | Per                                                        | Attributes                                                                                                                               |

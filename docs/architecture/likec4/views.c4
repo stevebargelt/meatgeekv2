@@ -422,8 +422,8 @@ views {
       team -> delivery.ci 'merge to main' {
         notes 'The push to `main` starts CI/CD Pipeline.'
       }
-      vercel -> meatgeek.web 'serves production, uploaded by web-deploy-prod.yml when a main merge changes the web' {
-        notes '`web-deploy-prod.yml` runs after a green CI/CD Pipeline, builds on the runner and uploads with the Vercel CLI, only when a commit since the one production serves changed what the web build reads (#568). Vercel Git deployments are off.'
+      vercel -> meatgeek.web 'serves production: the staged build Agent promote promoted (WEB_PROMOTION)' {
+        notes '`web-deploy-prod.yml` runs after a green CI/CD Pipeline, builds on the runner and stages each green `main` commit with the Vercel CLI (`--skip-domain`, commit status `web-staged`); Agent promote moves production to a dev-proven commit\'s staged build (#917). Vercel Git deployments are off.'
       }
     }
     delivery.ci -> delivery.apply 'green on main' {

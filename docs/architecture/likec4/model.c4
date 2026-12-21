@@ -36,8 +36,11 @@ model {
     description '''
       Hosts the web app. Hobby plan ($0, personal non-commercial use). Its Git deployments are
       off (`vercel.json`): `web-deploy-prod.yml` builds `apps/web` on a GitHub runner and uploads
-      it with the Vercel CLI when a `main` merge changes the web, with a token kept in the
-      `vercel-production` GitHub environment (#568).
+      it with the Vercel CLI, with a token kept in the `vercel-production` GitHub environment
+      (#568). With `WEB_PROMOTION` (on since 2026-12-17, #917) each green `main` commit is only
+      staged (`--skip-domain`, commit status `web-staged`); the production domain moves when
+      Agent promote promotes a dev-proven commit's staged build. Also serves the staging host
+      `meatgeekv2-web-staging.vercel.app`, which Deploy Dev App points at the commit it proves.
     '''
   }
 
@@ -72,7 +75,11 @@ model {
           local HTTP API. Every 5 s it shows the five probes on whichever I2C displays answered
           at start (internal/display, #1006): the 2.42" 128x64 SSD1309 OLED on the HAT's J8 (0x3C or 0x3D, through
           Gobot's SSD1306 driver), the 20x4 LCD (0x27) with the time added, both, or neither; a display that is
-          missing or stops answering is logged once and never stops the probe loop. Its OpenTelemetry Go
+          missing or stops answering is logged once and never stops the probe loop. The displays show the
+          Device's temperature unit (#1009), which the pusher sends through the local API's
+          set_temperature_unit command; the controller keeps it in $STATE_DIRECTORY
+          (/var/lib/meatgeek-controller, internal/unitstore) and, until told, marks it last known or
+          default (°F). Its OpenTelemetry Go
           SDK samples every span (AlwaysSample), records RED metrics (HTTP requests, probe reads)
           and exports only when
           OTEL_EXPORTER_OTLP_ENDPOINT is set. The HTTP API (internal/deviceapi, HAR-148)
@@ -582,7 +589,9 @@ model {
             <prefix>-amw, dev only (device_metrics_enabled, #582). Takes OTLP metrics at the
             device_metrics_otlp_endpoint output (stream Custom-Metrics-Otel) and answers PromQL.
             The Function App's identity and the device-telemetry app
-            (device_telemetry_principal_object_id) hold Monitoring Metrics Publisher on the DCR.
+            (device_telemetry_principal_object_id) hold Monitoring Metrics Publisher on the DCR; the
+            dev app-publish identity holds Monitoring Data Reader on the workspace, for the iOS Live
+            Proof's sign-in metrics check (#881, sign-in-metrics.mjs).
             The iOS app's metrics arrive through the API's POST /otlp/v1/metrics (#597); no Device
             has been seen sending yet.
           '''
@@ -634,7 +643,7 @@ model {
         webRum -> logs 'stores in'
         workbook -> appinsights 'queries'
         workbook -> webRum 'queries web objectives'
-        workbook -> logs 'queries Device Silent'
+        workbook -> logs 'queries Device Quiet'
         workbook -> deviceMetrics 'PromQL: iOS objectives, Device RED, queue, collector'
         appinsights -> metricAlerts 'function-failure-rate'
         logAlerts -> logs 'queries: ingestion-cap-reached, ingestion-near-cap, device-silent-during-cook, the User-journey objectives'
@@ -738,8 +747,9 @@ model {
         see each Device's state (Live, Online or Offline) and its latest Reading's age; start and stop a cook; list cooks,
         paged by continuation token; a cook's detail page with a live panel by push and a chart of
         the whole cook. Hosted on Vercel production (`https://meatgeekv2-web.vercel.app`), built on
-        a GitHub runner and uploaded by `web-deploy-prod.yml` when a `main` merge changes the web
-        (#568); Vercel's Git deployments are off. Its runtime
+        a GitHub runner by `web-deploy-prod.yml` (#568) and staged for each green `main` commit;
+        production serves only a commit Agent promote promoted after dev proved it (`WEB_PROMOTION`,
+        #917). Vercel's Git deployments are off. Its runtime
         config is `/config.json`, fetched before the app renders.
       '''
       link https://github.com/stevebargelt/meatgeekv2/tree/main/apps/web 'Source'
@@ -1100,7 +1110,7 @@ model {
       link https://github.com/stevebargelt/meatgeekv2/tree/main/tools/test-repeat 'Source'
     }
     apply = workflow 'Apply Dev Infrastructure' {
-      technology '.github/workflows/infra-apply-dev.yml, Terraform, environment development'
+      technology '.github/workflows/infra-apply-dev.yml, Terraform, environment development-infra-apply'
       description '''
         Started by a green CI run on main. A run for a superseded commit succeeds without applying.
         Plans against dev state, then the destroy guard (`scripts/tf-plan-destroy-guard.sh`, fail
@@ -1156,9 +1166,12 @@ model {
       technology 'nx e2e-live web-e2e, environment development'
       description '''
         A job in Deploy Dev App, in parallel with `acceptance`: the live browser proof against the
-        production web app. Never at the same time as the iOS Live Proof's job: both sign in as
-        the same TOTP user, so the two jobs share the concurrency group `acceptance-user-totp`. It waits for `/version.json` to show the deployed commit (or a
-        descendant), signs in on Microsoft's real pages as `ACCEPTANCE_USER_UPN` (password +
+        commit's staged web build. With `WEB_PROMOTION` (#917) it first points the staging host
+        `meatgeekv2-web-staging.vercel.app` at the commit's `web-staged` deployment
+        (`tools/vercel/stage-alias.sh`) and sends Vercel's automation bypass with its requests (the
+        host is behind Deployment Protection, #1054); unset, it proves the production web app. Never at the same time as the iOS Live Proof's job: both sign in as
+        the same TOTP user, so the two jobs share the concurrency group `acceptance-user-totp`. It waits for `/version.json` to show the deployed commit (on the
+        staging host, exactly that commit; on production, it or a descendant), signs in on Microsoft's real pages as `ACCEPTANCE_USER_UPN` (password +
         TOTP), claims `<sim>-web` through the claim screen with the code the device minted,
         starts a cook, sees a reading pushed by `simdevice` in the live panel, stops the cook, and
         releases the device at the end (HAR-141). Prints `METRIC web-deploy-wait-s` and `web-push-ms` (510
@@ -1234,12 +1247,15 @@ model {
       #live
       technology '.github/workflows/web-deploy-prod.yml, Vercel CLI, environment vercel-production'
       description '''
-        The only path to the web app's production (#568). After a green CI run of a push to main,
-        for the newest green main commit: deploys only when a commit since the one production
-        serves (`/version.json`) changed a web build input (`tools/vercel/web-inputs.txt`;
-        `tools/vercel/should-deploy.sh` decides), so a failed or skipped deploy is caught up by the
-        next. Builds `apps/web` on the runner and uploads it with the Vercel CLI. By hand
-        (`workflow_dispatch`) it deploys main's tip whatever changed.
+        Builds the web app's production deployments (#568). With the repository variable
+        `WEB_PROMOTION` (on since 2026-12-17, #917) it stages: after a green CI run of a push to
+        main it builds that commit with production settings and runs `vercel deploy --prebuilt
+        --prod --skip-domain`, so the production domain does not move, and records the URL as the
+        commit status `web-staged`. Production moves only when Agent promote runs
+        `tools/vercel/promote-web.sh <sha>` on a dev-proven commit (`vercel promote`, the same
+        build). Unset, it deploys the newest green main commit when a commit since the one
+        production serves (`/version.json`) changed a web build input (`tools/vercel/web-inputs.txt`;
+        `tools/vercel/should-deploy.sh`), and by hand (`workflow_dispatch`) main's tip.
       '''
     }
 
@@ -1342,14 +1358,17 @@ model {
         `ready-for-agent` once nothing blocks it and ends in a draft pull request (or a comment and
         `ready-for-human`); `agent-review.yml` reviews each draft, pushes fixes, marks it ready and,
         unless something holds it for the owner, turns on auto-merge; `agent-docs.yml` is the
-        weekly docs pass over `docs/doc-map.md`; `agent-checks.yml` keeps the one Owner checks issue
-        and proves its `[dev]` items after each deploy and daily; `agent-mention.yml` answers an
+        weekly docs pass over `docs/doc-map.md`; `agent-promote.yml` (Agent promote) records
+        `dev-proven` on each commit Deploy Dev App proved and promotes the newest one to prod (the
+        web's staged build; the API and infrastructure only with `API_PROMOTION` and
+        `INFRA_PROMOTION`, #917); `agent-mention.yml` answers an
         `@claude` comment; `agent-update-branch.yml` merges main into an agent pull request that no
         longer merges cleanly; `agent-install-workflows.yml` moves a merged
         `.github/staged-workflows/` file into `.github/workflows/` (the agent's token cannot write
         there) and fails a stale staged copy; `agent-architecture.yml` proposes one deepening
-        opportunity each weekday, where its repository variable allows. Each file is installed
-        from the Kit; change the template there. The Kit adds more `agent*.yml` workflows
+        opportunity each weekday, where its repository variable allows. Each file is a thin caller
+        of the Kit's reusable workflow at its `stable` tag (e.g. `agent.yml` uses
+        `stevebargelt/stevieb-kit/.github/workflows/called-agent.yml@stable`); change it there. The Kit adds more `agent*.yml` workflows
         than this list names; the glob in the technology line names them all for the
         completeness check (#945).
       '''
@@ -1470,17 +1489,18 @@ model {
   smoker -> meatgeek.edge.controller 'RTD sensor readings'
   meatgeek.cloud.api.easyauth -> entra 'validates access tokens'
   team -> delivery.ci 'pull requests'
-  team -> delivery.testRepeat 'pull requests'
+  team -> delivery.testRepeat 'runs it by hand (workflow_dispatch); nightly and weekly on main, never on pull requests'
   team -> delivery.agents 'labels issues ready-for-agent, reads and merges the agents\' pull requests'
-  delivery.webDeploy -> vercel 'vercel build --prod, then vercel deploy --prebuilt --prod'
+  delivery.webDeploy -> vercel 'vercel build --prod, then vercel deploy --prebuilt --prod (--skip-domain with WEB_PROMOTION: stages, commit status web-staged)'
+  delivery.agents -> vercel 'Agent promote: promote-web.sh promotes the dev-proven commit\'s web-staged build (vercel promote)'
   delivery.previewEnv -> vercel 'vercel pull --environment=preview (names and URL hosts only)'
   delivery.collectorRelease -> meatgeek.edge.otelcol 'release collector-v<version>, installed by onboarding (onboard-pi.sh)'
   delivery.apply -> meatgeek 'terraform apply (dev)'
   delivery.deploy -> meatgeek.cloud.api 'publishes the bundle'
   delivery.acceptance -> meatgeek.cloud.api 'live acceptance probes'
   delivery.acceptance -> entra 'app-only token (OIDC)'
-  vercel -> meatgeek.web 'serves production, uploaded by web-deploy-prod.yml when a main merge changes the web'
-  delivery.webAcceptance -> meatgeek.web 'Playwright, production'
+  vercel -> meatgeek.web 'serves production: the staged build Agent promote promoted (WEB_PROMOTION)'
+  delivery.webAcceptance -> meatgeek.web 'Playwright, the staging host serving this commit\'s staged build'
   delivery.webAcceptance -> entra 'signs in as the test user'
   delivery.webAcceptance -> meatgeek.cloud.ingest.iothub 'enrol <sim>-web through DPS (enrol-device.sh), register it with simdevice' {
     technology 'enrol-device.sh (az iot dps, --auth-type login, OIDC); simdevice X.509 over DPS'

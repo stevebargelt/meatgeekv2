@@ -37,6 +37,10 @@ Its settings are in `/etc/meatgeek-pusher/env` (mode `0640`, `root:meatgeek`):
 the DPS ID scope, the device id, the state directory and the controller's URL.
 That file holds no secret, and no connection string.
 
+The controller keeps the Device's last known temperature unit, for its displays, in
+`/var/lib/meatgeek-controller` (mode `0700`, owned by `meatgeek`; its unit's
+`StateDirectory=`, passed to it as `STATE_DIRECTORY`).
+
 The controller and the pusher have `OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318`
 in their units, so their traces go to the collector on the same Pi. The controller's
 metrics go there too, and it reads the device id from `/etc/meatgeek-controller/env`
@@ -176,7 +180,7 @@ The command runs these steps in order:
    leaves the Device offline; a Pi without NetworkManager or without a Wi-Fi
    connection is left alone, and the output says so. It installs and starts
    the Wi-Fi watchdog, which resets a stuck Wi-Fi chip (see "Device offline
-   but its LCD shows temperatures" below).
+   but its displays show temperatures" below).
 4. **Enrol.** It copies both certificates (never a key) back to the laptop and
    enrols the device certificate in DPS with `enrol-device.sh`. It adds the
    telemetry certificate to the device-telemetry app, named by the device id,
@@ -292,9 +296,10 @@ to change that app, as for onboarding. Nothing in DPS or IoT Hub is deleted,
 and running it again changes nothing (`already revoked`). Then release the
 device in the web app. The script does not change who owns it.
 
-**Release keeps the certificate.** Release deletes only the device document and bumps
-the twin's claim generation, so the old claim code never works again and the device
-mints a new one. Its cooks stay in the owner's history. Nothing in DPS, IoT Hub or the
+**Release keeps the certificate.** Release deletes only the device document, bumps
+the twin's desired `claimGeneration` and clears its `claimClaimantHash`. The consumed
+code's hash is kept, so the old claim code never works again, and the device mints a
+new one. Its cooks stay in the owner's history. Nothing in DPS, IoT Hub or the
 telemetry app changes, so its collector keeps sending telemetry. Only revoke removes it.
 
 The onboarding command refuses a revoked device with exit 4:
@@ -398,7 +403,7 @@ On the Pi:
 ```sh
 systemctl status meatgeek-controller meatgeek-pusher meatgeek-otelcol
 journalctl -u meatgeek-pusher -n 100 --no-pager     # registration, twin, publishing
-journalctl -u meatgeek-controller -n 100 --no-pager # sensors, LCD, the local API
+journalctl -u meatgeek-controller -n 100 --no-pager # sensors, displays, the local API
 journalctl -u meatgeek-otelcol -n 100 --no-pager    # the collector: what it sends to Azure Monitor
 curl -s http://localhost:3000/api/robots/MeatGeekBot/commands/get_status   # the controller's local API (sudo apt install curl)
 sudo -u meatgeek meatgeek-pusher claim-code --state-dir /var/lib/meatgeek-pusher
@@ -416,7 +421,7 @@ meatgeek-controller` and the local API above. The pusher reads
 - **The start step times out (exit 5).** The printed log lines say why. The
   usual causes are the Pi having no internet access, or a clock so wrong that
   TLS fails. Run the command again once that is fixed.
-- **Device offline but its LCD shows temperatures.** The controller is
+- **Device offline but its displays show temperatures.** The controller is
   reading the probes; the Pi has no network, so nothing reaches IoT Hub and
   the app shows no new Reading. First, from the laptop, confirm the hub sees
   it disconnected:
