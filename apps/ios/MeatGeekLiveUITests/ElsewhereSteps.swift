@@ -56,7 +56,7 @@ final class ElsewhereSteps {
             try api.putTargets(cookID, smokerTarget: target, cuts: [
                 Self.cut(name: "Brisket", milestones: [Self.milestone(Value.wrapID, 300, "Wrap", smokerTarget: 275)]),
             ])
-            try waitLabel(app.staticTexts[ID.cookCut(1)], "Food Port 1: Brisket · beef", "the Cut")
+            try waitLabel(app.staticTexts[ID.cookCut(1)], "Food Port 1: Brisket · beef", "the Cut", bound: LiveBound.pushedRead)
             try waitLabel(app.staticTexts[ID.cookMilestone(Value.wrapID)], "300 °F · Wrap · smoker 275 °F", "its Milestone")
         }
         try sub("5.1c. the Cut renamed, with a Milestone added, through the API shows") {
@@ -66,7 +66,9 @@ final class ElsewhereSteps {
                     Self.milestone(Value.restID, 305, "Rest"),
                 ]),
             ])
-            try waitLabel(app.staticTexts[ID.cookCut(1)], "Food Port 1: Pork butt · beef", "the renamed Cut")
+            try waitLabel(
+                app.staticTexts[ID.cookCut(1)], "Food Port 1: Pork butt · beef", "the renamed Cut", bound: LiveBound.pushedRead
+            )
             try waitLabel(app.staticTexts[ID.cookMilestone(Value.restID)], "305 °F · Rest", "the added Milestone")
             try waitLabel(app.staticTexts[ID.cookMilestone(Value.wrapID)], "300 °F · Wrap · smoker 275 °F", "the kept Milestone")
         }
@@ -89,7 +91,10 @@ final class ElsewhereSteps {
             guard cook["smokerTarget"] as? Double == Value.apiAckTarget else {
                 throw LiveFailure("the API's acknowledge answered smokerTarget \(String(describing: cook["smokerTarget"] ?? "none"))")
             }
-            try waitLabel(app.staticTexts[ID.cookMilestoneState(Value.apiAckID)], "Acknowledged", "the Milestone's state")
+            try waitLabel(
+                app.staticTexts[ID.cookMilestoneState(Value.apiAckID)], "Acknowledged", "the Milestone's state",
+                bound: LiveBound.pushedRead
+            )
             try waitSmokerTarget(Value.apiAckTarget)
         }
         Live.screenshot(app, "2-elsewhere-2-acknowledged")
@@ -121,7 +126,10 @@ final class ElsewhereSteps {
                 throw LiveFailure("the API's save answered smokerTarget \(String(describing: saved["smokerTarget"] ?? "none"))")
             }
             // The rename on screen: the screen has read the Cook after the save.
-            try waitLabel(app.staticTexts[ID.cookCut(1)], "Food Port 1: Pork shoulder · beef", "the renamed Cut")
+            try waitLabel(
+                app.staticTexts[ID.cookCut(1)], "Food Port 1: Pork shoulder · beef", "the renamed Cut",
+                bound: LiveBound.pushedRead
+            )
             let shown = Live.label(app.staticTexts[ID.cookSmokerTarget])
             guard let shown, Self.smokerTargetLabels(Value.appAckTarget).contains(shown) else {
                 throw LiveFailure(

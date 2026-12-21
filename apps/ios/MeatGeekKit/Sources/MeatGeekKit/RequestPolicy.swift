@@ -24,7 +24,8 @@ import OpenAPIURLSession
 public enum RequestPolicy {
     /// Each attempt's time limit: a dev cold start (about 10 s) fits, and a
     /// dropped first attempt plus the answer to the second fits inside the
-    /// live proof's 30 s wait for a screen (`LiveBound.app`).
+    /// live proof's 30 s wait for a screen (`LiveBound.app`). A screen read
+    /// that can wait behind another in flight is given two (`LiveBound.pushedRead`).
     public static let timeLimit: Duration = .seconds(15)
     /// How many more times a request that is safe to repeat is sent.
     public static let retriesWhenSafe = 1
