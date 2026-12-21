@@ -681,8 +681,10 @@ final class LiveOfflineTests: XCTestCase {
             "POST /negotiate sent 6.8 s ago, token after 0.0 s, no answer",
             "GET /cooks/c1 sent 0.4 s ago, token after 0.0 s, no answer",
             "POST /negotiate sent 2.0 s ago, no access token yet",
+            "GET /devices sent 5.0 s ago, token after 0.0 s, no answer",
+            "GET /users/me sent 9.0 s ago, no access token yet",
         ].joined(separator: "\n")
-        XCTAssertEqual(Unanswered.requests(in: waiting), ["GET /cooks/c1/chart", "POST /negotiate"])
+        XCTAssertEqual(Unanswered.requests(in: waiting), ["GET /cooks/c1/chart", "POST /negotiate", "GET /devices"])
         XCTAssertEqual(Unanswered.requests(in: nil), [])
         XCTAssertEqual(
             Unanswered.adding(["POST /negotiate", "GET /cooks/c1"], to: ["POST /negotiate"]),
@@ -701,6 +703,19 @@ final class LiveOfflineTests: XCTestCase {
                 + "150 °F: a pull to refresh did not show it either, and the app's requests got no answer meanwhile "
                 + "(GET /cooks/c1/chart; POST /negotiate), so the API did not answer, not the rollup's lag; "
                 + "waited 89 s more, 9 pull(s) to refresh"
+        )
+    }
+
+    /// #1036 (review): a negotiate with no answer says nothing of the chart
+    /// reads, which may have been answered without the burst: the rollup is
+    /// still blamed, and the unanswered request is listed.
+    func testStep6dStillBlamesTheRollupWhenOnlyANonChartRequestGotNoAnswer() {
+        XCTAssertEqual(
+            Proof.rollupMissed(shown: "221 °F", waited: 89, refreshes: 9, unanswered: ["POST /negotiate"]),
+            "6d. back from the background, the chart's lowest Smoker stayed 221 °F for 30 s, not the burst's "
+                + "150 °F: a pull to refresh did not show it either, so the stored chart did not hold the burst "
+                + "150 s after it was sent (the rollup's lag, not the app); waited 89 s more, 9 pull(s) to refresh; "
+                + "the app's other requests got no answer meanwhile (POST /negotiate)"
         )
     }
 

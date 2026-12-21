@@ -590,22 +590,25 @@ final class Proof {
     }
 
     /// #960: step 6d's failure, once the pulls to refresh up to `rollupCap`
-    /// did not show the burst. #1036: when the app's requests waited with no
-    /// answer meanwhile (`unanswered`), the API did not answer, and the
-    /// message says so instead of blaming the rollup.
+    /// did not show the burst. #1036: when a chart read (`GET …/chart`)
+    /// waited with no answer meanwhile (`unanswered`), the API did not
+    /// answer, and the message says so instead of blaming the rollup. Other
+    /// requests left unanswered (a negotiate) say nothing of the chart: they
+    /// are listed, and the rollup is still blamed.
     nonisolated static func rollupMissed(
         shown: String, waited: TimeInterval, refreshes: Int, unanswered: [String]
     ) -> String {
         let missed = "6d. back from the background, the chart's lowest Smoker stayed \(shown) for \(Int(LiveBound.app)) s, "
             + "not the burst's \(degrees(BackgroundHandshake.burstSmoker)) °F: a pull to refresh did not show it either"
         let waitedFor = "waited \(Int(waited.rounded())) s more, \(refreshes) pull(s) to refresh"
-        guard unanswered.isEmpty else {
-            return missed + ", and the app's requests got no answer meanwhile ("
-                + unanswered.joined(separator: "; ")
-                + "), so the API did not answer, not the rollup's lag; " + waitedFor
+        let listed = "(" + unanswered.joined(separator: "; ") + ")"
+        if unanswered.contains(where: { $0.hasPrefix("GET ") && $0.hasSuffix("/chart") }) {
+            return missed + ", and the app's requests got no answer meanwhile " + listed
+                + ", so the API did not answer, not the rollup's lag; " + waitedFor
         }
+        let others = unanswered.isEmpty ? "" : "; the app's other requests got no answer meanwhile " + listed
         return missed + ", so the stored chart did not hold the burst \(Int(LiveBound.rollupCap)) s after it was sent "
-            + "(the rollup's lag, not the app); " + waitedFor
+            + "(the rollup's lag, not the app); " + waitedFor + others
     }
 
     /// #881 (replaces owner check 293.19): step 5 saw the live badge read
