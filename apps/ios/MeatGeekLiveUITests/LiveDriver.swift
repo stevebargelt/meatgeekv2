@@ -102,12 +102,22 @@ enum LiveBound {
     /// apart (40 s), then one `cook_changed` push. Measured 4.2 s (the second
     /// Reading reached it).
     static let milestoneReached: TimeInterval = 180
+    /// #1036: the live proof's steps 5.1–5.3, from a call through the API
+    /// (its answer) to the open cook screen first reading what it set: one
+    /// `cook_changed` push, then the screen's `GET /cooks/{cookId}`. The
+    /// screen reads one at a time (`reReadAfterPush`), and a Reading pushed
+    /// every 2 s starts one, so the read after the push can wait behind one
+    /// in flight. Each read is at worst MeatGeekKit's `RequestPolicy` (15 s ×
+    /// 2 attempts): 60 s for two, 5 s for the push. Run 50658371711 failed 5.3c
+    /// at 30 s on a read "sent 30.3 s ago, no answer".
+    static let pushedRead: TimeInterval = 65
     /// #882: the live proof's steps 5.2 and 5.3, from saving a Milestone
     /// below Food Port 1 through the API to the cook screen showing it
     /// Reached. The steady sender's next two Readings (2 s apart) reach it,
     /// then one `cook_changed` push (`milestoneReached` measured 4.2 s for
-    /// the same path); 30 s more is a cold Function App and IoT Hub's route.
-    static let reachedElsewhere: TimeInterval = 45
+    /// the same path) and the screen's read, which, as for `pushedRead`, can
+    /// wait behind one in flight (#1036).
+    static let reachedElsewhere: TimeInterval = 70
     /// From Reached to Acknowledged: the rest of the runner's Readings (at
     /// most 40 s), its 30 s for the last one to land, the acknowledge through
     /// the API and one `cook_changed` push. Measured 69.6 s.

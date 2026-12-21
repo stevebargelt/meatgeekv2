@@ -671,6 +671,100 @@ export function livePanelGaveUp(state: string | null, badge: string | null): boo
 export const LAST_READING_TEXT =
   /^(Live|Online|Offline) · last Reading (\d+ s|\d+ min \d+ s|\d+ h \d+ min) ago$/;
 
+export interface WaitForDeviceRowStateOptions {
+  /** The row's state text; throws while the row is not on the page. */
+  readonly readRow: () => Promise<string>;
+  /** Load the devices page again: a fresh GET /devices. */
+  readonly reload: () => Promise<void>;
+  readonly sleep: (ms: number) => Promise<void>;
+  readonly now: () => number;
+}
+
+const ROW_STATE_POLL_MS = 1_000;
+/** GET /devices gives a twin read 3 s; the API's own twin call gives up at 10 s. */
+const ROW_STATE_RELOAD_MS = 10_000;
+/** IoT Hub's twin reads have hung for up to about a minute at a time on dev (#1085). */
+const ROW_STATE_TIMEOUT_MS = 90_000;
+
+/**
+ * #297, #1085: read the devices page's row for the proof's device every 1 s,
+ * for at most 90 s, until it says its state and its latest Reading's age
+ * ({@link LAST_READING_TEXT}). The page reads GET /devices once and never
+ * polls, and "Status unknown" means that read could not get the IoT Hub twin
+ * (it hung past the API's 3 s), so while the row says it the page is loaded
+ * again, as a User would, at most every 10 s. Other text ("no Readings yet")
+ * is not reloaded away: it fails at the cap, naming what the row said last.
+ */
+export async function waitForDeviceRowState(
+  options: WaitForDeviceRowStateOptions
+): Promise<{ text: string; reloads: number }> {
+  let loadedAt = options.now();
+  let reloads = 0;
+  type Look = { readonly known: boolean; readonly said: string };
+  const look = async (): Promise<Look> => {
+    let text: string;
+    try {
+      text = (await options.readRow()).trim();
+    } catch (error) {
+      return {
+        known: false,
+        said: `failed: ${error instanceof Error ? error.message : String(error)}`,
+      };
+    }
+    if (LAST_READING_TEXT.test(text)) return { known: true, said: text };
+    if (text.startsWith('Status unknown') && options.now() - loadedAt >= ROW_STATE_RELOAD_MS) {
+      await options.reload();
+      reloads += 1;
+      loadedAt = options.now();
+    }
+    return { known: false, said: `"${text}"` };
+  };
+  const found = await poll<Look>({
+    awaiting: "the device's row did not say its state and latest Reading",
+    look,
+    done: result => result.known,
+    capMs: ROW_STATE_TIMEOUT_MS,
+    paceMs: ROW_STATE_POLL_MS,
+    render: last => `(${reloads} reloads; the last ${last.said})`,
+    clock: options,
+  });
+  return { text: found.said, reloads };
+}
+
+/** #1085: how long step 4 goes on running twin syncs that fail. */
+const TWIN_SYNC_CAP_MS = 180_000;
+/** #1085: the wait between a failed twin sync and the next. */
+const TWIN_SYNC_PACE_MS = 10_000;
+
+/**
+ * #1085: step 4's twin sync, run again while it fails, for at most 3 min.
+ * IoT Hub has left a sync's MQTT subscribe hanging until simdevice's own 60 s
+ * limit (`subscribe to twin topics: context canceled`); a fresh connection is
+ * the cure, so a failed sync is followed, 10 s later, by another. `sync` runs
+ * one sync and resolves with its exit code and the line that says why it
+ * ended. Throws at the cap, naming the attempts and the last failure.
+ */
+export async function syncTwinUntilDone(options: {
+  readonly sync: () => Promise<{ readonly code: number | null; readonly said: string }>;
+  readonly sleep: (ms: number) => Promise<void>;
+  readonly now: () => number;
+}): Promise<{ attempts: number }> {
+  let attempts = 0;
+  await poll({
+    awaiting: 'the twin sync did not exit 0',
+    look: async () => {
+      attempts += 1;
+      return options.sync();
+    },
+    done: exit => exit.code === 0,
+    capMs: TWIN_SYNC_CAP_MS,
+    paceMs: TWIN_SYNC_PACE_MS,
+    render: exit => `(${attempts} attempts; the last: ${exit.said})`,
+    clock: options,
+  });
+  return { attempts };
+}
+
 /** How far the device's clock may be behind the runner's (the API proof's CLOCK_SKEW_MS). */
 export const LAST_HEARD_SKEW_MS = 5 * 60_000;
 

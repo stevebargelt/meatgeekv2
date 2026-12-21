@@ -29,6 +29,44 @@ final class LiveOfflineTests: XCTestCase {
         )
     }
 
+    /// #1036: a stop that got no answer is tapped again, up to three more
+    /// times; any other stop problem fails the step at once.
+    func testStopCookIsTappedAgainOnlyAfterNoAnswer() {
+        // Run 50469927636's problem, word for word.
+        let noAnswer = "Stopping the cook got no answer. It may have stopped: tap Stop cook again to check, "
+            + "which is safe either way. (Attempt 1: no answer from the API. Attempt 2: no answer from the API.)"
+        XCTAssertTrue(StopAgain.tapAgain(after: noAnswer, tapsAgainSoFar: 0))
+        XCTAssertTrue(StopAgain.tapAgain(after: noAnswer, tapsAgainSoFar: 2))
+        XCTAssertFalse(StopAgain.tapAgain(after: noAnswer, tapsAgainSoFar: 3), "the fourth no-answer fails the step")
+        XCTAssertFalse(StopAgain.tapAgain(after: "This cook was not found", tapsAgainSoFar: 0))
+        XCTAssertFalse(
+            StopAgain.tapAgain(after: "The cook was stopped, but the device was not told. Retry to tell the device.", tapsAgainSoFar: 0)
+        )
+        XCTAssertFalse(StopAgain.tapAgain(after: nil, tapsAgainSoFar: 0), "an unread problem fails the step")
+    }
+
+    /// #1036: a claim that got no answer is tapped again, up to two more
+    /// times; any other claim problem fails the step at once.
+    func testClaimIsTappedAgainOnlyAfterNoAnswer() {
+        // Run 49851032389's problem, word for word.
+        let noAnswer = "The MeatGeek API did not answer within 15 seconds. Try again."
+        XCTAssertTrue(ClaimAgain.tapAgain(after: noAnswer, tapsAgainSoFar: 0))
+        XCTAssertTrue(ClaimAgain.tapAgain(after: noAnswer, tapsAgainSoFar: 1))
+        XCTAssertFalse(ClaimAgain.tapAgain(after: noAnswer, tapsAgainSoFar: 2), "the third no-answer fails the step")
+        XCTAssertFalse(
+            ClaimAgain.tapAgain(
+                after: "That code doesn't match this device, or it has expired or been used. "
+                    + "Run the setup command on the device again to get a fresh code.",
+                tapsAgainSoFar: 0
+            ),
+            "a refused code is spent: tapping again cannot claim"
+        )
+        XCTAssertFalse(ClaimAgain.tapAgain(after: "The device service is busy — try again.", tapsAgainSoFar: 0))
+        XCTAssertFalse(ClaimAgain.tapAgain(after: nil, tapsAgainSoFar: 0), "an unread problem fails the step")
+        // Each tap's wait outlasts the app's two 15 s attempts.
+        XCTAssertGreaterThan(ClaimAgain.bound, 30)
+    }
+
     func testTOTPMatchesTheRFC6238Vectors() {
         let vectors: [(TimeInterval, String)] = [
             (59, "94287082"), (1_111_111_109, "07081804"), (1_234_567_890, "89005924"), (20_000_000_000, "65353130"),

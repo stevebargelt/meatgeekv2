@@ -22,12 +22,13 @@ import {
   heardSince,
   isRetryWarning,
   LAST_HEARD_SKEW_MS,
-  LAST_READING_TEXT,
   lastReadingAgeMs,
   PROOF_LIVE_WINDOW_MS,
   PROOF_READING_INTERVAL_S,
   readLiveEnv,
+  syncTwinUntilDone,
   waitForBuild,
+  waitForDeviceRowState,
   waitForPanelLeftLive,
   waitForStoredDip,
   type LiveEnv,
@@ -297,15 +298,25 @@ test('live: sign in with TOTP, claim the device, start a cook, see a pushed read
     await test.step('4. claim the web device with its code, and set its reading interval to 10 s', async () => {
       // A full twin sync: a device released since its last sync (step 3, or
       // an earlier run's end) sees the new claim generation and mints a code.
+      // IoT Hub has left a sync's subscribe hanging for its whole 60 s, so a
+      // failed sync is run again, for up to 3 min (#1085).
       syncedFrom = Date.now();
-      const sync = startSimDevice(
-        env.simdeviceBin,
-        ['--twin', '--count', '0', '--timeout', TWIN_SYNC_TIMEOUT],
-        simEnv
-      );
-      sim = sync;
-      const synced = await sync.exit;
-      expect(synced.code, `the twin sync failed: ${simError(synced).message}`).toBe(0);
+      const { attempts } = await syncTwinUntilDone({
+        sync: async () => {
+          const sync = startSimDevice(
+            env.simdeviceBin,
+            ['--twin', '--count', '0', '--timeout', TWIN_SYNC_TIMEOUT],
+            simEnv
+          );
+          sim = sync;
+          const synced = await sync.exit;
+          if (synced.code !== 0) log(`The twin sync failed: ${simError(synced).message}`);
+          return { code: synced.code, said: simError(synced).message };
+        },
+        sleep: ms => new Promise(resolve => setTimeout(resolve, ms)),
+        now: () => Date.now(),
+      });
+      log(`METRIC web-twin-sync-attempts ${attempts}`);
 
       // A secret until used: never logged, never in an expect's message.
       const read = await readClaimCode(env.simdeviceBin, env.simdevice.stateDir);
@@ -662,15 +673,25 @@ test('live: sign in with TOTP, claim the device, start a cook, see a pushed read
       // its latest Reading. The device sent Readings in steps 6 and 9, so the row
       // must say Live, Online or Offline with a Reading since step 4 began,
       // not an earlier run's Reading, "no Readings yet" or "Status unknown"
-      // (the twin could not be read).
+      // (the twin could not be read). The page reads GET /devices once, so a
+      // "Status unknown" from a twin read that hung is loaded again (#1085).
       await openDevicesPage(page);
       const status = row.getByTestId('device-connection');
-      await expect(
-        status,
-        `${env.deviceId}'s row did not say its state and latest Reading within ${APP_TIMEOUT_S} s`
-      ).toHaveText(LAST_READING_TEXT, { timeout: APP_TIMEOUT_MS });
-      const text = (await status.textContent()) ?? '';
+      const { text, reloads } = await waitForDeviceRowState({
+        readRow: async () => (await status.textContent({ timeout: 1_000 })) ?? '',
+        reload: async () => {
+          log(`${env.deviceId}'s row says Status unknown; loading the devices page again`);
+          await page.reload();
+        },
+        sleep: ms => new Promise(resolve => setTimeout(resolve, ms)),
+        now: () => Date.now(),
+      }).catch((error: unknown) => {
+        throw new Error(
+          `${env.deviceId}: ${error instanceof Error ? error.message : String(error)}`
+        );
+      });
       const readAt = Date.now();
+      log(`METRIC web-devices-status-unknown-reloads ${reloads}`);
       log(`The devices page says ${env.deviceId} is: ${text}`);
       const age = lastReadingAgeMs(text) as number;
       expect(
