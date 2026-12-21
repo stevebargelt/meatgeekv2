@@ -28,12 +28,20 @@ function staticNumber(text: string, name: string, pattern = String.raw`([0-9.]+)
   return Number(match[1]);
 }
 
-/** One `try sub("<name>…") { … }` block of ElsewhereSteps: its name and its text up to the next. */
+/**
+ * One `try sub("<name>…") { … }` block of ElsewhereSteps: its name and its
+ * text up to the next. The last one ends at `// MARK: Helpers`, so the
+ * helpers' own calls and waits (`addMilestone`, `waitLabel`) never count as
+ * the last sub-step's.
+ */
 function subSteps(text: string): { name: string; text: string }[] {
-  const starts = [...text.matchAll(/try sub\("([0-9.a-z]+)\./g)];
+  const helpers = text.indexOf('// MARK: Helpers');
+  if (helpers < 0) throw new Error('no // MARK: Helpers in ElsewhereSteps.swift');
+  const steps = text.slice(0, helpers);
+  const starts = [...steps.matchAll(/try sub\("([0-9.a-z]+)\./g)];
   return starts.map((start, i) => ({
     name: start[1],
-    text: text.slice(start.index, i + 1 < starts.length ? starts[i + 1].index : undefined),
+    text: steps.slice(start.index, i + 1 < starts.length ? starts[i + 1].index : undefined),
   }));
 }
 
@@ -68,8 +76,10 @@ describe('the live iOS proof waits out two of the screen’s reads after a call 
   });
 
   it('LiveBound.reachedElsewhere covers the same two reads and the Readings that reach the Milestone', () => {
+    /** The steady sender's next two Readings, 2 s apart, reach the Milestone. */
+    const twoReadings = 2 * 2;
     expect(staticNumber(driver, 'reachedElsewhere')).toBeGreaterThanOrEqual(
-      staticNumber(driver, 'pushedRead') + 4
+      staticNumber(driver, 'pushedRead') + twoReadings
     );
   });
 
