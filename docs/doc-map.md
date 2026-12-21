@@ -33,7 +33,7 @@ The docs that describe the running system, each with the source it must agree wi
   (`api.<METHOD>('<path>')`) or iOS (`api.<operationId>(`) client calls is not named on that
   client's edges to the API.
   Check by hand what it does not: relationships, resources, figures.
-- **Last verified:** 2026-12-10, changed in #867 (Sentry and its edge from the iOS app; the iOS app's OpenTelemetry Swift and Sentry Cocoa versions; the Delivery pipeline checked against every workflow: `ci`'s jobs and iOS targets, the apply's destroy guard, and the web and prod deploys, dev-apply watch, mutation testing, architecture site, collector release, HAT and case, and agent runner drawn)
+- **Last verified:** 2026-12-21 (weekly pass), changed in #1091 (web production by promotion: staging in Deploy Web Production, Agent promote, web acceptance on the staging host; the agent runner as Kit callers, `agent-checks.yml` gone; apply's environment; the workbook's Device Quiet; the test-repeat edge; the controller's temperature unit; the app-publish identity's metrics reader). Not yet drawn: the clients' no-answer request policy (#1037, #1043), `libs/live-proofs`, `agent-fix.yml`.
 
 ## Observability
 
@@ -56,9 +56,10 @@ The docs that describe the running system, each with the source it must agree wi
   doc's `###` headings.
   planned: every span name the API starts and every `context.warn` / `context.error` message prefix under
   `apps/api/src/functions/**` appears in this doc (a script beside `tools/lint-baseline`, run by the
-  `no-real-time-guard` job). Two passes in a row found an emitted name the doc lacked (#777 the `claimDevice`
-  span; #824 the `connection lookup failed` warning).
-- **Last verified:** 2026-12-07 (weekly pass), changed in #824 (GET /devices/{id} twin row, IoT Hub connection panel, the #806 lookup warning)
+  `no-real-time-guard` job). Three passes in a row found an emitted name the doc lacked (#777 the `claimDevice`
+  span; #824 the `connection lookup failed` warning; 2026-12-21 every other API warning and error, now in the
+  "Failure log lines" table).
+- **Last verified:** 2026-12-21 (weekly pass), changed in #1091 (the API's failure log lines; the pusher's twin-applied line quoted in full; the controller's resource attributes)
 
 ## Device runbook
 
@@ -76,7 +77,7 @@ The docs that describe the running system, each with the source it must agree wi
   `apps/api/src/functions/devices/**`
 - **Enforced by:** none yet. The deploy scripts' Go tests (`onboard_test.go`,
   `scripts_test.go`) prove the scripts, not the doc.
-- **Last verified:** 2026-12-07 (weekly pass), clean
+- **Last verified:** 2026-12-21 (weekly pass), changed in #1091 (release also clears `claimClaimantHash`; the controller's state directory; displays, not only the LCD)
 
 ## Not yet mapped
 
