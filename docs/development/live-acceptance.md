@@ -1343,7 +1343,13 @@ at the end, so every run starts with the device unclaimed:
     `Online · …` or `Offline · …`, and that Reading must be no earlier than
     when step 4's twin sync began, less 5 min of clock skew: an earlier run's
     Reading fails the step, as do `… · no Readings yet` and `Status unknown`
-    (the API could not read the twin). The step logs the text it saw.
+    (the API could not read the twin). The page reads `GET /devices` once and
+    never polls, and IoT Hub's twin reads have hung for about 20 s at a time on
+    dev (#1085), so while the row says `Status unknown` the step loads the page
+    again, at most every 10 s, as a User would (`waitForDeviceRowState` in
+    `helpers.ts`); after 90 s the step fails, naming the reloads and the row's
+    last text. It logs the text it saw and
+    `METRIC web-devices-status-unknown-reloads <n>`.
 12. **Release** through the UI: **Release** on the device's row, then **Yes,
     release** on its confirm step. `DELETE /devices/{id}` must answer `204` and
     the row leave the list.
