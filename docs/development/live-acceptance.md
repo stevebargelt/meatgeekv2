@@ -1263,7 +1263,11 @@ at the end, so every run starts with the device unclaimed:
 4. **Claim.** `simdevice --twin --count 0 --timeout 60s` in DPS mode (the
    Device driver's `startSimDevice`, #953) does a full
    twin sync, so a device released since its last sync sees the new claim
-   generation and mints a fresh code. `readClaimCode` (that is,
+   generation and mints a fresh code. IoT Hub has left a sync's subscribe
+   hanging for its whole 60 s (`subscribe to twin topics: context canceled`,
+   #1085), so a failed sync is run again 10 s later, for up to 3 min
+   (`syncTwinUntilDone` in `helpers.ts`); the step logs each failure and
+   `METRIC web-twin-sync-attempts <n>`. `readClaimCode` (that is,
    `simdevice claim-code --state-dir $ACCEPTANCE_WEB_STATE_DIR`) must then
    report `unclaimed` with a code; `claimed` means another user holds the device, and the step says so.
    The proof opens `/devices/claim?deviceId=<id>`, checks the id is
@@ -1343,7 +1347,13 @@ at the end, so every run starts with the device unclaimed:
     `Online · …` or `Offline · …`, and that Reading must be no earlier than
     when step 4's twin sync began, less 5 min of clock skew: an earlier run's
     Reading fails the step, as do `… · no Readings yet` and `Status unknown`
-    (the API could not read the twin). The step logs the text it saw.
+    (the API could not read the twin). The page reads `GET /devices` once and
+    never polls, and IoT Hub's twin reads have hung for up to about a minute at a
+    time on dev (#1085), so while the row says `Status unknown` the step loads the page
+    again, at most every 10 s, as a User would (`waitForDeviceRowState` in
+    `helpers.ts`); after 90 s the step fails, naming the reloads and the row's
+    last text. It logs the text it saw and
+    `METRIC web-devices-status-unknown-reloads <n>`.
 12. **Release** through the UI: **Release** on the device's row, then **Yes,
     release** on its confirm step. `DELETE /devices/{id}` must answer `204` and
     the row leave the list.

@@ -19,6 +19,8 @@ import {
   smokerText,
   storedChartHoldsSmoker,
   waitForStoredDip,
+  syncTwinUntilDone,
+  waitForDeviceRowState,
   waitForPanelLeftLive,
   PROOF_READING_INTERVAL_S,
   PROOF_LIVE_WINDOW_MS,
@@ -943,6 +945,151 @@ describe('the dropped connection (#878)', () => {
         '(120 reads; the last failed: Target page, context or browser has been closed)'
       );
     });
+  });
+});
+
+describe('waitForDeviceRowState (#1085: step 11 reloads past a twin read that hung)', () => {
+  function clock() {
+    let t = 0;
+    return {
+      now: () => t,
+      sleep: async (ms: number) => {
+        t += ms;
+      },
+    };
+  }
+  const known = 'Offline · last Reading 53 s ago';
+  const unknown = 'Status unknown · last Reading 53 s ago';
+
+  it('takes the first read that states the state and the Reading age, with no reload', async () => {
+    const reloads: number[] = [];
+    const result = await waitForDeviceRowState({
+      ...clock(),
+      readRow: async () => known,
+      reload: async () => {
+        reloads.push(1);
+      },
+    });
+    expect(result).toEqual({ text: known, reloads: 0 });
+    expect(reloads).toEqual([]);
+  });
+
+  it('reloads the page while the row says Status unknown, at most every 10 s, until the state shows', async () => {
+    const c = clock();
+    const reloadedAt: number[] = [];
+    let loads = 0;
+    const result = await waitForDeviceRowState({
+      ...c,
+      // The page does not poll: a load's text holds until the next load.
+      readRow: async () => (loads < 2 ? unknown : known),
+      reload: async () => {
+        reloadedAt.push(c.now());
+        loads += 1;
+      },
+    });
+    expect(reloadedAt).toEqual([10_000, 20_000]);
+    expect(result).toEqual({ text: known, reloads: 2 });
+  });
+
+  it('waits, without reloading, while the row is not on the page yet', async () => {
+    const c = clock();
+    let reads = 0;
+    const result = await waitForDeviceRowState({
+      ...c,
+      readRow: async () => {
+        reads += 1;
+        if (reads < 4) throw new Error('locator.textContent: Timeout 1000ms exceeded');
+        return known;
+      },
+      reload: async () => {
+        throw new Error('no reload expected');
+      },
+    });
+    expect(result).toEqual({ text: known, reloads: 0 });
+    expect(c.now()).toBe(3_000);
+  });
+
+  it('does not reload for "no Readings yet": it is not a failed twin read', async () => {
+    let reloads = 0;
+    await expect(
+      waitForDeviceRowState({
+        ...clock(),
+        readRow: async () => 'Online · no Readings yet',
+        reload: async () => {
+          reloads += 1;
+        },
+      })
+    ).rejects.toThrow('the last "Online · no Readings yet"');
+    expect(reloads).toBe(0);
+  });
+
+  it('fails after 90 s of Status unknown, naming the reloads and what the row said last', async () => {
+    const c = clock();
+    await expect(
+      waitForDeviceRowState({
+        ...c,
+        readRow: async () => unknown,
+        reload: async () => undefined,
+      })
+    ).rejects.toThrow(
+      "the device's row did not say its state and latest Reading: not done within the 90 s cap; " +
+        `last saw (8 reloads; the last "${unknown}")`
+    );
+    expect(c.now()).toBe(90_000);
+  });
+});
+
+describe('syncTwinUntilDone (#1085: step 4 runs a failed twin sync again)', () => {
+  const hung = { code: 1, said: 'simdevice exited 1: subscribe to twin topics: context canceled' };
+
+  it('runs one sync when it exits 0', async () => {
+    let t = 0;
+    const result = await syncTwinUntilDone({
+      sync: async () => ({ code: 0, said: 'simdevice exited 0' }),
+      now: () => t,
+      sleep: async ms => {
+        t += ms;
+      },
+    });
+    expect(result).toEqual({ attempts: 1 });
+    expect(t).toBe(0);
+  });
+
+  it('runs the sync again, 10 s after one fails, until one exits 0', async () => {
+    let t = 0;
+    const startedAt: number[] = [];
+    const result = await syncTwinUntilDone({
+      sync: async () => {
+        startedAt.push(t);
+        t += 60_000; // each failed sync ran for simdevice's whole 60 s
+        return startedAt.length < 3 ? hung : { code: 0, said: 'simdevice exited 0' };
+      },
+      now: () => t,
+      sleep: async ms => {
+        t += ms;
+      },
+    });
+    expect(result).toEqual({ attempts: 3 });
+    expect(startedAt).toEqual([0, 70_000, 140_000]);
+  });
+
+  it('fails at the 3 min cap, naming the attempts and the last failure', async () => {
+    let t = 0;
+    await expect(
+      syncTwinUntilDone({
+        sync: async () => {
+          t += 60_000;
+          return hung;
+        },
+        now: () => t,
+        sleep: async ms => {
+          t += ms;
+        },
+      })
+    ).rejects.toThrow(
+      'the twin sync did not exit 0: not done within the 180 s cap; last saw ' +
+        `(3 attempts; the last: ${hung.said})`
+    );
   });
 });
 
