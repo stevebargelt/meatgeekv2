@@ -683,7 +683,7 @@ export interface WaitForDeviceRowStateOptions {
 const ROW_STATE_POLL_MS = 1_000;
 /** GET /devices gives a twin read 3 s; the API's own twin call gives up at 10 s. */
 const ROW_STATE_RELOAD_MS = 10_000;
-/** IoT Hub's twin reads have hung for about 20 s at a time on dev (#1085). */
+/** IoT Hub's twin reads have hung for up to about a minute at a time on dev (#1085). */
 const ROW_STATE_TIMEOUT_MS = 90_000;
 
 /**
@@ -729,6 +729,40 @@ export async function waitForDeviceRowState(
     clock: options,
   });
   return { text: found.said, reloads };
+}
+
+/** #1085: how long step 4 goes on running twin syncs that fail. */
+const TWIN_SYNC_CAP_MS = 180_000;
+/** #1085: the wait between a failed twin sync and the next. */
+const TWIN_SYNC_PACE_MS = 10_000;
+
+/**
+ * #1085: step 4's twin sync, run again while it fails, for at most 3 min.
+ * IoT Hub has left a sync's MQTT subscribe hanging until simdevice's own 60 s
+ * limit (`subscribe to twin topics: context canceled`); a fresh connection is
+ * the cure, so a failed sync is followed, 10 s later, by another. `sync` runs
+ * one sync and resolves with its exit code and the line that says why it
+ * ended. Throws at the cap, naming the attempts and the last failure.
+ */
+export async function syncTwinUntilDone(options: {
+  readonly sync: () => Promise<{ readonly code: number | null; readonly said: string }>;
+  readonly sleep: (ms: number) => Promise<void>;
+  readonly now: () => number;
+}): Promise<{ attempts: number }> {
+  let attempts = 0;
+  await poll({
+    awaiting: 'the twin sync did not exit 0',
+    look: async () => {
+      attempts += 1;
+      return options.sync();
+    },
+    done: exit => exit.code === 0,
+    capMs: TWIN_SYNC_CAP_MS,
+    paceMs: TWIN_SYNC_PACE_MS,
+    render: exit => `(${attempts} attempts; the last: ${exit.said})`,
+    clock: options,
+  });
+  return { attempts };
 }
 
 /** How far the device's clock may be behind the runner's (the API proof's CLOCK_SKEW_MS). */

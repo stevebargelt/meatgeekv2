@@ -26,6 +26,7 @@ import {
   PROOF_LIVE_WINDOW_MS,
   PROOF_READING_INTERVAL_S,
   readLiveEnv,
+  syncTwinUntilDone,
   waitForBuild,
   waitForDeviceRowState,
   waitForPanelLeftLive,
@@ -297,27 +298,25 @@ test('live: sign in with TOTP, claim the device, start a cook, see a pushed read
     await test.step('4. claim the web device with its code, and set its reading interval to 10 s', async () => {
       // A full twin sync: a device released since its last sync (step 3, or
       // an earlier run's end) sees the new claim generation and mints a code.
+      // IoT Hub has left a sync's subscribe hanging for its whole 60 s, so a
+      // failed sync is run again, for up to 3 min (#1085).
       syncedFrom = Date.now();
-      const twinSync = () => {
-        const sync = startSimDevice(
-          env.simdeviceBin,
-          ['--twin', '--count', '0', '--timeout', TWIN_SYNC_TIMEOUT],
-          simEnv
-        );
-        sim = sync;
-        return sync.exit;
-      };
-      let synced = await twinSync();
-      // #1085: IoT Hub has held the twin subscribe past the 60 s bound
-      // ("subscribe to twin topics: context canceled"), so a failed sync runs
-      // once more; the claim code is read from the state dir after it.
-      const syncRetried = synced.code !== 0;
-      if (syncRetried) {
-        log(`The twin sync failed (${simError(synced).message}); running it once more`);
-        synced = await twinSync();
-      }
-      log(`METRIC web-twin-sync-retries ${syncRetried ? 1 : 0}`);
-      expect(synced.code, `the twin sync failed: ${simError(synced).message}`).toBe(0);
+      const { attempts } = await syncTwinUntilDone({
+        sync: async () => {
+          const sync = startSimDevice(
+            env.simdeviceBin,
+            ['--twin', '--count', '0', '--timeout', TWIN_SYNC_TIMEOUT],
+            simEnv
+          );
+          sim = sync;
+          const synced = await sync.exit;
+          if (synced.code !== 0) log(`The twin sync failed: ${simError(synced).message}`);
+          return { code: synced.code, said: simError(synced).message };
+        },
+        sleep: ms => new Promise(resolve => setTimeout(resolve, ms)),
+        now: () => Date.now(),
+      });
+      log(`METRIC web-twin-sync-attempts ${attempts}`);
 
       // A secret until used: never logged, never in an expect's message.
       const read = await readClaimCode(env.simdeviceBin, env.simdevice.stateDir);

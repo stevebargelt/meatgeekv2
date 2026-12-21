@@ -19,6 +19,7 @@ import {
   smokerText,
   storedChartHoldsSmoker,
   waitForStoredDip,
+  syncTwinUntilDone,
   waitForDeviceRowState,
   waitForPanelLeftLive,
   PROOF_READING_INTERVAL_S,
@@ -1008,7 +1009,7 @@ describe('waitForDeviceRowState (#1085: step 11 reloads past a twin read that hu
     expect(c.now()).toBe(3_000);
   });
 
-  it('does not reload for "no Readings yet" or another run\'s text: it is not a failed twin read', async () => {
+  it('does not reload for "no Readings yet": it is not a failed twin read', async () => {
     let reloads = 0;
     await expect(
       waitForDeviceRowState({
@@ -1035,6 +1036,60 @@ describe('waitForDeviceRowState (#1085: step 11 reloads past a twin read that hu
         `last saw (8 reloads; the last "${unknown}")`
     );
     expect(c.now()).toBe(90_000);
+  });
+});
+
+describe('syncTwinUntilDone (#1085: step 4 runs a failed twin sync again)', () => {
+  const hung = { code: 1, said: 'simdevice exited 1: subscribe to twin topics: context canceled' };
+
+  it('runs one sync when it exits 0', async () => {
+    let t = 0;
+    const result = await syncTwinUntilDone({
+      sync: async () => ({ code: 0, said: 'simdevice exited 0' }),
+      now: () => t,
+      sleep: async ms => {
+        t += ms;
+      },
+    });
+    expect(result).toEqual({ attempts: 1 });
+    expect(t).toBe(0);
+  });
+
+  it('runs the sync again, 10 s after one fails, until one exits 0', async () => {
+    let t = 0;
+    const startedAt: number[] = [];
+    const result = await syncTwinUntilDone({
+      sync: async () => {
+        startedAt.push(t);
+        t += 60_000; // each failed sync ran for simdevice's whole 60 s
+        return startedAt.length < 3 ? hung : { code: 0, said: 'simdevice exited 0' };
+      },
+      now: () => t,
+      sleep: async ms => {
+        t += ms;
+      },
+    });
+    expect(result).toEqual({ attempts: 3 });
+    expect(startedAt).toEqual([0, 70_000, 140_000]);
+  });
+
+  it('fails at the 3 min cap, naming the attempts and the last failure', async () => {
+    let t = 0;
+    await expect(
+      syncTwinUntilDone({
+        sync: async () => {
+          t += 60_000;
+          return hung;
+        },
+        now: () => t,
+        sleep: async ms => {
+          t += ms;
+        },
+      })
+    ).rejects.toThrow(
+      'the twin sync did not exit 0: not done within the 180 s cap; last saw ' +
+        `(3 attempts; the last: ${hung.said})`
+    );
   });
 });
 
