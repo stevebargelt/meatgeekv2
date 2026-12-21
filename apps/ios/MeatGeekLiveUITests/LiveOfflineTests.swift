@@ -668,6 +668,40 @@ final class LiveOfflineTests: XCTestCase {
         )
     }
 
+    /// #1036: run 50265033818 failed 6d blaming the rollup while no request
+    /// reached the API (App Insights: every host stopped at 09:43:22 UTC, the
+    /// next HTTP request 09:50:45; the rollup ran twice a minute). The app's
+    /// requests that waited 5 s or more with no answer are noted, each once.
+    func testStep6dNotesTheRequestsThatGotNoAnswer() {
+        let waiting = [
+            "GET /cooks/c1/chart sent 12.3 s ago, token after 0.0 s, no answer",
+            "POST /negotiate sent 6.8 s ago, token after 0.0 s, no answer",
+            "POST /negotiate sent 6.8 s ago, token after 0.0 s, no answer",
+            "GET /cooks/c1 sent 0.4 s ago, token after 0.0 s, no answer",
+            "POST /negotiate sent 2.0 s ago, no access token yet",
+        ].joined(separator: "\n")
+        XCTAssertEqual(Unanswered.requests(in: waiting), ["GET /cooks/c1/chart", "POST /negotiate"])
+        XCTAssertEqual(Unanswered.requests(in: nil), [])
+        XCTAssertEqual(
+            Unanswered.adding(["POST /negotiate", "GET /cooks/c1"], to: ["POST /negotiate"]),
+            ["POST /negotiate", "GET /cooks/c1"]
+        )
+    }
+
+    /// #1036: with requests that got no answer, 6d's miss says the API did
+    /// not answer, not the rollup's lag.
+    func testStep6dBlamesTheAPINotTheRollupWhenRequestsGotNoAnswer() {
+        XCTAssertEqual(
+            Proof.rollupMissed(
+                shown: "221 °F", waited: 89, refreshes: 9, unanswered: ["GET /cooks/c1/chart", "POST /negotiate"]
+            ),
+            "6d. back from the background, the chart's lowest Smoker stayed 221 °F for 30 s, not the burst's "
+                + "150 °F: a pull to refresh did not show it either, and the app's requests got no answer meanwhile "
+                + "(GET /cooks/c1/chart; POST /negotiate), so the API did not answer, not the rollup's lag; "
+                + "waited 89 s more, 9 pull(s) to refresh"
+        )
+    }
+
     /// #960: the rollup lag goes to the run's summary as a METRIC line.
     func testStep6PrintsTheRollupLag() {
         XCTAssertEqual(
