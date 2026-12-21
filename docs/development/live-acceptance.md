@@ -1263,7 +1263,9 @@ at the end, so every run starts with the device unclaimed:
 4. **Claim.** `simdevice --twin --count 0 --timeout 60s` in DPS mode (the
    Device driver's `startSimDevice`, #953) does a full
    twin sync, so a device released since its last sync sees the new claim
-   generation and mints a fresh code. `readClaimCode` (that is,
+   generation and mints a fresh code. A sync that fails runs once more, since
+   IoT Hub has held the twin subscribe past the 60 s bound (#1085); the step
+   logs `METRIC web-twin-sync-retries <0 or 1>`. `readClaimCode` (that is,
    `simdevice claim-code --state-dir $ACCEPTANCE_WEB_STATE_DIR`) must then
    report `unclaimed` with a code; `claimed` means another user holds the device, and the step says so.
    The proof opens `/devices/claim?deviceId=<id>`, checks the id is

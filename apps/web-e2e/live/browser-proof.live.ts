@@ -298,13 +298,25 @@ test('live: sign in with TOTP, claim the device, start a cook, see a pushed read
       // A full twin sync: a device released since its last sync (step 3, or
       // an earlier run's end) sees the new claim generation and mints a code.
       syncedFrom = Date.now();
-      const sync = startSimDevice(
-        env.simdeviceBin,
-        ['--twin', '--count', '0', '--timeout', TWIN_SYNC_TIMEOUT],
-        simEnv
-      );
-      sim = sync;
-      const synced = await sync.exit;
+      const twinSync = () => {
+        const sync = startSimDevice(
+          env.simdeviceBin,
+          ['--twin', '--count', '0', '--timeout', TWIN_SYNC_TIMEOUT],
+          simEnv
+        );
+        sim = sync;
+        return sync.exit;
+      };
+      let synced = await twinSync();
+      // #1085: IoT Hub has held the twin subscribe past the 60 s bound
+      // ("subscribe to twin topics: context canceled"), so a failed sync runs
+      // once more; the claim code is read from the state dir after it.
+      const syncRetried = synced.code !== 0;
+      if (syncRetried) {
+        log(`The twin sync failed (${simError(synced).message}); running it once more`);
+        synced = await twinSync();
+      }
+      log(`METRIC web-twin-sync-retries ${syncRetried ? 1 : 0}`);
       expect(synced.code, `the twin sync failed: ${simError(synced).message}`).toBe(0);
 
       // A secret until used: never logged, never in an expect's message.
