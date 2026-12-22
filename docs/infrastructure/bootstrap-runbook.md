@@ -967,10 +967,13 @@ built with Go, and writes:
 | `LIVE_PROOF_ENV`             | secret on `live-proof` (created if missing, any branch) | `ACCEPTANCE_USER_UPN`, `ACCEPTANCE_USER_PASSWORD`, `ACCEPTANCE_USER_TOTP_SECRET`, `IOS_DEVICE_KEY_B64` as `KEY=value` lines, on stdin. No value of it is printed. |
 | `LIVE_PROOF_DEVICE_CERT_B64` | variable on `development`                               | The device's certificate (base64 of the PEM), which the live proof's resolve step enrols.                                                                         |
 
-A run that writes only one of the two (a password reset alone, or a create with
-no terminal) writes neither and warns that a reset of both is needed. A reset
-run with no Go on `PATH` (and no `LIVE_PROOF_SIMDEVICE` binary) stops before it
-writes anything.
+A run that writes a new password but no TOTP key (a password reset of a user
+that already has one, or any run with no terminal) still writes the password,
+but leaves `LIVE_PROOF_ENV` and the certificate as they were and warns that a
+reset of both is needed. A run at a terminal that is about to generate a
+password (creating the user, or `RESET_ACCEPTANCE_USER_PASSWORD=1`) with no Go
+on `PATH` (and no `LIVE_PROOF_SIMDEVICE` binary) stops before it writes the
+acceptance user's secrets.
 
 `gh` must be authenticated for this step; it aborts before creating anything
 otherwise, so there is never a user whose password nobody holds.

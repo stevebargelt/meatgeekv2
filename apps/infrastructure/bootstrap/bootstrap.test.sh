@@ -3114,15 +3114,47 @@ if [ "$H82_RC" -eq 0 ] && [ ! -f "$H82/secret.LIVE_PROOF_ENV" ] && ! grep -q '^S
 else bad "#1093: a no-op run must not touch LIVE_PROOF_ENV (rc=${H82_RC}, out: $(cat "$H82/out"))"; fi
 
 # --- fail closed ----------------------------------------------------------------
-# A reset with no way to build simdevice stops before anything is written.
+# A PATH with every command this runner has except go.
+H1093_NOGO="$(mktemp -d)"
+h1093_ifs="$IFS"; IFS=:
+for h1093_d in $PATH; do
+  for h1093_f in "$h1093_d"/*; do
+    h1093_n="${h1093_f##*/}"
+    [ "$h1093_n" != go ] && [ -x "$h1093_f" ] && [ ! -e "$H1093_NOGO/$h1093_n" ] && ln -s "$h1093_f" "$H1093_NOGO/$h1093_n"
+  done
+done
+IFS="$h1093_ifs"
+# A password reset at a terminal with no way to build simdevice stops before
+# anything is written.
 h82_reset
-mkdir -p "$H82/nopath"
-# shellcheck disable=SC2034,SC2123  # read by bootstrap; an empty PATH is the point
-( LIVE_PROOF_SIMDEVICE=""; PATH="$H82/nopath"; RESET_ACCEPTANCE_USER_PASSWORD=1 RESET_ACCEPTANCE_USER_TOTP=1 h82_run; echo "$H82_RC" > "$H82/rc" )
-if [ "$(cat "$H82/rc")" -ne 0 ] && grep -q 'Go is not installed' "$H82/out" \
+H82_TTY=1
+printf '%s' "$H82_NEW_USER" > "$H82/user"
+# shellcheck disable=SC2034,SC2030  # read by bootstrap; the subshell is the point
+( LIVE_PROOF_SIMDEVICE=""; PATH="$H1093_NOGO"; RESET_ACCEPTANCE_USER_PASSWORD=1 RESET_ACCEPTANCE_USER_TOTP=1 h82_run; echo "$H82_RC" > "$H82/rc" )
+if [ "$(cat "$H82/rc")" -ne 0 ] && grep -q 'RESET_ACCEPTANCE_USER_PASSWORD=1 at a terminal .*Go is not installed' "$H82/out" \
    && ! grep -qE '^(AZ |GH secret set)' "$H82/argv.log"; then
-  ok "#1093: a reset with no Go (and no LIVE_PROOF_SIMDEVICE) dies before any az call or secret write"
+  ok "#1093: a password reset at a terminal with no Go (and no LIVE_PROOF_SIMDEVICE) dies before any az call or secret write"
 else bad "#1093: a reset without Go must die first (rc=$(cat "$H82/rc"), argv: $(cat "$H82/argv.log"), out: $(cat "$H82/out"))"; fi
+# Creating the user at a terminal with no Go stops before the password exists.
+h82_reset
+H82_TTY=1
+# shellcheck disable=SC2034,SC2030,SC2031
+( LIVE_PROOF_SIMDEVICE=""; PATH="$H1093_NOGO"; h82_run; echo "$H82_RC" > "$H82/rc" )
+if [ "$(cat "$H82/rc")" -ne 0 ] && grep -q 'creating the acceptance user at a terminal .*Go is not installed' "$H82/out" \
+   && ! grep -q '^GH secret set' "$H82/argv.log" && [ ! -s "$H82/secret-values" ]; then
+  ok "#1093: creating the acceptance user at a terminal with no Go dies before the password is generated or written"
+else bad "#1093: a create at a terminal without Go must die before the password (rc=$(cat "$H82/rc"), out: $(cat "$H82/out"))"; fi
+# With no terminal no TOTP key can be enrolled, so a password reset needs no Go.
+h82_reset
+printf '%s' "$H82_NEW_WEB" > "$H82/web_app"; printf '%s' "$H82_NEW_WEB_SP" > "$H82/web_sp"
+printf '%s' "$H82_NEW_USER" > "$H82/user"
+printf 'ACCEPTANCE_USER_TOTP_SECRET\n' > "$H82/secrets"
+# shellcheck disable=SC2034,SC2031
+( LIVE_PROOF_SIMDEVICE=""; PATH="$H1093_NOGO"; RESET_ACCEPTANCE_USER_PASSWORD=1 h82_run; echo "$H82_RC" > "$H82/rc" )
+if [ "$(cat "$H82/rc")" -eq 0 ] && [ -n "$(h82_secret ACCEPTANCE_USER_PASSWORD)" ] && [ ! -f "$H82/secret.LIVE_PROOF_ENV" ] \
+   && ! grep -q 'Go is not installed' "$H82/out" && grep -q 'LIVE_PROOF_ENV .*was NOT written' "$H82/out"; then
+  ok "#1093: a password reset with no terminal and no Go still resets the password, and warns LIVE_PROOF_ENV was not written"
+else bad "#1093: a TTY-less password reset must not need Go (rc=$(cat "$H82/rc"), out: $(cat "$H82/out"))"; fi
 # simdevice fails: LIVE_PROOF_ENV is not written and the run fails, naming the reset.
 h82_reset
 H82_TTY=1
@@ -3152,6 +3184,50 @@ eval "$gh_h1093_real"; unset -f gh_h1093_orig
 if [ "$H82_RC" -ne 0 ] && [ ! -f "$H82/secret.LIVE_PROOF_ENV" ] && grep -q "could not read the GitHub '${LIVE_PROOF_ENVIRONMENT}' environment" "$H82/out"; then
   ok "#1093: an environment read that fails other than 404 stops the run before LIVE_PROOF_ENV is written"
 else bad "#1093: a failed environment read must die (rc=${H82_RC}, out: $(cat "$H82/out"))"; fi
+# The secret write fails: the run dies naming the reset of both, and that reset
+# then writes everything.
+h82_reset
+H82_TTY=1
+printf 'JBSWY3DPEHPK3PXP\n' > "$H82/stdin"; H82_STDIN="$H82/stdin"
+eval "${gh_h1093_real/gh ()/gh_h1093_orig ()}"
+gh() {
+  case "$*" in
+    "secret set ${LIVE_PROOF_ENV_SECRET} "*) cat > /dev/null; printf 'GH %s\n' "$*" >> "$H82/argv.log"; return 1 ;;
+  esac
+  gh_h1093_orig "$@"
+}
+h82_run
+eval "$gh_h1093_real"; unset -f gh_h1093_orig
+if [ "$H82_RC" -ne 0 ] && [ ! -f "$H82/secret.LIVE_PROOF_ENV" ] \
+   && grep -q "failed to write the GitHub secret ${LIVE_PROOF_ENV_SECRET}.*RESET_ACCEPTANCE_USER_PASSWORD=1 RESET_ACCEPTANCE_USER_TOTP=1" "$H82/out" \
+   && ! grep -q "^GH variable set ${LIVE_PROOF_DEVICE_CERT_VARIABLE}" "$H82/argv.log"; then
+  ok "#1093: a failed LIVE_PROOF_ENV write dies naming the reset of both, before the certificate is published"
+else bad "#1093: a failed LIVE_PROOF_ENV write must die before the certificate (rc=${H82_RC}, out: $(cat "$H82/out"))"; fi
+: > "$H82/argv.log"
+printf 'KRSXG5CTMVRXEZLU\n' > "$H82/stdin"
+RESET_ACCEPTANCE_USER_PASSWORD=1 RESET_ACCEPTANCE_USER_TOTP=1 h82_run
+if [ "$H82_RC" -eq 0 ] && [ "$(h1093_env ACCEPTANCE_USER_TOTP_SECRET)" = "KRSXG5CTMVRXEZLU" ] \
+   && [ "$(h1093_env ACCEPTANCE_USER_PASSWORD)" = "$(h82_secret ACCEPTANCE_USER_PASSWORD)" ] && [ -n "$(h1093_cert)" ]; then
+  ok "#1093: after a failed write, the reset of both writes LIVE_PROOF_ENV and the certificate"
+else bad "#1093: the reset of both must recover a failed write (rc=${H82_RC}, keys: $(h1093_keys), out: $(cat "$H82/out"))"; fi
+# The certificate write fails: the run dies and says the key has no published certificate.
+h82_reset
+H82_TTY=1
+printf 'JBSWY3DPEHPK3PXP\n' > "$H82/stdin"; H82_STDIN="$H82/stdin"
+eval "${gh_h1093_real/gh ()/gh_h1093_orig ()}"
+gh() {
+  case "$*" in
+    "variable set ${LIVE_PROOF_DEVICE_CERT_VARIABLE} "*) return 1 ;;
+  esac
+  gh_h1093_orig "$@"
+}
+h82_run
+eval "$gh_h1093_real"; unset -f gh_h1093_orig
+if [ "$H82_RC" -ne 0 ] && [ -f "$H82/secret.LIVE_PROOF_ENV" ] \
+   && grep -q "failed to set the GitHub variable ${LIVE_PROOF_DEVICE_CERT_VARIABLE}.*certificate is not published.*RESET_ACCEPTANCE_USER_PASSWORD=1 RESET_ACCEPTANCE_USER_TOTP=1" "$H82/out"; then
+  ok "#1093: a failed certificate write dies, saying the new key has no published certificate and naming the reset of both"
+else bad "#1093: a failed certificate write must die (rc=${H82_RC}, out: $(cat "$H82/out"))"; fi
+rm -rf "$H1093_NOGO" "$H1093_BIN_DIR"
 
 
 # ===========================================================================

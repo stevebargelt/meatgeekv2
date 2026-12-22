@@ -2422,6 +2422,7 @@ ensure_acceptance_user() {
 
   if [ -z "$user_id" ]; then
     log "Creating acceptance test user ${upn}"
+    require_live_proof_simdevice "creating the acceptance user"
     pw="$(new_acceptance_password)" || exit 1
     # The secret is written BEFORE the user exists. If the create then fails,
     # the next run (user still absent) generates a new password and overwrites
@@ -2578,15 +2579,17 @@ live_proof_ios_device_id() {
   printf '%s-ios' "$id"
 }
 
-# Whether a run that may write the acceptance user's secrets can also make the
-# device identity: checked before anything is written, so a reset never leaves
-# LIVE_PROOF_ENV behind for want of Go.
+# Whether a run about to generate a password can also make the device identity.
+# A new password at a terminal can be followed by a new TOTP key, and a run
+# holding both writes LIVE_PROOF_ENV, whose device key simdevice makes. Called
+# before the password is generated (<why> names the cause), so a missing Go
+# never costs a password and a browser sign-in. With no terminal no TOTP key is
+# enrolled, LIVE_PROOF_ENV is not written, and Go is not needed.
+#   usage: require_live_proof_simdevice <why>
 require_live_proof_simdevice() {
-  if [ "${RESET_ACCEPTANCE_USER_PASSWORD:-}" != "1" ] && [ "${RESET_ACCEPTANCE_USER_TOTP:-}" != "1" ]; then
-    return 0
-  fi
+  acceptance_totp_interactive || return 0
   [ -n "$LIVE_PROOF_SIMDEVICE" ] || command -v go >/dev/null 2>&1 \
-    || die "a RESET_ACCEPTANCE_USER_* run also writes ${LIVE_PROOF_ENV_SECRET}, whose iOS device key simdevice makes, and Go is not installed to build it. Install Go (or set LIVE_PROOF_SIMDEVICE to a simdevice binary) and re-run; nothing has been written."
+    || die "${1} at a terminal generates a new password and can enrol a TOTP key, and a run holding both writes ${LIVE_PROOF_ENV_SECRET}, whose iOS device key simdevice makes. Go is not installed to build it. Install Go (or set LIVE_PROOF_SIMDEVICE to a simdevice binary) and re-run; the acceptance user's secrets have not been written."
 }
 
 # A simdevice binary: LIVE_PROOF_SIMDEVICE, or one built into <dir> with Go.
@@ -2635,13 +2638,11 @@ write_live_proof_env() {
     LIVE_PROOF_ENV_STATUS="not changed (this run wrote neither the password nor the TOTP key)"
     return 0
   fi
+  # A TOTP key is enrolled only with a password this run generated (the
+  # enrolment shows it), so the one partial case is a password with no key.
   if [ -z "$pw" ] || [ -z "$totp" ]; then
     LIVE_PROOF_ENV_STATUS="NOT WRITTEN: needs a reset of both"
-    if [ -n "$pw" ]; then
-      warn "This run wrote a new ACCEPTANCE_USER_PASSWORD but no TOTP key, so ${LIVE_PROOF_ENV_SECRET} on '${LIVE_PROOF_ENVIRONMENT}' was NOT written and still holds the old password. ${reset_hint}"
-    else
-      warn "This run wrote a new ACCEPTANCE_USER_TOTP_SECRET but generated no password, so ${LIVE_PROOF_ENV_SECRET} on '${LIVE_PROOF_ENVIRONMENT}' was NOT written and still holds the old TOTP key. ${reset_hint}"
-    fi
+    warn "This run wrote a new ACCEPTANCE_USER_PASSWORD but no TOTP key, so ${LIVE_PROOF_ENV_SECRET} on '${LIVE_PROOF_ENVIRONMENT}' was NOT written and still holds the old password. ${reset_hint}"
     return 0
   fi
 
@@ -2691,7 +2692,9 @@ bootstrap_dev_web_registration() {
   # nobody holds.
   gh auth status >/dev/null 2>&1 \
     || die "the GitHub CLI is unavailable or not authenticated. The dev web step stores the acceptance user's password in a GitHub secret, so it cannot run without it. Run 'gh auth login' and re-run bootstrap (every earlier step is idempotent)."
-  require_live_proof_simdevice
+  if [ "${RESET_ACCEPTANCE_USER_PASSWORD:-}" = "1" ]; then
+    require_live_proof_simdevice "RESET_ACCEPTANCE_USER_PASSWORD=1"
+  fi
 
   api_app_id="$(require_dev_api_app_id)" || exit 1
   scope_id="$(dev_api_scope_id "$api_app_id")"
