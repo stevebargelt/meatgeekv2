@@ -381,6 +381,24 @@ export const suites = [
     timeoutSec: 300,
   },
 
+  // --- The live iOS proof's scripts for the Kit's called workflow (#1079) ----
+  {
+    id: 'ios-live-proof-kit-scripts',
+    command: ['node', '--test', 'apps/ios/scripts/test/live-proof-scripts.test.mjs'],
+    // Stand-ins for terraform, az, enrol-device.sh, simdevice, xcrun, node
+    // (sign-in-metrics.mjs), the leak check and run-live-proof.sh: nothing
+    // live, nothing installed (as iOS's ios-scripts job runs it).
+    paths: [
+      'apps/ios/scripts/live-proof-env.sh',
+      'apps/ios/scripts/live-proof-prove.sh',
+      'apps/ios/scripts/live-proof-resolve.sh',
+      'apps/ios/scripts/live-proof-verify.sh',
+      'apps/ios/scripts/test/live-proof-scripts.test.mjs',
+    ],
+    needs: [],
+    timeoutSec: 300,
+  },
+
   // --- The live iOS proof's API warm-up (#932) --------------------------------
   {
     id: 'ios-api-warm',
