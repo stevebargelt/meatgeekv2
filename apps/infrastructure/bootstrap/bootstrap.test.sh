@@ -2750,14 +2750,44 @@ gh() {
     "secret set")
       v="$(cat)"
       printf '%s\n' "$3" >> "$H82/secrets"
-      printf '%s\t%s\n' "$3" "$v" >> "$H82/secret-values" ;;
+      printf '%s\t%s\n' "$3" "$v" >> "$H82/secret-values"
+      printf '%s\n' "$v" > "$H82/secret.$3" ;;
     "variable list") cat "$H82/vars" ;;
     "variable set")
       for a in "$@"; do [ "$prev" = "--body" ] && val="$a"; prev="$a"; done
       { grep -v "^$3	" "$H82/vars" || true; printf '%s\t%s\t2026-11-20T00:00:00Z\n' "$3" "$val"; } > "$H82/vars.tmp"
       mv "$H82/vars.tmp" "$H82/vars" ;;
+    # #1093: the live-proof environment exists once $H82/live_env does.
+    "api repos/${GITHUB_REPO}/environments/${LIVE_PROOF_ENVIRONMENT}")
+      [ -e "$H82/live_env" ] && { echo "$LIVE_PROOF_ENVIRONMENT"; return 0; }
+      echo 'gh: Not Found (HTTP 404)' >&2; return 1 ;;
+    "api --method")
+      cat > "$H82/live_env" ;;
   esac
 }
+
+# #1093: a stand-in simdevice. `identity init --device-id <id> --state-dir <d>`
+# writes a key holding a marker and prints a certificate naming the device, as
+# the real one does. Its argv goes to $H82/argv.log.
+H1093_BIN_DIR="$(mktemp -d)"
+H1093_KEY_MARKER="H1093-PRIVATE-KEY-MARKER"
+cat > "$H1093_BIN_DIR/simdevice" <<'SIM'
+#!/usr/bin/env bash
+set -eu
+printf 'SIM %s\n' "$*" >> "$H82/argv.log"
+[ -z "${H1093_SIM_FAIL:-}" ] || exit 1
+dev="" dir=""
+while [ $# -gt 0 ]; do
+  case "$1" in --device-id) dev="$2"; shift ;; --state-dir) dir="$2"; shift ;; esac
+  shift
+done
+mkdir -p "$dir/identity"
+printf -- '-----BEGIN PRIVATE KEY-----\n%s\n-----END PRIVATE KEY-----\n' "$H1093_KEY_MARKER" > "$dir/identity/device.key"
+printf -- '-----BEGIN CERTIFICATE-----\nCN=%s\n-----END CERTIFICATE-----\n' "$dev"
+SIM
+chmod +x "$H1093_BIN_DIR/simdevice"
+export H82 H1093_KEY_MARKER
+LIVE_PROOF_SIMDEVICE="$H1093_BIN_DIR/simdevice"
 
 # A person at a terminal, or not. The real check is `[ -t 0 ]`.
 acceptance_totp_interactive() { [ -n "$H82_TTY" ]; }
@@ -2990,6 +3020,138 @@ h82_run
 if [ "$H82_RC" -ne 0 ] && grep -q 'client secret or certificate' "$H82/out" && ! grep -q '^GH secret set' "$H82/argv.log"; then
   ok "HAR-82: a client secret or certificate found on the SPA stops the run"
 else bad "HAR-82: a credential on the SPA must die (rc=${H82_RC}, out: $(cat "$H82/out"))"; fi
+
+# ===========================================================================
+# #1093: LIVE_PROOF_ENV and the iOS device identity, written with the secrets
+# ===========================================================================
+H1093_DEVICE="meatgeek-dev-simulated-smoker-ios"
+h1093_key_b64="$(printf -- '-----BEGIN PRIVATE KEY-----\n%s\n-----END PRIVATE KEY-----\n' "$H1093_KEY_MARKER" | base64 | tr -d '\n')"
+# The value of KEY in the LIVE_PROOF_ENV the stub received ('' when unwritten).
+h1093_env() { [ -f "$H82/secret.LIVE_PROOF_ENV" ] && sed -n "s/^$1=//p" "$H82/secret.LIVE_PROOF_ENV"; return 0; }
+h1093_keys() { [ -f "$H82/secret.LIVE_PROOF_ENV" ] && cut -d= -f1 "$H82/secret.LIVE_PROOF_ENV" | tr '\n' ' '; return 0; }
+h1093_cert() { awk -F'\t' -v n="$LIVE_PROOF_DEVICE_CERT_VARIABLE" '$1 == n { print $2 }' "$H82/vars" | base64 -d 2>/dev/null; }
+# No secret in stdout/stderr or any argv: the TOTP key and the device key never,
+# the password only in the enrolment print ($1 times).
+h1093_no_leak() {
+  local pw="$1" pw_out="$2" totp="$3"
+  [ "$(h82_count "$pw" "$H82/out")" -eq "$pw_out" ] && [ "$(h82_count "$pw" "$H82/argv.log")" -eq 0 ] \
+    && [ "$(h82_count "$totp" "$H82/out")" -eq 0 ] && [ "$(h82_count "$totp" "$H82/argv.log")" -eq 0 ] \
+    && [ "$(h82_count "$H1093_KEY_MARKER" "$H82/out")" -eq 0 ] && [ "$(h82_count "$H1093_KEY_MARKER" "$H82/argv.log")" -eq 0 ] \
+    && [ "$(h82_count "$h1093_key_b64" "$H82/out")" -eq 0 ] && [ "$(h82_count "$h1093_key_b64" "$H82/argv.log")" -eq 0 ]
+}
+
+# --- the create path at a terminal: all four keys, a new environment ----------
+h82_reset
+H82_TTY=1
+printf 'JBSWY3DPEHPK3PXP\n' > "$H82/stdin"; H82_STDIN="$H82/stdin"
+h82_run
+h1093_pw="$(h82_secret ACCEPTANCE_USER_PASSWORD)"
+if [ "$H82_RC" -eq 0 ] && grep -qx "GH secret set LIVE_PROOF_ENV --env ${LIVE_PROOF_ENVIRONMENT} --repo ${GITHUB_REPO}" "$H82/argv.log" \
+   && [ "$(h1093_keys)" = "ACCEPTANCE_USER_UPN ACCEPTANCE_USER_PASSWORD ACCEPTANCE_USER_TOTP_SECRET IOS_DEVICE_KEY_B64 " ] \
+   && [ "$(h1093_env ACCEPTANCE_USER_UPN)" = "$H82_UPN" ] \
+   && [ -n "$h1093_pw" ] && [ "$(h1093_env ACCEPTANCE_USER_PASSWORD)" = "$h1093_pw" ] \
+   && [ "$(h1093_env ACCEPTANCE_USER_TOTP_SECRET)" = "JBSWY3DPEHPK3PXP" ] \
+   && [ "$(h1093_env IOS_DEVICE_KEY_B64)" = "$h1093_key_b64" ]; then
+  ok "#1093: a create run at a terminal writes LIVE_PROOF_ENV to --env live-proof with the UPN, password, TOTP key and device key it wrote"
+else bad "#1093: LIVE_PROOF_ENV must hold the four keys (rc=${H82_RC}, keys: $(h1093_keys), argv: $(grep '^GH secret set' "$H82/argv.log"), out: $(cat "$H82/out"))"; fi
+if grep -qx "SIM identity init --device-id ${H1093_DEVICE} --state-dir .*" "$H82/argv.log" \
+   && [ "$(h1093_cert)" = "$(printf -- '-----BEGIN CERTIFICATE-----\nCN=%s\n-----END CERTIFICATE-----' "$H1093_DEVICE")" ] \
+   && grep -q "^GH variable set ${LIVE_PROOF_DEVICE_CERT_VARIABLE} --env ${WEB_ACCEPTANCE_ENVIRONMENT} " "$H82/argv.log"; then
+  ok "#1093: the same run makes ${H1093_DEVICE} a new identity and sets its certificate as the development variable ${LIVE_PROOF_DEVICE_CERT_VARIABLE}"
+else bad "#1093: the device identity and its certificate variable are wrong (argv: $(grep -E '^(SIM|GH variable)' "$H82/argv.log"), cert: $(h1093_cert))"; fi
+if [ "$(jq -c . "$H82/live_env" 2>/dev/null)" = '{"deployment_branch_policy":null}' ] \
+   && grep -qx "GH api --method PUT repos/${GITHUB_REPO}/environments/${LIVE_PROOF_ENVIRONMENT} --input -" "$H82/argv.log"; then
+  ok "#1093: a missing live-proof environment is created with no branch policy (any branch)"
+else bad "#1093: the live-proof environment must be created with deployment_branch_policy null (body: $(cat "$H82/live_env" 2>/dev/null), argv: $(grep '^GH api' "$H82/argv.log"))"; fi
+if h1093_no_leak "$h1093_pw" 1 JBSWY3DPEHPK3PXP; then
+  ok "#1093: no TOTP key or device key on stdout, stderr or any argv; the password only in its shown-once print"
+else bad "#1093: a secret leaked (out: $(cat "$H82/out"), argv: $(cat "$H82/argv.log"))"; fi
+
+# --- both resets on an existing user, environment present ---------------------
+h82_reset
+H82_TTY=1
+printf '%s' "$H82_NEW_WEB" > "$H82/web_app"; printf '%s' "$H82_NEW_WEB_SP" > "$H82/web_sp"
+printf '%s' "$H82_NEW_USER" > "$H82/user"
+printf 'ACCEPTANCE_USER_TOTP_SECRET\n' > "$H82/secrets"
+: > "$H82/live_env"
+printf 'KRSXG5CTMVRXEZLU\n' > "$H82/stdin"; H82_STDIN="$H82/stdin"
+RESET_ACCEPTANCE_USER_PASSWORD=1 RESET_ACCEPTANCE_USER_TOTP=1 h82_run
+h1093_pw="$(h82_secret ACCEPTANCE_USER_PASSWORD)"
+if [ "$H82_RC" -eq 0 ] && [ -n "$h1093_pw" ] && [ "$(h1093_env ACCEPTANCE_USER_PASSWORD)" = "$h1093_pw" ] \
+   && [ "$(h1093_env ACCEPTANCE_USER_TOTP_SECRET)" = "KRSXG5CTMVRXEZLU" ] \
+   && [ "$(h1093_env IOS_DEVICE_KEY_B64)" = "$h1093_key_b64" ] \
+   && ! grep -q '^GH api --method' "$H82/argv.log" && h1093_no_leak "$h1093_pw" 1 KRSXG5CTMVRXEZLU; then
+  ok "#1093: RESET of both rewrites LIVE_PROOF_ENV with the new password and TOTP key, leaves an existing environment alone, prints no secret"
+else bad "#1093: a reset of both must rewrite LIVE_PROOF_ENV (rc=${H82_RC}, keys: $(h1093_keys), out: $(cat "$H82/out"))"; fi
+
+# --- one value only: nothing written, a warning asks for both -----------------
+h82_reset
+printf '%s' "$H82_NEW_WEB" > "$H82/web_app"; printf '%s' "$H82_NEW_WEB_SP" > "$H82/web_sp"
+printf '%s' "$H82_NEW_USER" > "$H82/user"
+printf 'ACCEPTANCE_USER_TOTP_SECRET\n' > "$H82/secrets"
+RESET_ACCEPTANCE_USER_PASSWORD=1 h82_run
+if [ "$H82_RC" -eq 0 ] && [ -n "$(h82_secret ACCEPTANCE_USER_PASSWORD)" ] && [ ! -f "$H82/secret.LIVE_PROOF_ENV" ] \
+   && ! grep -qE "^(SIM |GH variable set ${LIVE_PROOF_DEVICE_CERT_VARIABLE})" "$H82/argv.log" \
+   && grep -q 'LIVE_PROOF_ENV .*was NOT written' "$H82/out" \
+   && grep -q 'RESET_ACCEPTANCE_USER_PASSWORD=1 RESET_ACCEPTANCE_USER_TOTP=1' "$H82/out" \
+   && h1093_no_leak "$(h82_secret ACCEPTANCE_USER_PASSWORD)" 0 nothing-to-find; then
+  ok "#1093: a password reset alone writes no LIVE_PROOF_ENV and no device identity, and warns that a reset of both is needed"
+else bad "#1093: a password reset alone must not write LIVE_PROOF_ENV (rc=${H82_RC}, out: $(cat "$H82/out"))"; fi
+h82_reset
+h82_run
+if [ "$H82_RC" -eq 0 ] && [ -n "$(h82_secret ACCEPTANCE_USER_PASSWORD)" ] && [ ! -f "$H82/secret.LIVE_PROOF_ENV" ] \
+   && ! grep -q '^SIM ' "$H82/argv.log" && grep -q 'LIVE_PROOF_ENV .*was NOT written' "$H82/out"; then
+  ok "#1093: a create run with no terminal (password, no TOTP key) writes no LIVE_PROOF_ENV and warns"
+else bad "#1093: a create run with no TOTP key must not write LIVE_PROOF_ENV (rc=${H82_RC}, out: $(cat "$H82/out"))"; fi
+h82_reset
+printf '%s' "$H82_NEW_WEB" > "$H82/web_app"; printf '%s' "$H82_NEW_WEB_SP" > "$H82/web_sp"
+printf '%s' "$H82_NEW_USER" > "$H82/user"
+printf 'ACCEPTANCE_USER_TOTP_SECRET\n' > "$H82/secrets"
+h82_run
+if [ "$H82_RC" -eq 0 ] && [ ! -f "$H82/secret.LIVE_PROOF_ENV" ] && ! grep -q '^SIM ' "$H82/argv.log" \
+   && ! grep -q 'was NOT written' "$H82/out" && grep -q 'not changed' "$H82/out"; then
+  ok "#1093: a run that writes neither value leaves LIVE_PROOF_ENV alone, with no warning"
+else bad "#1093: a no-op run must not touch LIVE_PROOF_ENV (rc=${H82_RC}, out: $(cat "$H82/out"))"; fi
+
+# --- fail closed ----------------------------------------------------------------
+# A reset with no way to build simdevice stops before anything is written.
+h82_reset
+mkdir -p "$H82/nopath"
+# shellcheck disable=SC2034,SC2123  # read by bootstrap; an empty PATH is the point
+( LIVE_PROOF_SIMDEVICE=""; PATH="$H82/nopath"; RESET_ACCEPTANCE_USER_PASSWORD=1 RESET_ACCEPTANCE_USER_TOTP=1 h82_run; echo "$H82_RC" > "$H82/rc" )
+if [ "$(cat "$H82/rc")" -ne 0 ] && grep -q 'Go is not installed' "$H82/out" \
+   && ! grep -qE '^(AZ |GH secret set)' "$H82/argv.log"; then
+  ok "#1093: a reset with no Go (and no LIVE_PROOF_SIMDEVICE) dies before any az call or secret write"
+else bad "#1093: a reset without Go must die first (rc=$(cat "$H82/rc"), argv: $(cat "$H82/argv.log"), out: $(cat "$H82/out"))"; fi
+# simdevice fails: LIVE_PROOF_ENV is not written and the run fails, naming the reset.
+h82_reset
+H82_TTY=1
+printf 'JBSWY3DPEHPK3PXP\n' > "$H82/stdin"; H82_STDIN="$H82/stdin"
+export H1093_SIM_FAIL=1
+h82_run
+unset H1093_SIM_FAIL
+if [ "$H82_RC" -ne 0 ] && [ ! -f "$H82/secret.LIVE_PROOF_ENV" ] \
+   && grep -q 'simdevice identity init .* failed' "$H82/out" \
+   && grep -q 'RESET_ACCEPTANCE_USER_PASSWORD=1 RESET_ACCEPTANCE_USER_TOTP=1' "$H82/out"; then
+  ok "#1093: a failed simdevice identity init writes no LIVE_PROOF_ENV and fails, naming the reset of both"
+else bad "#1093: a failed identity init must not write LIVE_PROOF_ENV (rc=${H82_RC}, out: $(cat "$H82/out"))"; fi
+# An environment read that fails for another reason than 404 stops the write.
+h82_reset
+H82_TTY=1
+printf 'JBSWY3DPEHPK3PXP\n' > "$H82/stdin"; H82_STDIN="$H82/stdin"
+gh_h1093_real="$(declare -f gh)"
+eval "${gh_h1093_real/gh ()/gh_h1093_orig ()}"
+gh() {
+  case "$*" in
+    "api repos/${GITHUB_REPO}/environments/${LIVE_PROOF_ENVIRONMENT} "*) echo 'gh: Server Error (HTTP 502)' >&2; return 1 ;;
+  esac
+  gh_h1093_orig "$@"
+}
+h82_run
+eval "$gh_h1093_real"; unset -f gh_h1093_orig
+if [ "$H82_RC" -ne 0 ] && [ ! -f "$H82/secret.LIVE_PROOF_ENV" ] && grep -q "could not read the GitHub '${LIVE_PROOF_ENVIRONMENT}' environment" "$H82/out"; then
+  ok "#1093: an environment read that fails other than 404 stops the run before LIVE_PROOF_ENV is written"
+else bad "#1093: a failed environment read must die (rc=${H82_RC}, out: $(cat "$H82/out"))"; fi
 
 
 # ===========================================================================

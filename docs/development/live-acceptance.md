@@ -1953,6 +1953,31 @@ no answer` (or `no access token yet`). A sheet hides that list from the
 
 The run summary gets the `PASS`/`FAIL`/`SKIP` lines and `METRIC ios-push-ms`.
 
+### LIVE_PROOF_ENV and the fixed device identity: one bootstrap command (#1093)
+
+The Kit's called workflow (#1079) gives the proof one secret, `LIVE_PROOF_ENV`
+in the `live-proof` environment: `ACCEPTANCE_USER_UPN`,
+`ACCEPTANCE_USER_PASSWORD`, `ACCEPTANCE_USER_TOTP_SECRET` and
+`IOS_DEVICE_KEY_B64` as `KEY=value` lines. The password and TOTP key cannot be
+read back from `development`, so bootstrap writes `LIVE_PROOF_ENV` in the same
+run that generates them, and makes the iOS device
+(`<simulated_device_id>-ios`, from `environments/dev.tfvars`) a new identity
+at the same time. To fill it, or to rotate all of it, from a terminal with Go
+installed:
+
+```sh
+RESET_ACCEPTANCE_USER_PASSWORD=1 RESET_ACCEPTANCE_USER_TOTP=1 apps/infrastructure/bootstrap/bootstrap.sh
+```
+
+It takes the one browser sign-in of the TOTP enrolment (see "dev web SPA
+registration" in [the bootstrap runbook](../infrastructure/bootstrap-runbook.md)).
+The device's key goes only into `LIVE_PROOF_ENV`; its certificate becomes the
+`development` variable `LIVE_PROOF_DEVICE_CERT_B64` (base64 of the PEM), the
+one the resolve step enrols. A run that writes only one of the password and
+the TOTP key leaves `LIVE_PROOF_ENV` as it was and warns that a reset of both
+is needed. Its tests are the `#1093` cases of
+`apps/infrastructure/bootstrap/bootstrap.test.sh`.
+
 ### When Microsoft changes its sign-in pages (iOS)
 
 In the system browser sheet the pages' element ids are not visible to

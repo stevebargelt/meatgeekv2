@@ -252,6 +252,21 @@ DEV_DEVICE_TELEMETRY_APP_NAME="meatgeek-v2-dev-device-telemetry"
 WEB_ACCEPTANCE_ENVIRONMENT="development"
 ACCEPTANCE_USER_NICKNAME="meatgeek-dev-acceptance"
 ACCEPTANCE_USER_DISPLAY_NAME="MeatGeek dev acceptance"
+# The Kit's iOS live proof (#1079) reads one secret, LIVE_PROOF_ENV, from this
+# environment: the acceptance user's UPN, password and TOTP key, and the fixed
+# iOS device's private key, as KEY=value lines. Written only by
+# write_live_proof_env, in the run that generates the password and the TOTP key,
+# since neither can be read back afterwards (#1093). The device's certificate,
+# which is public, goes to the WEB_ACCEPTANCE_ENVIRONMENT variable below.
+LIVE_PROOF_ENVIRONMENT="live-proof"
+LIVE_PROOF_ENV_SECRET="LIVE_PROOF_ENV"
+LIVE_PROOF_DEVICE_CERT_VARIABLE="LIVE_PROOF_DEVICE_CERT_B64"
+# The iOS device is <simulated_device_id>-ios, read from the committed dev.tfvars
+# (bootstrap never runs terraform).
+DEV_TFVARS="${BOOTSTRAP_DIR}/../environments/dev.tfvars"
+# simdevice makes the device's identity. Empty: built from apps/data-pusher with
+# Go when needed. Tests set a stand-in.
+LIVE_PROOF_SIMDEVICE="${LIVE_PROOF_SIMDEVICE:-}"
 # Microsoft Graph and its well-known delegated permission ids (identical in
 # every tenant). The SPA asks for exactly these three, and an AllPrincipals
 # grant consents to them tenant-wide so no one meets a consent prompt.
@@ -2215,9 +2230,11 @@ SUMMARY
 #              stdin, never argv or a log. The password is generated on create or
 #              with RESET_ACCEPTANCE_USER_PASSWORD=1. The TOTP key takes one
 #              interactive sign-in, read with `read -rs`;
-#              RESET_ACCEPTANCE_USER_TOTP=1 redoes it.
+#              RESET_ACCEPTANCE_USER_TOTP=1 redoes it. A run that writes both
+#              also writes LIVE_PROOF_ENV to the `live-proof` environment, with
+#              a new iOS device key (#1093, write_live_proof_env).
 #     VARS     DEV_WEB_CLIENT_ID and ACCEPTANCE_USER_UPN, as `development`
-#              variables.
+#              variables; LIVE_PROOF_DEVICE_CERT_B64 with LIVE_PROOF_ENV.
 # --------------------------------------------------------------------------
 
 # Send a Graph request whose body holds a SECRET (a password). The body arrives
@@ -2537,6 +2554,8 @@ STEPS
     key="$(printf '%s' "$key" | tr -d '[:space:]' | tr '[:lower:]' '[:upper:]')"
     if [[ "$key" =~ $b32_re ]]; then
       put_acceptance_secret ACCEPTANCE_USER_TOTP_SECRET "$key"
+      # Held for write_live_proof_env; the caller clears it.
+      ACCEPTANCE_USER_FRESH_TOTP_SECRET="$key"
       key=""
       ACCEPTANCE_TOTP_STATUS="written"
       ok "ACCEPTANCE_USER_TOTP_SECRET written to the '${env}' environment"
@@ -2549,9 +2568,120 @@ STEPS
   warn "No valid key after 3 attempts. ACCEPTANCE_USER_TOTP_SECRET was NOT written. Re-run with RESET_ACCEPTANCE_USER_PASSWORD=1 RESET_ACCEPTANCE_USER_TOTP=1 to try again."
 }
 
+# The iOS live proof's device id, <simulated_device_id>-ios, from the committed
+# dev.tfvars. Printed to stdout; dies if the value is missing or not a device id.
+live_proof_ios_device_id() {
+  local id
+  id="$(sed -n 's/^[[:space:]]*simulated_device_id[[:space:]]*=[[:space:]]*"\([^"]*\)".*$/\1/p' "$DEV_TFVARS" | head -n 1)"
+  [[ "$id" =~ ^[A-Za-z0-9._:-]{1,124}$ ]] \
+    || die "could not read simulated_device_id from ${DEV_TFVARS} (got '${id}'), so the iOS live proof's device id cannot be formed."
+  printf '%s-ios' "$id"
+}
+
+# Whether a run that may write the acceptance user's secrets can also make the
+# device identity: checked before anything is written, so a reset never leaves
+# LIVE_PROOF_ENV behind for want of Go.
+require_live_proof_simdevice() {
+  if [ "${RESET_ACCEPTANCE_USER_PASSWORD:-}" != "1" ] && [ "${RESET_ACCEPTANCE_USER_TOTP:-}" != "1" ]; then
+    return 0
+  fi
+  [ -n "$LIVE_PROOF_SIMDEVICE" ] || command -v go >/dev/null 2>&1 \
+    || die "a RESET_ACCEPTANCE_USER_* run also writes ${LIVE_PROOF_ENV_SECRET}, whose iOS device key simdevice makes, and Go is not installed to build it. Install Go (or set LIVE_PROOF_SIMDEVICE to a simdevice binary) and re-run; nothing has been written."
+}
+
+# A simdevice binary: LIVE_PROOF_SIMDEVICE, or one built into <dir> with Go.
+# Printed to stdout.   usage: bin="$(live_proof_simdevice <dir>)"
+live_proof_simdevice() {
+  if [ -n "$LIVE_PROOF_SIMDEVICE" ]; then
+    printf '%s' "$LIVE_PROOF_SIMDEVICE"
+    return 0
+  fi
+  (cd "${BOOTSTRAP_DIR}/../../data-pusher" && go build -o "$1/simdevice" ./cmd/simdevice) >&2 || return 1
+  printf '%s' "$1/simdevice"
+}
+
+# The live-proof environment, created when missing with no protection and no
+# branch policy (any branch may use it): the Kit's prove job runs a pull
+# request's branch in it. An existing environment is left as it is.
+ensure_live_proof_environment() {
+  local env="$LIVE_PROOF_ENVIRONMENT" err status=0
+  err="$(gh api "repos/${GITHUB_REPO}/environments/${env}" --jq .name 2>&1 >/dev/null)" || status=$?
+  if [ "$status" -eq 0 ]; then
+    return 0
+  fi
+  case "$err" in
+    *"HTTP 404"*) ;;
+    *) die "could not read the GitHub '${env}' environment (gh exited ${status}): ${err}" ;;
+  esac
+  printf '{"deployment_branch_policy": null}' \
+    | gh api --method PUT "repos/${GITHUB_REPO}/environments/${env}" --input - >/dev/null \
+    || die "failed to create the GitHub '${env}' environment."
+  ok "GitHub '${env}' environment created (any branch)"
+}
+
+# LIVE_PROOF_ENV (#1093): written in the run that holds both the password and
+# the TOTP key it generated, so it never drifts from ACCEPTANCE_USER_PASSWORD
+# and ACCEPTANCE_USER_TOTP_SECRET. The same run makes the iOS device a new
+# identity: its key goes into LIVE_PROOF_ENV (IOS_DEVICE_KEY_B64), its
+# certificate into the development variable LIVE_PROOF_DEVICE_CERT_B64, which
+# the proof's resolve step enrols. The secret goes on stdin, never argv; no
+# value of it is printed. Sets LIVE_PROOF_ENV_STATUS for the summary.
+write_live_proof_env() {
+  local pw="${ACCEPTANCE_USER_FRESH_PASSWORD:-}" totp="${ACCEPTANCE_USER_FRESH_TOTP_SECRET:-}"
+  local reset_hint="Re-run from a terminal with RESET_ACCEPTANCE_USER_PASSWORD=1 RESET_ACCEPTANCE_USER_TOTP=1 to write both and ${LIVE_PROOF_ENV_SECRET}."
+  local device dir bin cert key_b64 cert_b64
+
+  if [ -z "$pw" ] && [ -z "$totp" ]; then
+    LIVE_PROOF_ENV_STATUS="not changed (this run wrote neither the password nor the TOTP key)"
+    return 0
+  fi
+  if [ -z "$pw" ] || [ -z "$totp" ]; then
+    LIVE_PROOF_ENV_STATUS="NOT WRITTEN: needs a reset of both"
+    if [ -n "$pw" ]; then
+      warn "This run wrote a new ACCEPTANCE_USER_PASSWORD but no TOTP key, so ${LIVE_PROOF_ENV_SECRET} on '${LIVE_PROOF_ENVIRONMENT}' was NOT written and still holds the old password. ${reset_hint}"
+    else
+      warn "This run wrote a new ACCEPTANCE_USER_TOTP_SECRET but generated no password, so ${LIVE_PROOF_ENV_SECRET} on '${LIVE_PROOF_ENVIRONMENT}' was NOT written and still holds the old TOTP key. ${reset_hint}"
+    fi
+    return 0
+  fi
+
+  device="$(live_proof_ios_device_id)" || exit 1
+  dir="$(umask 077 && mktemp -d)" || die "could not create a private temp directory for the iOS device identity."
+  if ! bin="$(live_proof_simdevice "$dir")"; then
+    rm -rf "$dir"
+    LIVE_PROOF_ENV_STATUS="NOT WRITTEN: simdevice did not build"
+    warn "simdevice did not build, so ${LIVE_PROOF_ENV_SECRET} was NOT written. ${reset_hint}"
+    return 0
+  fi
+  if ! cert="$("$bin" identity init --device-id "$device" --state-dir "$dir/state")" \
+     || [ ! -s "$dir/state/identity/device.key" ] || [[ "$cert" != *"BEGIN CERTIFICATE"* ]]; then
+    rm -rf "$dir"
+    die "simdevice identity init for ${device} failed or printed no certificate. The password and TOTP key were written; ${reset_hint}"
+  fi
+  key_b64="$(base64 < "$dir/state/identity/device.key" | tr -d '\n')"
+  rm -rf "$dir"
+  cert_b64="$(printf '%s\n' "$cert" | base64 | tr -d '\n')"
+
+  ensure_live_proof_environment
+  printf 'ACCEPTANCE_USER_UPN=%s\nACCEPTANCE_USER_PASSWORD=%s\nACCEPTANCE_USER_TOTP_SECRET=%s\nIOS_DEVICE_KEY_B64=%s\n' \
+      "$ACCEPTANCE_USER_UPN" "$pw" "$totp" "$key_b64" \
+    | gh secret set "$LIVE_PROOF_ENV_SECRET" --env "$LIVE_PROOF_ENVIRONMENT" --repo "$GITHUB_REPO" >/dev/null \
+    || die "failed to write the GitHub secret ${LIVE_PROOF_ENV_SECRET} on the '${LIVE_PROOF_ENVIRONMENT}' environment. ${reset_hint}"
+  key_b64=""; pw=""; totp=""
+  ok "${LIVE_PROOF_ENV_SECRET} written to the '${LIVE_PROOF_ENVIRONMENT}' environment (UPN, password, TOTP key, iOS device key for ${device})"
+  # Its certificate after the key: a failure here leaves the old certificate
+  # enrolled against a new key, which the same reset puts right.
+  gh variable set "$LIVE_PROOF_DEVICE_CERT_VARIABLE" --env "$WEB_ACCEPTANCE_ENVIRONMENT" --repo "$GITHUB_REPO" --body "$cert_b64" >/dev/null \
+    || die "failed to set the GitHub variable ${LIVE_PROOF_DEVICE_CERT_VARIABLE} on the '${WEB_ACCEPTANCE_ENVIRONMENT}' environment; ${LIVE_PROOF_ENV_SECRET} now holds a key whose certificate is not published. ${reset_hint}"
+  ok "GitHub '${WEB_ACCEPTANCE_ENVIRONMENT}' variable ${LIVE_PROOF_DEVICE_CERT_VARIABLE} = the certificate of ${device}"
+  LIVE_PROOF_ENV_STATUS="written, with a new iOS device identity (${device})"
+}
+
 bootstrap_dev_web_registration() {
   local api_app_id scope_id web_app_id web_sp_id redirects_json body
   ACCEPTANCE_TOTP_STATUS=""
+  LIVE_PROOF_ENV_STATUS=""
+  ACCEPTANCE_USER_FRESH_TOTP_SECRET=""
   DEV_WEB_CLIENT_ID_RESOLVED=""
 
   log "── dev WEB SPA registration ${DEV_WEB_APP_NAME} + acceptance test user (HAR-82)"
@@ -2561,6 +2691,7 @@ bootstrap_dev_web_registration() {
   # nobody holds.
   gh auth status >/dev/null 2>&1 \
     || die "the GitHub CLI is unavailable or not authenticated. The dev web step stores the acceptance user's password in a GitHub secret, so it cannot run without it. Run 'gh auth login' and re-run bootstrap (every earlier step is idempotent)."
+  require_live_proof_simdevice
 
   api_app_id="$(require_dev_api_app_id)" || exit 1
   scope_id="$(dev_api_scope_id "$api_app_id")"
@@ -2617,7 +2748,9 @@ bootstrap_dev_web_registration() {
 
   ensure_acceptance_user
   enrol_acceptance_user_totp
+  write_live_proof_env
   ACCEPTANCE_USER_FRESH_PASSWORD=""
+  ACCEPTANCE_USER_FRESH_TOTP_SECRET=""
 
   ensure_acceptance_variable DEV_WEB_CLIENT_ID "$web_app_id"
   # For the iOS step's summary, which prints both client ids side by side.
@@ -2638,6 +2771,10 @@ dev WEB SPA registration + acceptance test user (HAR-82).
     ACCEPTANCE_USER_PASSWORD     set when the user is created, or with
                                  RESET_ACCEPTANCE_USER_PASSWORD=1
     ACCEPTANCE_USER_TOTP_SECRET  ${ACCEPTANCE_TOTP_STATUS}
+
+  ${LIVE_PROOF_ENV_SECRET} on the '${LIVE_PROOF_ENVIRONMENT}' environment, with the
+  '${WEB_ACCEPTANCE_ENVIRONMENT}' variable ${LIVE_PROOF_DEVICE_CERT_VARIABLE}:
+    ${LIVE_PROOF_ENV_STATUS}
 
   For apps/web/public/config.json (a follow-up issue makes this change):
 

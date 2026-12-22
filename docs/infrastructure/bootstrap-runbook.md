@@ -956,6 +956,22 @@ and the live acceptance proof signs in from Playwright as a test user.
 | `DEV_WEB_CLIENT_ID`           | variable | Every run, if it differs. The SPA's appId.                                                                                                                                               |
 | `ACCEPTANCE_USER_UPN`         | variable | Every run, if it differs.                                                                                                                                                                |
 
+**With them, for the iOS live proof (#1093):** in the run that writes both a
+new password and a new TOTP key (the create path at a terminal, or both reset
+flags below), bootstrap also makes the iOS device `<simulated_device_id>-ios`
+(from `environments/dev.tfvars`) a new identity with `simdevice identity init`,
+built with Go, and writes:
+
+| Name                         | Kind                                                    | Holds                                                                                                                                                             |
+| ---------------------------- | ------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `LIVE_PROOF_ENV`             | secret on `live-proof` (created if missing, any branch) | `ACCEPTANCE_USER_UPN`, `ACCEPTANCE_USER_PASSWORD`, `ACCEPTANCE_USER_TOTP_SECRET`, `IOS_DEVICE_KEY_B64` as `KEY=value` lines, on stdin. No value of it is printed. |
+| `LIVE_PROOF_DEVICE_CERT_B64` | variable on `development`                               | The device's certificate (base64 of the PEM), which the live proof's resolve step enrols.                                                                         |
+
+A run that writes only one of the two (a password reset alone, or a create with
+no terminal) writes neither and warns that a reset of both is needed. A reset
+run with no Go on `PATH` (and no `LIVE_PROOF_SIMDEVICE` binary) stops before it
+writes anything.
+
 `gh` must be authenticated for this step; it aborts before creating anything
 otherwise, so there is never a user whose password nobody holds.
 
