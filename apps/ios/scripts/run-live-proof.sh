@@ -44,9 +44,10 @@
 #      #914: when step 1 failed on Microsoft's side (Microsoft's error on its
 #      UPN page, that page never appearing, or, #987, the password or
 #      second-factor page never appearing after it, or, #1082, the Paste menu
-#      never appearing on one of its fields; `microsoft_side`), waits past
-#      the TOTP window the first attempt ended in and runs the test plan once
-#      more; prints `METRIC ios-sign-in-retries 0|1` either way;
+#      never appearing on one of its fields; `microsoft_side`), erases the
+#      simulator (#992: attempt 1's Microsoft cookies otherwise meet the
+#      retry), waits past the TOTP window the first attempt ended in and runs
+#      the test plan once more; prints `METRIC ios-sign-in-retries 0|1` either way;
 #   7. when the test failed, prints the app's request log (#656) as
 #      `app-request: ` lines, Claim Codes masked (`device-driver redact`);
 #   8. on exit, whatever happened: stops the steady sender (the driver exits
@@ -89,8 +90,9 @@ DRIVER="$REPO_ROOT/libs/live-proofs/bin/device-driver.cjs"
 # Every bound below has a row in "The iOS proof's waits" in
 # docs/development/live-acceptance.md.
 SEND_INTERVAL_MS=2000
-# 900 readings 2 s apart: 30 min, longer than the job's timeout.
-SEND_COUNT=900
+# 1650 readings 2 s apart: 55 min, the job's timeout (ios-live-proof.yml),
+# so a retry after the simulator's erase (#992) never outlasts them.
+SEND_COUNT=1650
 FIRST_READING_CAP_MS=60000
 # #879: the burst sent while the app is in the background. Its timestamps
 # start at the first chart minute after the Claim and step 200 ms, so all 5
@@ -439,9 +441,32 @@ if [ "$test_rc" -ne 0 ] && microsoft_side "$work/attempt-1.out"; then
   # starts past the 30 s window the first one ended in: any code the first
   # used came from that window or an earlier one.
   retries=1
+  note "attempt 1 failed at step 1 on Microsoft's side (its FAIL 1. line above); running the proof once more (#914)"
+  # #992: when attempt 1 got past the password, it left Microsoft's cookies
+  # in the simulator, and the retry met "Pick an account" (50606688992,
+  # 50671214744), never the page attempt 1 saw. Erased, the retry starts from
+  # the state attempt 1 did; test-without-building installs the app again.
+  # The erase also removes attempt 1's request log (#656, #919), so a retry
+  # run's request log and METRIC ios-requests-sent-again cover the retry only.
+  # A failed shutdown is only noted: simctl refuses to shut down a simulator
+  # that is already shut down, and erase needs it shut down, so erase's own
+  # answer decides. Each failure says which step failed and what the retry
+  # then runs on.
+  xcrun simctl shutdown "$udid" >/dev/null 2>&1 ||
+    note "retry: simctl shutdown failed for $udid (it may already be shut down); erasing it anyway"
+  if ! erase_err="$(xcrun simctl erase "$udid" 2>&1 >/dev/null)"; then
+    xcrun simctl bootstatus "$udid" -b >/dev/null 2>&1 ||
+      note "retry: the simulator ($udid) did not boot again after the failed erase; xcodebuild boots it for the retry"
+    note "retry: simctl erase failed for $udid ($(printf '%s' "$erase_err" | tr '\n' ' ')); the retry runs on it as it is, with attempt 1's Microsoft sign-in in it"
+  elif ! xcrun simctl bootstatus "$udid" -b >/dev/null 2>&1; then
+    note "retry: erased the simulator ($udid), but it did not boot again; xcodebuild boots it for the retry"
+  else
+    note "retry: erased the simulator ($udid), so no Microsoft sign-in from attempt 1 is left (#992)"
+  fi
+  # After the erase and boot, which can take minutes (#992: 410 s on a
+  # macos-26 runner): the wait is from now.
   now="$(date -u +%s)"
   totp_wait=$((TOTP_WINDOW_S - now % TOTP_WINDOW_S + TOTP_SLACK_S))
-  note "attempt 1 failed at step 1 on Microsoft's side (its FAIL 1. line above); running the proof once more (#914)"
   note "retry: waiting $totp_wait s, past the TOTP window attempt 1 ended in"
   sleep "$totp_wait"
   # The workflow exports screenshots from RESULT_BUNDLE: the retry's.
