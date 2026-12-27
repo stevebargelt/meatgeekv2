@@ -557,7 +557,11 @@ final class Proof {
         log("6d. back from the background, the chart's lowest Smoker stayed \(shown) for \(Int(LiveBound.app)) s: "
             + "pulling to refresh until the stored chart holds the burst")
         let badge = app.staticTexts[ID.liveBadge]
+        // #1036: the app's requests that waited with no answer, noted before
+        // each pull, so a miss names the API, not the rollup, when it did not answer.
+        var unanswered: [String] = []
         let outcome = LiveRefresh.find(by: burstSent.addingTimeInterval(LiveBound.rollupCap), refresh: {
+            unanswered = Unanswered.adding(Unanswered.requests(in: steps.waitingRequests()), to: unanswered)
             _ = LiveScroll.reveal(limit: 5, shows: { badge.exists }, swipe: { app.swipeDown() })
             app.swipeDown()
             _ = LiveScroll.reveal(limit: 3, shows: { chart.exists }, swipe: { app.swipeUp() })
@@ -565,7 +569,12 @@ final class Proof {
             lowest().flatMap { $0 <= BackgroundHandshake.burstSmoker ? $0 : nil }
         }
         guard let refreshed = outcome.found else {
-            throw LiveFailure(Self.rollupMissed(shown: shown, waited: outcome.waited, refreshes: outcome.refreshes))
+            unanswered = Unanswered.adding(Unanswered.requests(in: steps.waitingRequests()), to: unanswered)
+            throw LiveFailure(
+                Self.rollupMissed(
+                    shown: shown, waited: outcome.waited, refreshes: outcome.refreshes, unanswered: unanswered
+                )
+            )
         }
         log("After \(outcome.refreshes) pull(s) to refresh, the chart's lowest Smoker is \(Self.degrees(refreshed)) °F "
             + "(the catch-up read came before the rollup stored the burst)")
@@ -581,12 +590,25 @@ final class Proof {
     }
 
     /// #960: step 6d's failure, once the pulls to refresh up to `rollupCap`
-    /// did not show the burst.
-    nonisolated static func rollupMissed(shown: String, waited: TimeInterval, refreshes: Int) -> String {
-        "6d. back from the background, the chart's lowest Smoker stayed \(shown) for \(Int(LiveBound.app)) s, "
-            + "not the burst's \(degrees(BackgroundHandshake.burstSmoker)) °F: a pull to refresh did not show it "
-            + "either, so the stored chart did not hold the burst \(Int(LiveBound.rollupCap)) s after it was sent "
-            + "(the rollup's lag, not the app); waited \(Int(waited.rounded())) s more, \(refreshes) pull(s) to refresh"
+    /// did not show the burst. #1036: when a chart read (`GET …/chart`)
+    /// waited with no answer meanwhile (`unanswered`), the API did not
+    /// answer, and the message says so instead of blaming the rollup. Other
+    /// requests left unanswered (a negotiate) say nothing of the chart: they
+    /// are listed, and the rollup is still blamed.
+    nonisolated static func rollupMissed(
+        shown: String, waited: TimeInterval, refreshes: Int, unanswered: [String]
+    ) -> String {
+        let missed = "6d. back from the background, the chart's lowest Smoker stayed \(shown) for \(Int(LiveBound.app)) s, "
+            + "not the burst's \(degrees(BackgroundHandshake.burstSmoker)) °F: a pull to refresh did not show it either"
+        let waitedFor = "waited \(Int(waited.rounded())) s more, \(refreshes) pull(s) to refresh"
+        let listed = "(" + unanswered.joined(separator: "; ") + ")"
+        if unanswered.contains(where: { $0.hasPrefix("GET ") && $0.hasSuffix("/chart") }) {
+            return missed + ", and the app's requests got no answer meanwhile " + listed
+                + ", so the API did not answer, not the rollup's lag; " + waitedFor
+        }
+        let others = unanswered.isEmpty ? "" : "; the app's other requests got no answer meanwhile " + listed
+        return missed + ", so the stored chart did not hold the burst \(Int(LiveBound.rollupCap)) s after it was sent "
+            + "(the rollup's lag, not the app); " + waitedFor + others
     }
 
     /// #881 (replaces owner check 293.19): step 5 saw the live badge read
@@ -1015,5 +1037,39 @@ enum ClaimAgain {
     static func tapAgain(after problem: String?, tapsAgainSoFar: Int) -> Bool {
         guard let problem, problem.hasPrefix(noAnswer) else { return false }
         return tapsAgainSoFar < taps
+    }
+}
+
+/// #1036: on 2026-12-18 (run 50265033818) step 6d failed blaming the rollup,
+/// but App Insights shows the rollup ran twice a minute throughout, while no
+/// HTTP request reached the API from 09:43:22 UTC (every host stopped) to
+/// 09:50:45: the app's pulls to refresh, its negotiate and the cleanup's Stop
+/// all got no answer. Step 6d now notes, at each pull, the app's requests
+/// left waiting with no answer (`live.waitingRequests`, one line each, as
+/// `GET /cooks/c1/chart sent 12.3 s ago, token after 0.0 s, no answer`), and
+/// when any was, says the API did not answer instead of the rollup's lag.
+enum Unanswered {
+    /// A request waiting this long is not one just sent: a healthy read
+    /// answers in well under a second.
+    static let after: TimeInterval = 5
+
+    /// The `METHOD /path` of each request in `waiting` that has waited
+    /// `after` or more with no answer, in order, each once.
+    static func requests(in waiting: String?) -> [String] {
+        var seen: [String] = []
+        for line in (waiting ?? "").split(separator: "\n") {
+            let parts = line.components(separatedBy: " sent ")
+            guard parts.count == 2, line.hasSuffix("no answer"),
+                let ago = parts[1].components(separatedBy: " s ago").first.flatMap(Double.init),
+                ago >= after, !seen.contains(parts[0])
+            else { continue }
+            seen.append(parts[0])
+        }
+        return seen
+    }
+
+    /// `seen` with the requests of `more` it does not hold yet.
+    static func adding(_ more: [String], to seen: [String]) -> [String] {
+        seen + more.filter { !seen.contains($0) }
     }
 }
