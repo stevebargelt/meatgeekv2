@@ -27,6 +27,9 @@ const READINGS = 60; // 2 minutes at 2 s
 const RAISE_CAP_MS = 7 * 60_000;
 const SHOW_CAP_MS = 60_000;
 const CLEAR_CAP_MS = 90_000;
+// The catch-up read waits on /negotiate and the SignalR connect, which a cold dev Function can
+// hold well past Playwright's default 5 s.
+const CONNECT_CAP_MS = 60_000;
 
 export default async function ({ page, shot, step, api, evidenceDir }) {
   const { id: DEVICE } = verificationDevice();
@@ -82,6 +85,7 @@ export default async function ({ page, shot, step, api, evidenceDir }) {
       const path = new URL(r.url()).pathname;
       if (r.method() === 'GET' && /\/cooks\/[0-9a-f-]{36}$/.test(path)) cookReadPaths.push(path);
     });
+    const cookReads = () => cookReadPaths.filter(p => p.endsWith(`/cooks/${cookId}`)).length;
     const row = page.getByRole('row').filter({ hasText: device.name });
     await row.getByRole('button', { name: 'Start cook' }).click();
     const form = page.getByRole('form', { name: `Start a cook on ${device.name}` });
@@ -97,30 +101,28 @@ export default async function ({ page, shot, step, api, evidenceDir }) {
     page.on('framenavigated', frame => {
       if (frame === page.mainFrame()) navigations += 1;
     });
-    const cookReadCount = () => cookReadPaths.filter(p => p.endsWith(`/cooks/${cookId}`)).length;
     // The page reads the Cook on opening and again once its connection is up (#872's catch-up,
     // the first connect included). Phase 1 counts from after that second read, or it would
     // count the catch-up as an announcement whenever the connection comes up late.
     await expect
-      .poll(cookReadCount, { message: 'the opening read and the first connect catch-up read' })
+      .poll(cookReads, {
+        message: 'the opening read and the first connect catch-up read',
+        timeout: CONNECT_CAP_MS,
+      })
       .toBeGreaterThanOrEqual(2);
     await expect(page.getByTestId('cook-live-panel')).not.toHaveAttribute(
       'data-state',
-      /^(connecting|reconnecting)$/
+      /^(connecting|reconnecting)$/,
+      { timeout: CONNECT_CAP_MS }
     );
-    let cookReads = 0;
-    page.on('request', r => {
-      if (r.method() === 'GET' && new URL(r.url()).pathname.endsWith(`/cooks/${cookId}`))
-        cookReads += 1;
-    });
-    const readsSince = start => cookReads - start;
+    const readsSince = start => cookReads() - start;
     const noNavigation = where => {
       if (navigations > 0)
         throw new Error(`the Cook page navigated or reloaded (${navigations}) ${where}`);
     };
 
     // 1. Ordinary Readings: nothing the Owner sees changes, so nothing is announced.
-    let mark = cookReads;
+    let mark = cookReads();
     await sendFor(READINGS, `${READINGS} Readings, 2 s apart`);
     const ordinary = readsSince(mark);
     step(`phase 1: ${READINGS} Readings sent; the page read the Cook ${ordinary} time(s)`);
@@ -132,7 +134,7 @@ export default async function ({ page, shot, step, api, evidenceDir }) {
     await shot('cook-before-silence');
 
     // 2. Silence: the Device Silent Alarm appears without a reload.
-    mark = cookReads;
+    mark = cookReads();
     const alarm = page
       .getByRole('alert', { name: 'Alarm' })
       .and(page.locator('[data-kind="deviceSilent"]'));
@@ -150,7 +152,7 @@ export default async function ({ page, shot, step, api, evidenceDir }) {
     await shot('alarm-shown');
 
     // 3. Acknowledged elsewhere (the API, as another phone or page): the page follows.
-    mark = cookReads;
+    mark = cookReads();
     const ack = await api(
       'POST',
       `/cooks/${cookId}/alarms/${encodeURIComponent(raised.id)}/acknowledge`
@@ -163,7 +165,7 @@ export default async function ({ page, shot, step, api, evidenceDir }) {
     await shot('alarm-acknowledged');
 
     // 4. The Device is back: the Alarm clears from the page.
-    mark = cookReads;
+    mark = cookReads();
     sendOne('the Device is back');
     await expect(page.locator('[data-kind="deviceSilent"]')).toHaveCount(0, {
       timeout: CLEAR_CAP_MS,
