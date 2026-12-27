@@ -36,7 +36,8 @@ Preconditions:
 - The owner's real Pi `meatgeek-proto-1` is in this list. Read it, never rename, release or start a Cook on it.
 - The Status age is the latest Reading's own timestamp, not IoT Hub's last activity, and counts only Readings since the Device was last claimed. Right after a re-claim the row reads `… · no Readings yet`. Nothing on the page polls: reload to see a change.
 - Release while the Device has an Active Cook is refused (409 `COOK_ACTIVE`). The page shows its own text, `Stop the active cook on this device before releasing it.`, not the API's message, so `api-calls.log` has only the 409.
-- Other refusals the row shows: `Name is required.` / `Name must be at most 100 characters.` (inline, nothing sent), 409 `A device with this id or name already exists.`, 404 `Device <id> was not found. The list has been refreshed.`, 503 `The device service is busy — try again.`
+- Other refusals the row shows: `Name is required.` / `Name must be at most 100 characters.` (inline, nothing sent), a rename's 409 `DEVICE_CONFLICT` as MeatGeek's own `You already have a device with that name.` (not the API's message), 404 `Device <id> was not found. The list has been refreshed.` A failed call's alert ends with `Trace ID: <id>` from the answer's `X-Request-ID` header, and only without that header with `Request ID: <body requestId>` (observability.md); a `page.route` stub that sends no such header shows `Request ID`.
+- `devices-release-retry` (#1049): a release that answers 503 `DEVICE_TWIN_UPDATE_FAILED` leaves the Device in the list with the alert `MeatGeek could not reach the device, so it is still yours. Retry to release it.` and `button "Retry"` (`Retrying…`), which resends the DELETE with no confirm step. A rename never answers 503: a twin failure on rename is only logged. Seen on dev 2026-12-27 with the 409 and 503 answered by `page.route` (dev cannot fail a twin on demand), `dist/.verify/20261227T091946Z-19045`.
 
 ## iOS
 

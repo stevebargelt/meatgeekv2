@@ -52,6 +52,13 @@ Uncommitted changes in `apps/web` are built too (it warns); `version.json` still
 To check the **deployed** web app instead (Vercel, built from `main`), skip `launch` and pass
 `--base https://meatgeekv2-web.vercel.app` to `web.mjs`; its `/version.json` names the commit.
 
+A pull request's Vercel preview (`agent-vercel-preview.yml`) cannot drive any journey: the dev
+API's CORS allows only :4200, :3000, production and the staging host, never a preview origin
+(`apps/infrastructure/environments/dev.tfvars`). `web.mjs` under `with-vercel-bypass` opens the
+preview and signs in, but every API call is blocked (`console-errors.log`: `blocked by CORS
+policy`; the page shows `Failed to fetch`). Seen on dev 2026-12-27. Prove a web change on this
+checkout's build on :4200, as above.
+
 ## Doctor
 
 ```bash

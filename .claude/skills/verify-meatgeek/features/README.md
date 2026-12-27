@@ -63,7 +63,7 @@ apps/data-pusher/dist/simdevice --count 20 --interval 2s --smoker 231 # Readings
 
 ## Features
 
-- [Devices](./devices.md): the Devices page, connection state, rename and release.
+- [Devices](./devices.md): the Devices page, connection state, rename and release (Retry after a twin failure, #1049).
   **Proven** (rename, release) by `journeys/rename-release.mjs`.
 - [Claim a Device](./claim-device.md): claim by Device ID and claim code, wrong-code error.
   **Proven** by `journeys/claim-device.mjs`. iOS: claimed inside `ios.sh drive start-stop` when unclaimed (proven 2026-12-04: it names the

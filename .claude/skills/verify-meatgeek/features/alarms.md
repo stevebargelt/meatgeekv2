@@ -63,7 +63,11 @@ Preconditions:
   start. PASS again on 2026-12-07 at 9e716c32 (`dist/.verify/20261207T014805Z-17005`): 0 Cook reads in
   phase 1, the Alarm showed with 1 read and cleared 22 s after the next Reading. The attempt before it
   failed in phase 4 because IoT Hub refused the Device's connection (simdevice exited 1), and its stop
-  answered 503 (start-stop-cook.md, `twin-retry`).
+  answered 503 (start-stop-cook.md, `twin-retry`). On 2026-12-27 at 343b0cc0 it failed phase 1 with
+  1 Cook read: the first connect's catch-up read (#872) landed after the journey began counting.
+  The journey now waits for the opening read and that catch-up read, and for the live panel to
+  leave `connecting`, before phase 1; it then PASSed (`dist/.verify/20261227T091946Z-19045`: 0
+  reads in phase 1, the Alarm showed with 1 read, and the next Reading cleared it).
 - **Fails when** a Reading announces `cook_changed` when nothing the Owner sees changed: phase 1
   failed on dev 2026-12-05 (owner check 760.2, #784), before #785. A Cook with no Cuts
   announced on its first Reading.
@@ -75,6 +79,9 @@ Preconditions:
 - Since #760, raising, acknowledging and clearing an Alarm each send `cook_changed`, and an open
   Cook page reads the Cook again by itself. Never reload in this journey: a reload would hide a
   missing announcement.
+- Since #872 the page also reads the Cook (and the chart and latest Reading) on every connect,
+  the first one included. A count of Cook reads starts only after that catch-up read; a
+  reconnect during the phase adds one more read that is not an announcement.
 - The Device Silent journey's Cook has no Smoker target, on purpose. With a target near 225 °F,
   Smoker Ready comes on the second Reading and announces `cook_changed`, and phase 1's
   "0 Cook reads" fails.
