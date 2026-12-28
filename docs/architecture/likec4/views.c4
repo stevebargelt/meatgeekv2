@@ -115,22 +115,25 @@ views {
       CI/CD Pipeline runs on every pull request and push to main: lint and test, the Cosmos
       emulator tests on `windows-2025`, builds, Terraform validation, the security scan, the
       `no-real-time` guard, `web-e2e`, the architecture model and the shell and workflow checks;
-      its last job, `check`, is the one branch protection requires. `ios` runs in its own workflow on `macos-26`, only
-      when a change touches the iOS app or the API spec: the iOS app's tests in a simulator
+      its last job, `check`, is one of the two checks branch protection requires. The other, `ios` (#869), is the
+      last job of its own workflow (`ios.yml`), which starts on every pull request and builds on `macos-26` only
+      when a change touches the iOS app, the API spec or its own scripts: the iOS app's tests in a simulator
       against the in-process stub, the UI tests on every push to main and on a pull request
-      that changes the app or its UI tests; nothing waits on it. Test repeat
+      that changes the app or its UI tests; `ios` is red until those pass (and the live proof, when the pull
+      request changes it, #907); no deploy waits on it. Test repeat
       (`test-repeat.yml`) runs nightly on main: each non-live suite changed since its last run 50
       times in a row, every suite on Sundays; a failing suite opens an issue, and it starts
       nothing. A green CI run on main starts the apply, then the deploy and its two
       acceptance jobs, `acceptance` and `web-acceptance`, in parallel. When a web-acceptance
       sign-in step fails, the proof writes a scrubbed `sign-in-diagnostic.txt`, the leak check
       runs over it, and the run uploads the `web-acceptance-diagnostics` artifact. The iOS Live
-      Proof is not in that path (HAR-170): it runs on its own, once a day and on demand, against
+      Proof is not in that path (HAR-170): it runs on its own, once a day, on a merge that changes the proof (#900) and on demand, against
       whatever dev is serving, and a failure of it blocks no deploy. It never runs at the same
       time as `web-acceptance` (both sign in as the same TOTP user; one concurrency group). It
       runs the same leak check over its raw log before it uploads `ios-acceptance-screenshots`.
       The apply's destroy guard refuses any unauthorised delete or forced replace. A green CI
-      run on main also starts the web deploy to Vercel (only when the web changed) and the prod
+      run on main also starts the web deploy, which stages that commit's build on Vercel (`web-staged`,
+      #917; Agent promote, after Deploy Dev App proves the commit, moves production to it), and the prod
       deploy, which skips (off). Beside the path: the dev-apply watch, mutation testing, the
       architecture site, the collector release, the HAT and case checks, and the agent runner,
       which opens the pull requests CI checks. Each file in `.github/workflows/` is named on its

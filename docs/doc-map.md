@@ -33,7 +33,12 @@ The docs that describe the running system, each with the source it must agree wi
   (`api.<METHOD>('<path>')`) or iOS (`api.<operationId>(`) client calls is not named on that
   client's edges to the API.
   Check by hand what it does not: relationships, resources, figures.
-- **Last verified:** 2026-12-21 (weekly pass), changed in #1091 (web production by promotion: staging in Deploy Web Production, Agent promote, web acceptance on the staging host; the agent runner as Kit callers, `agent-checks.yml` gone; apply's environment; the workbook's Device Quiet; the test-repeat edge; the controller's temperature unit; the app-publish identity's metrics reader). Not yet drawn: the clients' no-answer request policy (#1037, #1043), `libs/live-proofs`, `agent-fix.yml`.
+  planned: every `workflow_run` source in `.github/workflows/*.yml` (`on.workflow_run.workflows`) has a
+  `-[event]->` edge in the Delivery pipeline from the element of that workflow to the element of the file
+  (a third script beside `check-complete.mjs`, run by `npm run check`). Two passes in a row fixed a missing
+  or stale workflow trigger (#1091 Agent promote; 2026-12-28 Agent fix, Agent promote's edges, the live
+  proof's push trigger).
+- **Last verified:** 2026-12-28 (weekly pass), changed: the pipeline view's required checks (`check` and `ios`), the live proof's push trigger and the web deploy's staging; `ios.yml`'s two script paths; the live proof's `report` job; Agent fix, and the `workflow_run` edges into and out of the Agent runner. Not yet drawn: the clients' no-answer request policy (#1037, #1043), `libs/live-proofs`, bootstrap's `LIVE_PROOF_ENV` and fixed `<sim>-ios` identity (#1094; no workflow here reads them yet).
 
 ## Observability
 
@@ -59,7 +64,7 @@ The docs that describe the running system, each with the source it must agree wi
   `no-real-time-guard` job). Three passes in a row found an emitted name the doc lacked (#777 the `claimDevice`
   span; #824 the `connection lookup failed` warning; 2026-12-21 every other API warning and error, now in the
   "Failure log lines" table).
-- **Last verified:** 2026-12-21 (weekly pass), changed in #1091 (the API's failure log lines; the pusher's twin-applied line quoted in full; the controller's resource attributes)
+- **Last verified:** 2026-12-28 (weekly pass), clean: every alert, budget, workbook panel, span, metric and failure log line matched
 
 ## Device runbook
 
@@ -77,7 +82,7 @@ The docs that describe the running system, each with the source it must agree wi
   `apps/api/src/functions/devices/**`
 - **Enforced by:** none yet. The deploy scripts' Go tests (`onboard_test.go`,
   `scripts_test.go`) prove the scripts, not the doc.
-- **Last verified:** 2026-12-21 (weekly pass), changed in #1091 (release also clears `claimClaimantHash`; the controller's state directory; displays, not only the LCD)
+- **Last verified:** 2026-12-28 (weekly pass), clean: scripts, flags, exit codes, units, step order, claim and release matched
 
 ## Not yet mapped
 
