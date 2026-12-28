@@ -1075,8 +1075,9 @@ model {
         touches a shell script); and last `check`, the one job branch protection requires: it
         needs every other job and fails when any failed or was cancelled (a skipped job passes).
         Also here, though in its own workflow (`ios.yml`) that nothing after a merge waits on: it
-        starts on every pull request, its `changes` job decides on Linux whether `apps/ios`,
-        `libs/api-specs/spec` or `ios.yml` changed, and its last job `ios`, the second check
+        starts on every pull request (and on a push to `main` that touches those paths), its `changes` job decides
+        on Linux whether `apps/ios`, `libs/api-specs/spec`, `ios.yml` or the two scripts its macOS jobs run
+        (`.github/scripts/ios-check-targets.sh`, `ios-pick-simulator.sh`, #916) changed, and its last job `ios`, the second check
         branch protection requires (#869), passes when none did and otherwise only when every iOS
         job passed, and fails a macOS job that used over 85% of its time limit (#916). `build`,
         `unit-tests` and `ui-tests` (HAR-160, HAR-169, HAR-171, #916): on `macos-26` with Xcode
@@ -1208,7 +1209,8 @@ model {
         the device. Prints `METRIC ios-push-ms` (10918 in run 45429145737, from the tap on Start
         to the pushed reading). On a failure it prints the app's request log (each API request's
         method, path, status and times, never a header, body or query; #656). When step 1 fails on
-        Microsoft's side it runs the test plan once more (#914); its `retry-report` job comments
+        Microsoft's side it runs the test plan once more (#914). Its `report` job opens or comments on one
+        `needs-triage` issue when a scheduled or push run fails (#365); its `retry-report` job comments
         each run that needed that retry on one GitHub issue, counting such runs over 7 days and
         labelling the issue `needs-triage` past one. The leak check runs over the raw log before anything is
         uploaded; the `ios-acceptance-screenshots` artifact (named screenshots only, never the
@@ -1364,7 +1366,9 @@ model {
         build to production (`PROMOTE_COMMAND`, `prod-promoted`); it has no Azure login, so with
         `API_PROMOTION` and `INFRA_PROMOTION` `app-deploy-prod.yml` and `infra-deploy-prod.yml`
         run after it and deploy that commit (#917); `agent-mention.yml` answers an
-        `@claude` comment; `agent-update-branch.yml` merges main into an agent pull request that no
+        `@claude` comment; `agent-fix.yml` (Agent fix) runs after each CI/CD Pipeline and iOS run
+        (and by dispatch with `sha` and `status`) and calls the Kit's `called-agent-fix.yml`;
+        `agent-update-branch.yml` merges main into an agent pull request that no
         longer merges cleanly; `agent-install-workflows.yml` moves a merged
         `.github/staged-workflows/` file into `.github/workflows/` (the agent's token cannot write
         there) and fails a stale staged copy; `agent-architecture.yml` proposes one deepening
@@ -1381,6 +1385,9 @@ model {
     ci -[event]-> prodDeploy 'workflow_run, main only (skips: PROD_DEPLOY_ENABLED unset)'
     applyWatch -> apply 'compares the last applied SHA with the newest green main SHA'
     agents -> ci 'opens and updates pull requests'
+    ci -[event]-> agents 'workflow_run: Agent fix after CI/CD Pipeline and iOS'
+    deploy -[event]-> agents 'workflow_run: Agent promote after Deploy Dev App'
+    agents -[event]-> prodDeploy 'workflow_run: after Agent promote (API_PROMOTION, INFRA_PROMOTION; unset)'
     apply -[event]-> deploy 'workflow_run'
     deploy -> acceptance 'needs: deploy'
     deploy -> webAcceptance 'needs: deploy'
